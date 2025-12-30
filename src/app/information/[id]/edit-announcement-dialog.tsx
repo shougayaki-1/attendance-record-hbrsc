@@ -56,10 +56,10 @@ export function EditAnnouncementDialog({ announcement }: Props) {
         <DialogHeader>
           <DialogTitle>お知らせ編集</DialogTitle>
         </DialogHeader>
-        
+
         <form onSubmit={handleSubmit} className="space-y-6 py-4">
           <input type="hidden" name="id" value={announcement.id} />
-          
+
           {/* 重要度 */}
           <div className="space-y-2">
             <Label>重要度</Label>
@@ -78,23 +78,23 @@ export function EditAnnouncementDialog({ announcement }: Props) {
           {/* タイトル */}
           <div className="space-y-2">
             <Label htmlFor="title">タイトル</Label>
-            <Input 
-              id="title" 
-              name="title" 
+            <Input
+              id="title"
+              name="title"
               defaultValue={announcement.title}
-              required 
+              required
             />
           </div>
 
           {/* 本文 */}
           <div className="space-y-2">
             <Label htmlFor="content">本文</Label>
-            <Textarea 
-              id="content" 
-              name="content" 
+            <Textarea
+              id="content"
+              name="content"
               defaultValue={announcement.content}
               className="min-h-[200px]"
-              required 
+              required
             />
           </div>
 
