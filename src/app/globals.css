@@ -1,26 +1,39 @@
+/* src/app/globals.css */
+
+/* v4ではこれ1行ですべて読み込みます */
 @import "tailwindcss";
 
+/* ここでカスタムカラーや設定を定義します */
+@theme {
+  /* メインカラー */
+  --color-primary: #2255CC;
+  --color-primary-container: #DCE1FF;
+  --color-primary-foreground: #FFFFFF;
+
+  /* 背景色・文字色 */
+  --color-surface: #FDFBFF;
+  --color-surface-variant: #E1E2EC;
+  --color-surface-on: #1A1B1E;
+
+  /* その他 */
+  --color-outline: #74777F;
+  --color-error: #BA1A1A;
+
+  /* 角丸の定義 */
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 28px;
+}
+
+/* アプリ全体の基本設定 */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  /* 定義した色を変数として使う */
+  --background: var(--color-surface);
+  --foreground: var(--color-surface-on);
 }
 
 body {
-  background: var(--background);
+  background-color: var(--background);
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
