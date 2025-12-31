@@ -13,9 +13,10 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Edit, Loader2 } from "lucide-react";
+import { MarkdownEditor } from "@/components/markdown-editor";
+import { Textarea } from "@/components/ui/textarea"; // ★追加
 
 type Props = {
   announcement: {
@@ -29,6 +30,7 @@ type Props = {
 export function EditAnnouncementDialog({ announcement }: Props) {
   const [open, setOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [content, setContent] = useState(announcement.content);
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -60,7 +62,6 @@ export function EditAnnouncementDialog({ announcement }: Props) {
         <form onSubmit={handleSubmit} className="space-y-6 py-4">
           <input type="hidden" name="id" value={announcement.id} />
 
-          {/* 重要度 */}
           <div className="space-y-2">
             <Label>重要度</Label>
             <RadioGroup name="importance" defaultValue={announcement.importance || "normal"} className="flex gap-4">
@@ -75,7 +76,6 @@ export function EditAnnouncementDialog({ announcement }: Props) {
             </RadioGroup>
           </div>
 
-          {/* タイトル */}
           <div className="space-y-2">
             <Label htmlFor="title">タイトル</Label>
             <Input
@@ -86,7 +86,6 @@ export function EditAnnouncementDialog({ announcement }: Props) {
             />
           </div>
 
-          {/* 本文 */}
           <div className="space-y-2">
             <Label htmlFor="content">本文</Label>
             <Textarea

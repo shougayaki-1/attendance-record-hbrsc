@@ -5,20 +5,14 @@ import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Separator } from "@/components/ui/separator";
 import { Badge } from "@/components/ui/badge";
+import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import {
-    LayoutDashboard,
-    Calendar,
-    Bell,
-    PlusCircle,
-    Users,
-    FileText,
-    LogOut,
-    ShieldPlus,
-    Settings // ★追加
+    LayoutDashboard, Calendar, Bell, Settings,
+    LogOut, PlusCircle, Shield
 } from "lucide-react";
 import { signOut } from "@/app/login/actions";
+import { GlobalCreateEventDialog } from "./global-create-event-dialog";
 
 type UserPermissions = {
     isFamily: boolean;
@@ -30,107 +24,167 @@ type Props = {
     email: string;
     permissions: UserPermissions;
     unreadCount?: number;
+    teams?: { id: string; name: string; logo_url?: string | null }[];
+    globalData: {
+        teams: any[];
+        eventTemplates: any[];
+        locationTemplates: any[];
+        descTemplates: any[];
+    };
 };
 
-export function SidebarContent({ email, permissions, unreadCount = 0 }: Props) {
+export function SidebarContent({ email, permissions, unreadCount = 0, teams = [], globalData }: Props) {
     const pathname = usePathname();
-    const isActive = (path: string) => pathname === path;
+    const isActive = (path: string) => pathname === path || pathname.startsWith(path + "/");
 
-    const SectionHeader = ({ children }: { children: React.ReactNode }) => (
-        <h3 className="mb-2 px-4 text-xs font-semibold text-slate-400 uppercase tracking-wider">
-            {children}
-        </h3>
-    );
-
-    const NavItem = ({ href, icon: Icon, label, badgeCount }: { href: string; icon: any; label: string; badgeCount?: number }) => (
-        <Button
-            variant={isActive(href) ? "secondary" : "ghost"}
-            className={cn(
-                "w-full justify-start gap-3 mb-1 font-normal relative",
-                isActive(href) && "bg-slate-100 text-slate-900 font-medium"
-            )}
-            asChild
-        >
-            <Link href={href}>
-                <Icon className="h-4 w-4 text-slate-500" />
-                <span className="flex-1">{label}</span>
-                {badgeCount && badgeCount > 0 ? (
-                    <Badge variant="destructive" className="h-5 px-2 text-[10px] rounded-full">
-                        {badgeCount > 99 ? '99+' : badgeCount}
-                    </Badge>
-                ) : null}
-            </Link>
-        </Button>
-    );
+    const NavItem = ({ href, icon: Icon, label, badgeCount, exact = false }: any) => {
+        const active = exact ? pathname === href : isActive(href);
+        return (
+            <Button
+                variant="ghost"
+                className={cn(
+                    "w-full justify-start gap-3 mb-1 font-medium h-10 rounded-lg transition-all",
+                    active
+                        ? "bg-primary-light text-primary hover:bg-primary-light"
+                        : "text-text-main hover:bg-slate-50"
+                )}
+                asChild
+            >
+                <Link href={href}>
+                    <Icon className={cn("h-5 w-5", active ? "text-primary" : "text-slate-400")} />
+                    <span className="flex-1">{label}</span>
+                    {badgeCount > 0 && (
+                        <Badge variant="destructive" className="h-5 px-1.5 text-[10px] rounded-full">
+                            {badgeCount > 99 ? '99+' : badgeCount}
+                        </Badge>
+                    )}
+                </Link>
+            </Button>
+        );
+    };
 
     return (
-        <div className="flex h-full flex-col bg-white border-r">
-            <div className="flex h-14 items-center px-6 border-b">
-                <Link href="/" className="font-bold text-xl tracking-tight text-slate-900">
-                    Attendance
+        <div className="flex h-full flex-col bg-white">
+            {/* ロゴエリア */}
+            <div className="flex h-16 items-center px-6 border-b">
+                <Link href="/" className="font-display font-bold text-xl tracking-tight text-primary flex items-center gap-2">
+                    <div className="w-8 h-8 bg-primary rounded-lg flex items-center justify-center text-white">
+                        A
+                    </div>
+                    <span>Attendance</span>
                 </Link>
             </div>
 
             <ScrollArea className="flex-1 py-6">
-                <div className="px-3">
+                <div className="px-4 space-y-8">
 
-                    {/* Family Section */}
-                    <div className="mb-6">
-                        <SectionHeader>Family</SectionHeader>
-                        <NavItem href="/" icon={LayoutDashboard} label="Overview" />
-                        <NavItem href="/events" icon={Calendar} label="All Events" />
-                        <NavItem href="/information" icon={Bell} label="All Information" badgeCount={unreadCount} />
+                    {/* 1. Global Actions */}
+                    {permissions.isManager && (
+                        <div className="space-y-3">
+                            <GlobalCreateEventDialog
+                                teams={globalData.teams}
+                                eventTemplates={globalData.eventTemplates}
+                                locationTemplates={globalData.locationTemplates}
+                                descTemplates={globalData.descTemplates}
+                            />
+                            {/* お知らせ作成ボタンなどもここに追加可能 */}
+                        </div>
+                    )}
 
-                        {/* ★追加: 家族設定メニュー (家族作成済みの場合のみ表示) */}
-                        {permissions.isFamily && (
-                            <NavItem href="/family/settings" icon={Settings} label="Family Settings" />
-                        )}
+                    {/* 2. Personal */}
+                    <div>
+                        <h3 className="mb-2 px-2 text-[11px] font-bold text-slate-400 uppercase tracking-wider font-display">
+                            Personal
+                        </h3>
+                        <div className="space-y-0.5">
+                            <NavItem href="/" icon={LayoutDashboard} label="Home" exact />
+                            <NavItem href="/events" icon={Calendar} label="Calendar" />
+                            <NavItem href="/information" icon={Bell} label="Inbox" badgeCount={unreadCount} />
+                            {permissions.isFamily && (
+                                <NavItem href="/family/settings" icon={Settings} label="Settings" />
+                            )}
+                        </div>
                     </div>
 
-                    {/* Manager Section */}
-                    {permissions.isManager && (
-                        <div className="mb-6">
-                            <Separator className="mb-4" />
-                            <SectionHeader>Manager</SectionHeader>
-                            <NavItem href="/manager/events/new" icon={PlusCircle} label="Create Event" />
-                            <NavItem href="/manager/info/new" icon={FileText} label="Create Information" />
-                        </div>
-                    )}
+                    {/* 3. My Teams */}
+                    <div>
+                        <h3 className="mb-2 px-2 text-[11px] font-bold text-slate-400 uppercase tracking-wider font-display">
+                            My Teams
+                        </h3>
+                        <div className="space-y-1">
+                            {teams.length > 0 ? (
+                                teams.map((team) => {
+                                    const isTeamActive = pathname.startsWith(`/teams/${team.id}`);
+                                    return (
+                                        <Button
+                                            key={team.id}
+                                            variant="ghost"
+                                            className={cn(
+                                                "w-full justify-start gap-3 h-auto py-2 rounded-xl transition-all",
+                                                isTeamActive ? "bg-primary-light border border-blue-100" : "hover:bg-slate-50 border border-transparent"
+                                            )}
+                                            asChild
+                                        >
+                                            <Link href={`/teams/${team.id}/dashboard`} title={team.name}>
+                                                <Avatar className="h-8 w-8 border border-white shadow-sm">
+                                                    <AvatarImage src={team.logo_url || ""} className="object-cover" />
+                                                    <AvatarFallback className={cn("text-[10px] font-bold", isTeamActive ? "bg-primary text-white" : "bg-slate-100 text-slate-500")}>
+                                                        {team.name.slice(0, 1)}
+                                                    </AvatarFallback>
+                                                </Avatar>
+                                                <div className="flex-1 overflow-hidden text-left">
+                                                    <div className={cn("truncate font-bold text-sm", isTeamActive ? "text-primary" : "text-text-main")}>
+                                                        {team.name}
+                                                    </div>
+                                                </div>
+                                            </Link>
+                                        </Button>
+                                    );
+                                })
+                            ) : (
+                                <div className="px-2 text-xs text-slate-400 py-2">チームがありません</div>
+                            )}
 
-                    {/* Admin Section */}
-                    {permissions.isAdmin && (
-                        <div className="mb-6">
-                            <Separator className="mb-4" />
-                            <SectionHeader>Admin</SectionHeader>
-                            <NavItem href="/admin/members" icon={Users} label="Manage Members" />
-                            <NavItem href="/admin/templates" icon={ShieldPlus} label="Manage Templates" />
+                            <Button
+                                variant="ghost"
+                                className="w-full justify-start gap-3 text-slate-500 hover:text-primary mt-2 h-10"
+                                asChild
+                            >
+                                <Link href="/teams/create">
+                                    <div className="w-8 h-8 rounded-full border-2 border-dashed border-slate-300 flex items-center justify-center">
+                                        <PlusCircle className="h-4 w-4" />
+                                    </div>
+                                    <span className="text-sm font-medium">Create Team</span>
+                                </Link>
+                            </Button>
                         </div>
-                    )}
+                    </div>
 
                 </div>
             </ScrollArea>
 
-            <div className="border-t p-4 space-y-2">
-                <Button
-                    variant="outline"
-                    className="w-full justify-start gap-2 text-slate-600"
-                    asChild
-                >
-                    <Link href="/teams/create">
-                        <PlusCircle className="h-4 w-4" />
-                        Create Team
-                    </Link>
-                </Button>
-
+            {/* フッター */}
+            <div className="p-4 border-t bg-slate-50/50">
+                <div className="flex items-center gap-3 mb-3 px-2">
+                    <div className="h-8 w-8 rounded-full bg-primary flex items-center justify-center text-xs font-bold text-white shadow-md">
+                        {email[0].toUpperCase()}
+                    </div>
+                    <div className="flex-1 overflow-hidden">
+                        <p className="truncate text-xs font-bold text-text-main">
+                            {email}
+                        </p>
+                        <div className="flex items-center gap-1 text-[10px] text-text-sub">
+                            <Shield className="h-3 w-3" />
+                            {permissions.isAdmin ? "Owner" : permissions.isManager ? "Manager" : "Member"}
+                        </div>
+                    </div>
+                </div>
                 <form action={signOut}>
-                    <Button variant="ghost" className="w-full justify-start gap-2 text-slate-400 hover:text-red-600">
-                        <LogOut className="h-4 w-4" />
-                        Log out
+                    <Button variant="outline" size="sm" className="w-full gap-2 text-text-sub hover:text-red-600 hover:bg-red-50 border-slate-200">
+                        <LogOut className="h-3 w-3" />
+                        Sign out
                     </Button>
                 </form>
-                <div className="text-[10px] text-center text-slate-300 pt-2 truncate">
-                    {email}
-                </div>
             </div>
         </div>
     );

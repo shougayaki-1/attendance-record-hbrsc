@@ -16,7 +16,7 @@ export function InviteButton({ familyId }: { familyId: string }) {
         try {
             const token = await createInviteLink(familyId);
             // 現在のURLのオリジンを取得してリンクを作成
-            const url = `${window.location.origin}/invite/${token}`;
+            const url = `${window.location.origin}/invite/family/${token}`;
             setInviteUrl(url);
         } catch (e) {
             alert("エラーが発生しました");

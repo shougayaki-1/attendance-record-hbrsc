@@ -6,8 +6,13 @@ import { revalidatePath } from "next/cache";
 // --- イベントテンプレート ---
 export async function upsertEventTemplate(formData: FormData) {
     const supabase = await createClient();
-    const id = formData.get("id") as string; // 編集時はIDがある
+    const id = formData.get("id") as string;
     const teamId = formData.get("teamId") as string;
+
+    const targetWeekdayRaw = formData.get("target_weekday");
+    const targetWeekday = (targetWeekdayRaw && targetWeekdayRaw !== "none")
+        ? parseInt(targetWeekdayRaw as string)
+        : null;
 
     const data = {
         team_id: teamId,
@@ -18,10 +23,7 @@ export async function upsertEventTemplate(formData: FormData) {
         end_time: (formData.get("end_time") as string) || null,
         location: (formData.get("location") as string) || null,
         description: (formData.get("description") as string) || null,
-        // target_weekday の処理を修正
-        target_weekday: (formData.get("target_weekday") && formData.get("target_weekday") !== "none")
-            ? parseInt(formData.get("target_weekday") as string)
-            : null,
+        target_weekday: targetWeekday,
     };
 
     const { error } = id
@@ -34,7 +36,8 @@ export async function upsertEventTemplate(formData: FormData) {
 
 export async function deleteEventTemplate(id: string) {
     const supabase = await createClient();
-    await supabase.from("event_templates").delete().eq("id", id);
+    const { error } = await supabase.from("event_templates").delete().eq("id", id);
+    if (error) throw new Error("テンプレートの削除に失敗しました");
     revalidatePath("/admin/templates");
 }
 
@@ -58,7 +61,8 @@ export async function upsertLocationTemplate(formData: FormData) {
 
 export async function deleteLocationTemplate(id: string) {
     const supabase = await createClient();
-    await supabase.from("location_templates").delete().eq("id", id);
+    const { error } = await supabase.from("location_templates").delete().eq("id", id);
+    if (error) throw new Error("場所の削除に失敗しました");
     revalidatePath("/admin/templates");
 }
 
@@ -82,10 +86,12 @@ export async function upsertDescriptionTemplate(formData: FormData) {
 
 export async function deleteDescriptionTemplate(id: string) {
     const supabase = await createClient();
-    await supabase.from("description_templates").delete().eq("id", id);
+    const { error } = await supabase.from("description_templates").delete().eq("id", id);
+    if (error) throw new Error("定型文の削除に失敗しました");
     revalidatePath("/admin/templates");
 }
 
+// --- チーム設定 (イベント属性 & デフォルトテンプレート & 学年設定 & ロゴ & 基準年齢) ---
 export async function updateTeamConfig(formData: FormData) {
     const supabase = await createClient();
     const teamId = formData.get("teamId") as string;
@@ -98,22 +104,37 @@ export async function updateTeamConfig(formData: FormData) {
         ? defaultTemplateIdRaw
         : null;
 
-    // ★修正: select() を追加して、更新結果を受け取る
+    // 学年設定
+    const gradeConfigJson = formData.get("grade_config") as string;
+    const gradeConfig = gradeConfigJson ? JSON.parse(gradeConfigJson) : null;
+
+    // 年度開始月
+    const fiscalMonth = parseInt(formData.get("fiscal_year_start_month") as string) || 4;
+
+    // ★追加: 基準年齢
+    const baseAge = parseInt(formData.get("base_graduation_age") as string) || 12;
+
+    // ロゴURL
+    const logoUrl = formData.get("logo_url") as string;
+
     const { data, error } = await supabase
         .from("teams")
         .update({
             event_type_config: types,
-            default_event_template_id: defaultTemplateId
+            default_event_template_id: defaultTemplateId,
+            grade_config: gradeConfig,
+            fiscal_year_start_month: fiscalMonth,
+            base_graduation_age: baseAge, // ★保存
+            logo_url: logoUrl || null
         })
         .eq("id", teamId)
-        .select(); // これで更新後のデータが返る
+        .select();
 
     if (error) {
         console.error("Config Update Error:", error);
         throw new Error("設定の保存に失敗しました");
     }
 
-    // ★追加: データが返ってこない＝権限不足で更新0件
     if (!data || data.length === 0) {
         throw new Error("更新権限がありません");
     }

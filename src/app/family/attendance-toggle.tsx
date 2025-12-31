@@ -11,7 +11,7 @@ type Props = {
     eventId: string;
     memberId: string;
     initialStatus: string;
-    initialNote: string; // ★追加
+    initialNote: string;
 };
 
 export function AttendanceToggle({ eventId, memberId, initialStatus, initialNote }: Props) {
@@ -19,15 +19,14 @@ export function AttendanceToggle({ eventId, memberId, initialStatus, initialNote
     const [note, setNote] = useState(initialNote || "");
     const [isPending, setIsPending] = useState(false);
 
-    // ステータス変更時の処理
     async function handleValueChange(value: string) {
-        if (!value) return;
-        setStatus(value);
-        setIsPending(true);
+        // valueが空文字の場合は「選択解除」されたので "undecided" に戻す
+        const newStatus = value || "undecided";
 
+        setStatus(newStatus);
+        setIsPending(true);
         try {
-            // noteも一緒に送る
-            await updateAttendance(eventId, memberId, value, note);
+            await updateAttendance(eventId, memberId, newStatus, note);
         } catch (error) {
             setStatus(initialStatus);
         } finally {
@@ -35,13 +34,9 @@ export function AttendanceToggle({ eventId, memberId, initialStatus, initialNote
         }
     }
 
-    // 備考の保存処理 (フォーカスが外れた時に保存)
     async function handleNoteBlur() {
-        // 変更がなければ何もしない
         if (note === initialNote) return;
-
         try {
-            // statusも一緒に送る（現状維持）
             await updateAttendance(eventId, memberId, status, note);
         } catch (error) {
             console.error("Note save failed");
@@ -49,20 +44,20 @@ export function AttendanceToggle({ eventId, memberId, initialStatus, initialNote
     }
 
     return (
-        <div className="space-y-2 w-full max-w-sm">
-            {/* ボタンエリア */}
+        <div className="w-full space-y-3">
             <ToggleGroup
                 type="single"
-                value={status}
+                value={status === "undecided" ? "" : status} // undecidedなら選択なし状態にする
                 onValueChange={handleValueChange}
                 disabled={isPending}
-                className="justify-start w-full"
+                className="w-full grid grid-cols-2 gap-2"
             >
                 <ToggleGroupItem
                     value="present"
                     className={cn(
-                        "flex-1 gap-2 data-[state=on]:bg-green-600 data-[state=on]:text-white transition-all",
-                        "border border-slate-200 hover:bg-green-50 hover:text-green-700"
+                        "h-10 w-full justify-center gap-2 border transition-all",
+                        "data-[state=on]:bg-green-600 data-[state=on]:text-white data-[state=on]:border-green-600",
+                        "hover:bg-green-50 hover:text-green-700 hover:border-green-200 bg-white"
                     )}
                 >
                     <CheckCircle2 className="h-4 w-4" />
@@ -72,8 +67,9 @@ export function AttendanceToggle({ eventId, memberId, initialStatus, initialNote
                 <ToggleGroupItem
                     value="absent"
                     className={cn(
-                        "flex-1 gap-2 data-[state=on]:bg-red-600 data-[state=on]:text-white transition-all",
-                        "border border-slate-200 hover:bg-red-50 hover:text-red-700"
+                        "h-10 w-full justify-center gap-2 border transition-all",
+                        "data-[state=on]:bg-red-600 data-[state=on]:text-white data-[state=on]:border-red-600",
+                        "hover:bg-red-50 hover:text-red-700 hover:border-red-200 bg-white"
                     )}
                 >
                     <XCircle className="h-4 w-4" />
@@ -81,13 +77,12 @@ export function AttendanceToggle({ eventId, memberId, initialStatus, initialNote
                 </ToggleGroupItem>
             </ToggleGroup>
 
-            {/* 備考入力エリア */}
             <Input
                 placeholder="備考 (遅刻・早退・理由など)"
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
-                onBlur={handleNoteBlur} // フォーカス外れで保存
-                className="text-xs bg-slate-50 border-slate-200 h-8"
+                onBlur={handleNoteBlur}
+                className="text-sm bg-slate-50 border-slate-200"
             />
         </div>
     );

@@ -100,7 +100,7 @@ export async function createEvent(formData: FormData) {
         targetGradYears = gradeOffsets.map(offset => calculateGraduationYear(offset));
     }
 
-    const { error } = await supabase.from("events").insert({
+    const { data, error } = await supabase.from("events").insert({
         team_id: teamId,
         title,
         event_type: eventType,
@@ -110,7 +110,9 @@ export async function createEvent(formData: FormData) {
         location_url: locationUrl || null,
         description,
         target_grad_years: targetGradYears,
-    });
+    })
+        .select() // ★追加: 作成したデータのIDを取得するため
+        .single();
 
     if (error) {
         console.error("Create Event Error:", error);
@@ -118,4 +120,5 @@ export async function createEvent(formData: FormData) {
     }
 
     revalidatePath(`/teams/${teamId}`);
+    redirect(`/events/${data.id}`);
 }

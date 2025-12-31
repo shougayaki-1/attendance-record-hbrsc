@@ -13,10 +13,15 @@ export default async function ManageMembersPage({
     if (!user) redirect("/login");
 
     // 1. 管理権限のあるチームを取得 (プルダウン用)
-    const { data: adminTeams } = await supabase
+    const { data: adminTeams, error } = await supabase
         .from("team_admins")
-        .select("team_id, teams(id, name, category)")
+        // ★修正: grade_config を取得
+        .select("team_id, teams(id, name, category, grade_config)")
         .eq("user_id", user.id);
+    // ▼ この3行を追加して、ターミナルを確認してください
+    console.log("Login User ID:", user.id);
+    console.log("Admin Teams Data:", adminTeams);
+    console.log("Supabase Error:", error);
 
     if (!adminTeams || adminTeams.length === 0) {
         return (
@@ -35,14 +40,14 @@ export default async function ManageMembersPage({
     let members: any[] = [];
 
     if (selectedTeamId) {
-        // セキュリティチェック: 選択されたIDが、本当に自分が管理しているチームか確認
         const isMyTeam = myTeams.some((t: any) => t.id === selectedTeamId);
 
         if (isMyTeam) {
             const { data } = await supabase
                 .from("members")
-                .select("*, teams(name, category)")
-                .eq("team_id", selectedTeamId) // ★単一チームで絞り込み
+                // ★修正: grade_config を取得
+                .select("*, teams(name, category, grade_config)")
+                .eq("team_id", selectedTeamId)
                 .order("graduation_year", { ascending: false })
                 .order("name", { ascending: true });
 

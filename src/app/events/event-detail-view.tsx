@@ -3,7 +3,7 @@
 import * as React from "react";
 import { format, parseISO } from "date-fns";
 import { ja } from "date-fns/locale";
-import Link from "next/link"; // ★追加
+import Link from "next/link";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -26,11 +26,14 @@ import {
     SheetClose,
 } from "@/components/ui/sheet";
 import { Clock, MapPin, AlignLeft, Shield } from "lucide-react";
+import { AddToCalendarButton } from "@/components/add-to-calendar";
 
+// ★修正: end_at を追加
 type EventType = {
     id: string;
     title: string;
     start_at: string;
+    end_at: string | null; // 追加
     location: string | null;
     description: string | null;
     team_id: string;
@@ -61,7 +64,9 @@ export function EventDetailView({ event, open, onOpenChange }: Props) {
                         {format(parseISO(event.start_at), "M月d日 (E)", { locale: ja })}
                     </p>
                     <p className="text-lg text-gray-600 mt-1">
-                        {format(parseISO(event.start_at), "HH:mm")} 〜
+                        {format(parseISO(event.start_at), "HH:mm")}
+                        {/* ★修正: 終了時間があれば表示 */}
+                        {event.end_at && ` 〜 ${format(parseISO(event.end_at), "HH:mm")}`}
                     </p>
                 </div>
             </div>
@@ -110,10 +115,11 @@ export function EventDetailView({ event, open, onOpenChange }: Props) {
             <Sheet open={open} onOpenChange={onOpenChange}>
                 <SheetContent className="sm:max-w-lg overflow-y-auto p-8">
                     <SheetHeader className="text-left border-b pb-6 mb-8">
-                        <div className="flex items-center gap-2 mb-3">
+                        <div className="flex items-center justify-between mb-3">
                             <Badge variant="secondary" className="text-sm px-3 py-0.5">
                                 {event.teams.name}
                             </Badge>
+                            <AddToCalendarButton event={event} />
                         </div>
                         <SheetTitle className="text-3xl font-extrabold text-gray-900 leading-tight">
                             {event.title}
@@ -126,7 +132,6 @@ export function EventDetailView({ event, open, onOpenChange }: Props) {
                     {Content}
 
                     <SheetFooter className="mt-8 flex-col gap-2 sm:flex-col">
-                        {/* ★追加: 詳細ページへのリンク */}
                         <Button asChild className="w-full text-base">
                             <Link href={`/events/${event.id}`}>詳細ページへ移動</Link>
                         </Button>
@@ -144,11 +149,12 @@ export function EventDetailView({ event, open, onOpenChange }: Props) {
         <Drawer open={open} onOpenChange={onOpenChange}>
             <DrawerContent>
                 <div className="mx-auto w-full max-w-sm">
-                    <DrawerHeader className="mt-4">
-                        <div className="flex justify-center mb-3">
+                    <DrawerHeader className="mt-4 pb-0">
+                        <div className="flex justify-between items-center mb-3 px-2">
                             <Badge variant="secondary" className="px-3 py-1 text-xs">
                                 {event.teams.name}
                             </Badge>
+                            <AddToCalendarButton event={event} />
                         </div>
                         <DrawerTitle className="text-2xl font-bold text-center leading-tight">
                             {event.title}
@@ -163,7 +169,6 @@ export function EventDetailView({ event, open, onOpenChange }: Props) {
                     </div>
 
                     <DrawerFooter className="flex-col gap-2">
-                        {/* ★追加: 詳細ページへのリンク */}
                         <Button asChild className="w-full">
                             <Link href={`/events/${event.id}`}>詳細ページへ移動</Link>
                         </Button>

@@ -9,6 +9,7 @@ import { updateFamilyName } from "./actions";
 import { InviteButton } from "./invite-button";
 import { ClaimMemberDialog } from "@/app/family/claim-dialog"; // ★追加
 import { Users, UserPlus, Smile } from "lucide-react";
+import { DeleteAccountSection } from "./delete-account-section";
 
 export default async function FamilySettingsPage() {
     const supabase = await createClient();
@@ -119,6 +120,7 @@ export default async function FamilySettingsPage() {
                     <InviteButton familyId={family.id} />
                 </CardContent>
             </Card>
+            <DeleteAccountSection />
         </div>
     );
 }

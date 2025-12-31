@@ -7,11 +7,10 @@ export default async function CreateEventPage() {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) redirect("/login");
 
-    // 1. 管理権限のあるチームを取得
-    // ★重要: default_event_template_id を必ず含める！
+    // ★修正: grade_config を取得
     const { data: adminTeams } = await supabase
         .from("team_admins")
-        .select("team_id, teams(id, name, category, event_type_config, default_event_template_id)")
+        .select("team_id, teams(id, name, category, event_type_config, default_event_template_id, grade_config)")
         .eq("user_id", user.id);
 
     if (!adminTeams || adminTeams.length === 0) {
@@ -22,11 +21,9 @@ export default async function CreateEventPage() {
         );
     }
 
-    // 配列を整形
     const myTeams = adminTeams.map((t: any) => t.teams);
     const teamIds = myTeams.map((t: any) => t.id);
 
-    // 2. 関連する全テンプレートを取得
     const [eventTpls, locTpls, descTpls] = await Promise.all([
         supabase.from("event_templates").select("*").in("team_id", teamIds),
         supabase.from("location_templates").select("*").in("team_id", teamIds),

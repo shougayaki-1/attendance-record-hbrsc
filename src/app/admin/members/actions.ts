@@ -53,28 +53,22 @@ export async function updateMember(formData: FormData) {
     const id = formData.get("id") as string;
     const name = formData.get("name") as string;
     const birthMonth = parseInt(formData.get("birthMonth") as string);
+    const avatarUrl = formData.get("avatar_url") as string; // ★追加
 
-    // 学年更新がある場合
     const gradeOffsetStr = formData.get("gradeOffset");
     let graduationYear: number | null = null;
     if (gradeOffsetStr !== null && gradeOffsetStr !== "") {
         graduationYear = calculateGraduationYear(parseInt(gradeOffsetStr as string));
     } else {
-        // 学年なし(一般)の場合などはnullにするか、既存を維持するか
-        // ここではフォームから送られてこない(=一般)ならnullとする仕様に合わせます
         graduationYear = null;
     }
 
-    // categoryがgeneralの場合はgradeOffsetが送られないのでnullになる
-    // categoryがschoolの場合は必ず送るようにクライアント側で制御する
-
-    // 更新データを構築 (nullの場合は更新対象にするかどうか注意が必要だが、今回は上書きでOK)
     const updateData: any = {
         name,
         birth_month: birthMonth,
+        avatar_url: avatarUrl || null // ★追加
     };
 
-    // 学年データが含まれていれば更新 (一般チームならnullで更新)
     if (gradeOffsetStr !== null) {
         updateData.graduation_year = graduationYear;
     }

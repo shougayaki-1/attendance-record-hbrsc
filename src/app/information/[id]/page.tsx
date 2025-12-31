@@ -10,6 +10,7 @@ import { ArrowLeft } from "lucide-react";
 import { MarkReadTrigger } from "./mark-read-trigger";
 import { DeleteAnnouncementButton } from "./delete-button";
 import { EditAnnouncementDialog } from "./edit-announcement-dialog"; // ★追加
+import { LinkifiedText } from "@/components/linkified-text"; // ★変更
 
 export default async function InformationDetailPage({
     params,
@@ -82,6 +83,7 @@ export default async function InformationDetailPage({
                     <div className="prose prose-sm sm:prose-base max-w-none text-gray-800 whitespace-pre-wrap">
                         {info.content}
                     </div>
+                    <LinkifiedText content={info.content} />
                 </CardContent>
 
                 <CardFooter className="bg-slate-50 p-4 text-center text-xs text-gray-400 justify-center">

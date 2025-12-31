@@ -13,10 +13,10 @@ export default async function ManageTemplatesPage({
     if (!user) redirect("/login");
 
     // 1. 管理権限のあるチームを取得
-    // ★修正: default_event_template_id と event_type_config を追加
+    // ★修正: base_graduation_age を追加
     const { data: adminTeams } = await supabase
         .from("team_admins")
-        .select("team_id, teams(id, name, event_type_config, default_event_template_id)")
+        .select("team_id, teams(id, name, event_type_config, default_event_template_id, grade_config, fiscal_year_start_month, logo_url, base_graduation_age)")
         .eq("user_id", user.id);
 
     if (!adminTeams || adminTeams.length === 0) {

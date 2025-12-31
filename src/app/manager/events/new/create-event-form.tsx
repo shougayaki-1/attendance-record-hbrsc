@@ -5,7 +5,6 @@ import { createEvent } from "@/app/teams/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Calendar } from "@/components/ui/calendar";
 import { Card, CardHeader, CardTitle, CardContent, CardFooter } from "@/components/ui/card";
@@ -15,14 +14,18 @@ import { format, nextDay, Day } from "date-fns";
 import { ja } from "date-fns/locale";
 import { CalendarIcon, Loader2, MapPin, Copy, Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { GRADE_OPTIONS } from "@/lib/grade-logic";
+// ★修正: DEFAULT_GRADE_CONFIG と GradeConfig をインポート
+import { DEFAULT_GRADE_CONFIG, GradeConfig } from "@/lib/grade-logic";
+import { MarkdownEditor } from "@/components/markdown-editor";
 
+// ★修正: grade_config 型を追加
 type TeamType = {
     id: string;
     name: string;
     category: "school" | "general";
     event_type_config?: string[];
     default_event_template_id?: string | null;
+    grade_config?: GradeConfig[]; // 追加
 };
 
 type EventTemplateType = {
@@ -68,10 +71,14 @@ export function CreateEventForm({ teams, eventTemplates, locationTemplates, desc
     const currentTeam = teams.find(t => t.id === selectedTeamId);
     const eventTypes = currentTeam?.event_type_config || ['練習', '試合', 'その他'];
 
+    // ★追加: 現在のチームの学年設定を取得 (フォールバック付)
+    const gradeOptions = currentTeam?.grade_config || DEFAULT_GRADE_CONFIG;
+
     const myEventTemplates = eventTemplates.filter(t => t.team_id === selectedTeamId);
     const myLocTemplates = locationTemplates.filter(t => t.team_id === selectedTeamId);
     const myDescTemplates = descTemplates.filter(t => t.team_id === selectedTeamId);
 
+    // ... (以下、Stateやロジックは変更なし)
     const [formData, setFormData] = useState({
         title: "",
         eventType: eventTypes[0],
@@ -84,28 +91,23 @@ export function CreateEventForm({ teams, eventTemplates, locationTemplates, desc
 
     const [isTitleManuallyEdited, setIsTitleManuallyEdited] = useState(false);
 
-    // --- 自動適用ロジック ---
+    const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+        setFormData({ ...formData, [e.target.name]: e.target.value });
+    };
+
     useEffect(() => {
         if (!currentTeam) return;
-
         const defaultTplId = currentTeam.default_event_template_id;
-
-        // デフォルトテンプレートがある場合
         if (defaultTplId) {
             const tpl = eventTemplates.find(t => t.id === defaultTplId);
             if (tpl) {
-                // プルダウンの選択状態を更新
                 setSelectedTemplateId(tpl.id);
-
-                // 日付自動設定
                 if (tpl.target_weekday !== null && tpl.target_weekday !== undefined) {
                     const today = new Date();
                     setDate(nextDay(today, tpl.target_weekday as Day));
                 }
-
                 setFormData(prev => ({
                     ...prev,
-                    // タイトルは一旦テンプレートの値を入れるが、この後すぐ下のuseEffectで日付ベースに上書きされる（それが正解）
                     title: tpl.title,
                     eventType: tpl.event_type || (currentTeam.event_type_config?.[0] || '練習'),
                     startTime: tpl.start_time?.slice(0, 5) || "09:00",
@@ -114,13 +116,9 @@ export function CreateEventForm({ teams, eventTemplates, locationTemplates, desc
                     locationUrl: "",
                     description: tpl.description || ""
                 }));
-
-                // ★修正: テンプレート適用時は「手動編集」フラグを立てない！
-                // これにより、日付を変更すればタイトルも追従するようになります。
                 setIsTitleManuallyEdited(false);
             }
         } else {
-            // デフォルトなし
             setSelectedTemplateId("");
             setFormData(prev => ({
                 ...prev,
@@ -130,35 +128,22 @@ export function CreateEventForm({ teams, eventTemplates, locationTemplates, desc
         }
     }, [selectedTeamId, currentTeam, eventTemplates]);
 
-
-    // --- タイトル自動生成 ---
     useEffect(() => {
-        // 日付がない、またはユーザーが手動でタイトルをいじった場合は何もしない
         if (!date || isTitleManuallyEdited) return;
-
         const dateStr = format(date, "M/d", { locale: ja });
-        const typeStr = formData.eventType || "イベント";
-
-        // タイトルを「日付 + 属性」に更新
+        const typeStr = formData.eventType;
         setFormData(prev => ({ ...prev, title: `${dateStr} ${typeStr}` }));
     }, [date, formData.eventType, isTitleManuallyEdited]);
 
-
-    // --- テンプレート手動選択 ---
     const handleTemplateSelect = (tplId: string) => {
         setSelectedTemplateId(tplId);
-
         const tpl = myEventTemplates.find(t => t.id === tplId);
         if (!tpl) return;
-
         if (tpl.target_weekday !== null && tpl.target_weekday !== undefined) {
             const today = new Date();
             setDate(nextDay(today, tpl.target_weekday as Day));
         }
-
-        setFormData(prev => ({
-            ...prev,
-            // テンプレートのタイトルをセットするが...
+        setFormData({
             title: tpl.title,
             eventType: tpl.event_type || eventTypes[0],
             startTime: tpl.start_time?.slice(0, 5) || "09:00",
@@ -166,12 +151,7 @@ export function CreateEventForm({ teams, eventTemplates, locationTemplates, desc
             location: tpl.location || "",
             locationUrl: "",
             description: tpl.description || ""
-        }));
-
-        // ★修正: ここでも手動編集フラグは立てない（日付追従を優先）
-        // もしテンプレート特有のタイトル（例「合宿」）を維持したい場合は
-        // ユーザーが手動で入力し直すか、仕様として「テンプレート選択＝固定」にする必要がありますが、
-        // 「デフォルトは[日付][属性]」という要件を優先し、ここはfalseのままにします。
+        });
         setIsTitleManuallyEdited(false);
     };
 
@@ -260,7 +240,7 @@ export function CreateEventForm({ teams, eventTemplates, locationTemplates, desc
                         </div>
                     )}
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <div className="space-y-6">
                         <div className="space-y-4">
                             <div className="space-y-2">
                                 <Label>日付</Label>
@@ -275,90 +255,95 @@ export function CreateEventForm({ teams, eventTemplates, locationTemplates, desc
                                 </Popover>
                             </div>
 
-                            <div className="flex gap-2">
+                            <div className="flex gap-4">
                                 <div className="space-y-2 flex-1">
                                     <Label>開始</Label>
-                                    <Input type="time" value={formData.startTime} onChange={e => setFormData({ ...formData, startTime: e.target.value })} required />
+                                    <Input type="time" value={formData.startTime} onChange={handleInputChange} name="startTime" required />
                                 </div>
                                 <div className="space-y-2 flex-1">
                                     <Label>終了 (任意)</Label>
-                                    <Input type="time" value={formData.endTime} onChange={e => setFormData({ ...formData, endTime: e.target.value })} />
+                                    <Input type="time" value={formData.endTime} onChange={handleInputChange} name="endTime" />
                                 </div>
-                            </div>
-
-                            <div className="space-y-2">
-                                <Label>属性</Label>
-                                <Select value={formData.eventType} onValueChange={v => setFormData({ ...formData, eventType: v })}>
-                                    <SelectTrigger><SelectValue /></SelectTrigger>
-                                    <SelectContent>
-                                        {eventTypes.map((t) => (
-                                            <SelectItem key={t} value={t}>{t}</SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
-                            </div>
-
-                            <div className="space-y-2">
-                                <Label>タイトル</Label>
-                                <Input
-                                    value={formData.title}
-                                    onChange={e => {
-                                        setFormData({ ...formData, title: e.target.value });
-                                        // ★重要: ここで初めて手動編集フラグをONにする
-                                        setIsTitleManuallyEdited(true);
-                                    }}
-                                    required
-                                />
                             </div>
                         </div>
 
-                        <div className="space-y-4">
-                            <div className="space-y-2">
-                                <div className="flex justify-between">
-                                    <Label>場所</Label>
-                                    {myLocTemplates.length > 0 && (
-                                        <Select onValueChange={handleLocationSelect}>
-                                            <SelectTrigger className="h-6 text-[10px] w-[120px]"><SelectValue placeholder="場所を選択" /></SelectTrigger>
-                                            <SelectContent>{myLocTemplates.map(l => <SelectItem key={l.id} value={l.id}>{l.name}</SelectItem>)}</SelectContent>
-                                        </Select>
-                                    )}
-                                </div>
-                                <Input placeholder="場所名" value={formData.location} onChange={e => setFormData({ ...formData, location: e.target.value })} />
-                                <div className="relative">
-                                    <MapPin className="absolute left-2 top-2.5 h-4 w-4 text-gray-400" />
-                                    <Input className="pl-8" placeholder="Google Maps URL (任意)" value={formData.locationUrl} onChange={e => setFormData({ ...formData, locationUrl: e.target.value })} />
-                                </div>
-                            </div>
+                        <div className="space-y-2">
+                            <Label>属性</Label>
+                            <Select value={formData.eventType} onValueChange={v => setFormData({ ...formData, eventType: v })}>
+                                <SelectTrigger><SelectValue /></SelectTrigger>
+                                <SelectContent>
+                                    {eventTypes.map((t) => (
+                                        <SelectItem key={t} value={t}>{t}</SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </div>
 
-                            <div className="space-y-2">
-                                <Label>詳細</Label>
-                                <Textarea className="min-h-[100px]" value={formData.description} onChange={e => setFormData({ ...formData, description: e.target.value })} />
+                        <div className="space-y-2">
+                            <Label>タイトル</Label>
+                            <Input
+                                name="title"
+                                value={formData.title}
+                                onChange={e => {
+                                    setFormData({ ...formData, title: e.target.value });
+                                    setIsTitleManuallyEdited(true);
+                                }}
+                                required
+                            />
+                        </div>
 
-                                {myDescTemplates.length > 0 && (
-                                    <div className="flex flex-wrap gap-2 pt-2">
-                                        {myDescTemplates.map(d => (
-                                            <Button key={d.id} type="button" variant="outline" size="sm" className="h-6 text-xs" onClick={() => handleInsertDesc(d.content)}>
-                                                <Plus className="h-3 w-3 mr-1" /> {d.title}
-                                            </Button>
-                                        ))}
-                                    </div>
+                        <div className="space-y-2">
+                            <div className="flex justify-between">
+                                <Label>場所</Label>
+                                {myLocTemplates.length > 0 && (
+                                    <Select onValueChange={handleLocationSelect}>
+                                        <SelectTrigger className="h-6 text-[10px] w-[120px]"><SelectValue placeholder="場所を選択" /></SelectTrigger>
+                                        <SelectContent>{myLocTemplates.map(l => <SelectItem key={l.id} value={l.id}>{l.name}</SelectItem>)}</SelectContent>
+                                    </Select>
                                 )}
                             </div>
+                            <Input placeholder="場所名" name="location" value={formData.location} onChange={handleInputChange} />
+                            <div className="relative pt-1">
+                                <MapPin className="absolute left-2 top-3.5 h-4 w-4 text-gray-400" />
+                                <Input className="pl-8" placeholder="Google Maps URL (任意)" name="locationUrl" value={formData.locationUrl} onChange={handleInputChange} />
+                            </div>
+                        </div>
 
-                            {currentTeam?.category === "school" && (
-                                <div className="space-y-2 pt-2 border-t">
-                                    <Label>対象学年 (未選択＝全員)</Label>
-                                    <div className="grid grid-cols-3 gap-2 border p-2 rounded text-sm">
-                                        {GRADE_OPTIONS.map((opt) => (
-                                            <div key={opt.offset} className="flex items-center space-x-2">
-                                                <Checkbox id={`g-${opt.offset}`} name="gradeOffsets" value={opt.offset.toString()} />
-                                                <Label htmlFor={`g-${opt.offset}`} className="font-normal cursor-pointer">{opt.label}</Label>
-                                            </div>
-                                        ))}
-                                    </div>
+                        <div className="space-y-2">
+                            <Label>詳細</Label>
+                            <MarkdownEditor
+                                name="description"
+                                value={formData.description}
+                                onChange={handleInputChange}
+                                className="min-h-[150px]"
+                                placeholder="持ち物: お弁当など..."
+                            />
+
+                            {myDescTemplates.length > 0 && (
+                                <div className="flex flex-wrap gap-2 pt-2">
+                                    {myDescTemplates.map(d => (
+                                        <Button key={d.id} type="button" variant="outline" size="sm" className="h-6 text-xs" onClick={() => handleInsertDesc(d.content)}>
+                                            <Plus className="h-3 w-3 mr-1" /> {d.title}
+                                        </Button>
+                                    ))}
                                 </div>
                             )}
                         </div>
+
+                        {currentTeam?.category === "school" && (
+                            <div className="space-y-2 pt-2 border-t">
+                                <Label>対象学年 (未選択＝全員)</Label>
+                                <div className="grid grid-cols-3 gap-2 border p-2 rounded text-sm">
+                                    {/* ★修正: gradeOptions (チーム設定) を使用 */}
+                                    {gradeOptions.map((opt) => (
+                                        <div key={opt.offset} className="flex items-center space-x-2">
+                                            <Checkbox id={`g-${opt.offset}`} name="gradeOffsets" value={opt.offset.toString()} />
+                                            <Label htmlFor={`g-${opt.offset}`} className="font-normal cursor-pointer">{opt.label}</Label>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
                     </div>
                 </CardContent>
                 <CardFooter className="justify-end bg-slate-50 p-4">
