@@ -2,7 +2,7 @@ import { createClient } from "@/utils/supabase/server";
 import { notFound, redirect } from "next/navigation";
 import { format } from "date-fns";
 import { ja } from "date-fns/locale";
-import { MapPin, Clock, AlignLeft, Shield, Trash2, Edit, Smile, CalendarClock } from "lucide-react";
+import { MapPin, Clock, AlignLeft, Shield, Trash2, Edit, Smile, CalendarClock, AlertCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -13,6 +13,7 @@ import { AddToCalendarButton } from "@/components/add-to-calendar";
 import { LinkifiedText } from "@/components/linkified-text";
 import { AttendanceToggle } from "@/app/family/attendance-toggle";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
+import { Role } from "@/lib/permissions"; // ★追加
 
 export default async function EventDetailPage({
     params,
@@ -24,38 +25,51 @@ export default async function EventDetailPage({
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) redirect("/login");
 
-    // イベント取得 (scheduled_at も取得)
+    // イベント取得 (teams.owner_id も取得して権限判定に使う)
     const { data: event } = await supabase
         .from("events")
-        .select("*, teams(id, name, category, event_type_config)")
+        .select("*, teams(id, name, category, event_type_config, owner_id)") // ★owner_id追加
         .eq("id", id)
         .single();
 
     if (!event) notFound();
 
-    // 権限チェック
-    const { data: adminRole } = await supabase
-        .from("team_admins")
-        .select("role")
-        .eq("team_id", event.team_id)
-        .eq("user_id", user.id)
-        .single();
-    const isManager = !!adminRole;
+    // ★修正: 権限（Role）の正確な判定ロジック
+    let userRole: Role = 'general';
+    const teamData = event.teams as any;
 
-    // ★追加: 予約投稿のアクセス制御
+    if (teamData.owner_id === user.id) {
+        userRole = 'owner';
+    } else {
+        const { data: admin } = await supabase
+            .from("team_admins")
+            .select("role")
+            .eq("team_id", event.team_id)
+            .eq("user_id", user.id)
+            .single();
+
+        if (admin) {
+            userRole = admin.role as Role;
+        }
+    }
+
+    // 編集・削除ボタン表示用の簡易フラグ (Manager以上)
+    const canManageEvent = ['owner', 'admin', 'manager'].includes(userRole);
+
+    // 予約投稿のアクセス制御
     const now = new Date();
     const scheduledDate = event.scheduled_at ? new Date(event.scheduled_at) : new Date(event.created_at);
     const isScheduled = scheduledDate > now;
 
-    // 管理者でなく、かつ予約時間前の場合は 404 (またはアクセス拒否)
-    if (isScheduled && !isManager) {
+    // 管理者(Manager以上)でなく、かつ予約時間前の場合は 404
+    if (isScheduled && !canManageEvent) {
         notFound();
     }
 
-    // テンプレート取得 (管理者の場合のみ)
+    // テンプレート取得 (Manager以上の場合のみ)
     let locTemplates: any[] = [];
     let descTemplates: any[] = [];
-    if (isManager) {
+    if (canManageEvent) {
         const [lt, dt] = await Promise.all([
             supabase.from("location_templates").select("*").eq("team_id", event.team_id),
             supabase.from("description_templates").select("*").eq("team_id", event.team_id),
@@ -108,8 +122,7 @@ export default async function EventDetailPage({
                     <div className="flex justify-between items-start">
                         <div>
                             <div className="flex items-center gap-2 mb-2">
-                                <Badge variant="outline" className="bg-slate-50 border-slate-200">{(event.teams as any).name}</Badge>
-                                {/* ★追加: 予約中バッジ */}
+                                <Badge variant="outline" className="bg-slate-50 border-slate-200">{teamData.name}</Badge>
                                 {isScheduled && (
                                     <Badge variant="outline" className="text-orange-600 border-orange-200 bg-orange-50 gap-1">
                                         <CalendarClock className="h-3 w-3" />
@@ -122,7 +135,8 @@ export default async function EventDetailPage({
 
                         <div className="flex gap-2 items-start">
                             <AddToCalendarButton event={event} />
-                            {isManager && (
+                            {/* ★修正: canManageEvent で判定 */}
+                            {canManageEvent && (
                                 <>
                                     <form action={async () => {
                                         "use server";
@@ -134,7 +148,7 @@ export default async function EventDetailPage({
                                     </form>
                                     <EditEventDialog
                                         event={event}
-                                        teamConfig={(event.teams as any).event_type_config}
+                                        teamConfig={teamData.event_type_config}
                                         locationTemplates={locTemplates}
                                         descriptionTemplates={descTemplates}
                                     />
@@ -220,7 +234,8 @@ export default async function EventDetailPage({
                 eventId={id}
                 members={members}
                 attendances={attendances || []}
-                isManager={isManager}
+                // ★修正: userRoleを渡す (isManagerは削除)
+                userRole={userRole}
             />
 
         </div>
