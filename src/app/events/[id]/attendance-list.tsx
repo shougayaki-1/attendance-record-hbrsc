@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { updateAttendance } from "@/app/family/actions";
+import { updateAttendance } from "@/actions/family-actions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";

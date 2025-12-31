@@ -3,23 +3,32 @@
 import { createClient } from "@/utils/supabase/server";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { announcementSchema } from "@/lib/schemas"; // ★追加
 
-// お知らせ作成
 export async function createAnnouncement(formData: FormData) {
     const supabase = await createClient();
 
-    const teamId = formData.get("teamId") as string;
-    const title = formData.get("title") as string;
-    const content = formData.get("content") as string;
-    const importance = formData.get("importance") as string; // 'normal' | 'high'
-    const scheduledAt = formData.get("scheduledAt") as string || new Date().toISOString();
+    // 1. バリデーション
+    const validatedFields = announcementSchema.safeParse({
+        teamId: formData.get("teamId"),
+        title: formData.get("title"),
+        content: formData.get("content"),
+        importance: formData.get("importance"),
+        scheduledAt: formData.get("scheduledAt"),
+    });
+
+    if (!validatedFields.success) {
+        throw new Error(validatedFields.error.issues[0].message);
+    }
+
+    const data = validatedFields.data;
 
     const { error } = await supabase.from("announcements").insert({
-        team_id: teamId,
-        title,
-        content,
-        importance,
-        scheduled_at: scheduledAt,
+        team_id: data.teamId,
+        title: data.title,
+        content: data.content,
+        importance: data.importance,
+        scheduled_at: data.scheduledAt || null,
     });
 
     if (error) {
@@ -29,11 +38,7 @@ export async function createAnnouncement(formData: FormData) {
 
     revalidatePath("/information");
     revalidatePath("/");
-    // チームページも更新
-    revalidatePath(`/teams/${teamId}/dashboard`);
-
-    // ダイアログで使う想定なのでリダイレクトは必須ではないですが、一覧に戻るなら
-    // redirect("/information"); 
+    revalidatePath(`/teams/${data.teamId}/dashboard`);
 }
 
 // 既読をつける
@@ -55,7 +60,7 @@ export async function markAsRead(announcementId: string) {
             user_id: user.id,
         });
 
-        revalidatePath("/", "layout"); // バッジ更新
+        revalidatePath("/", "layout");
         revalidatePath("/information");
         revalidatePath(`/information/${announcementId}`);
     }
@@ -78,12 +83,18 @@ export async function updateAnnouncement(formData: FormData) {
     const content = formData.get("content") as string;
     const importance = formData.get("importance") as string;
 
+    // ★追加: 予約日時の更新
+    const scheduledAt = formData.get("scheduledAt") as string;
+
     await supabase.from("announcements").update({
         title,
         content,
         importance,
+        // 空文字ならnull(即時公開扱い)、値があればその時間
+        scheduled_at: scheduledAt || null,
     }).eq("id", id);
 
     revalidatePath(`/information/${id}`);
     revalidatePath("/information");
+    revalidatePath("/");
 }

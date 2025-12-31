@@ -2,7 +2,7 @@ import { createClient } from "@/utils/supabase/server";
 import { notFound, redirect } from "next/navigation";
 import { format } from "date-fns";
 import { ja } from "date-fns/locale";
-import { MapPin, Clock, AlignLeft, Shield, Trash2, Edit, Smile } from "lucide-react";
+import { MapPin, Clock, AlignLeft, Shield, Trash2, Edit, Smile, CalendarClock } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -10,10 +10,9 @@ import { AttendanceList } from "./attendance-list";
 import { deleteEvent } from "../actions";
 import { EditEventDialog } from "./edit-event-dialog";
 import { AddToCalendarButton } from "@/components/add-to-calendar";
-import { MarkdownText } from "@/components/markdown-text"; // Markdown廃止ならLinkifiedTextに変更
 import { LinkifiedText } from "@/components/linkified-text";
 import { AttendanceToggle } from "@/app/family/attendance-toggle";
-import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar"; // ★追加
+import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 
 export default async function EventDetailPage({
     params,
@@ -25,6 +24,7 @@ export default async function EventDetailPage({
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) redirect("/login");
 
+    // イベント取得 (scheduled_at も取得)
     const { data: event } = await supabase
         .from("events")
         .select("*, teams(id, name, category, event_type_config)")
@@ -33,6 +33,7 @@ export default async function EventDetailPage({
 
     if (!event) notFound();
 
+    // 権限チェック
     const { data: adminRole } = await supabase
         .from("team_admins")
         .select("role")
@@ -41,6 +42,17 @@ export default async function EventDetailPage({
         .single();
     const isManager = !!adminRole;
 
+    // ★追加: 予約投稿のアクセス制御
+    const now = new Date();
+    const scheduledDate = event.scheduled_at ? new Date(event.scheduled_at) : new Date(event.created_at);
+    const isScheduled = scheduledDate > now;
+
+    // 管理者でなく、かつ予約時間前の場合は 404 (またはアクセス拒否)
+    if (isScheduled && !isManager) {
+        notFound();
+    }
+
+    // テンプレート取得 (管理者の場合のみ)
     let locTemplates: any[] = [];
     let descTemplates: any[] = [];
     if (isManager) {
@@ -52,7 +64,6 @@ export default async function EventDetailPage({
         descTemplates = dt.data || [];
     }
 
-    // ★修正: avatar_url を取得
     const { data: rawMembers } = await supabase
         .from("members")
         .select("id, name, graduation_year, avatar_url, teams(category)")
@@ -64,7 +75,7 @@ export default async function EventDetailPage({
         id: m.id,
         name: m.name,
         graduation_year: m.graduation_year,
-        avatar_url: m.avatar_url, // ★追加
+        avatar_url: m.avatar_url,
         teams: Array.isArray(m.teams) ? m.teams[0] : m.teams
     }));
 
@@ -83,7 +94,6 @@ export default async function EventDetailPage({
     if (familyUser) {
         const { data: children } = await supabase
             .from("members")
-            // ★修正: avatar_url を取得
             .select("id, name, avatar_url")
             .eq("family_id", familyUser.family_id)
             .eq("team_id", event.team_id);
@@ -91,14 +101,23 @@ export default async function EventDetailPage({
     }
 
     return (
-        <div className="max-w-3xl mx-auto space-y-8 pb-20">
+        <div className="max-w-3xl mx-auto space-y-8 pb-20 p-4 md:p-8">
 
-            <Card>
+            <Card className="border-0 shadow-soft rounded-2xl overflow-hidden">
                 <CardContent className="p-6 space-y-6">
                     <div className="flex justify-between items-start">
                         <div>
-                            <Badge variant="outline" className="mb-2">{(event.teams as any).name}</Badge>
-                            <h1 className="text-2xl font-bold text-gray-900">{event.title}</h1>
+                            <div className="flex items-center gap-2 mb-2">
+                                <Badge variant="outline" className="bg-slate-50 border-slate-200">{(event.teams as any).name}</Badge>
+                                {/* ★追加: 予約中バッジ */}
+                                {isScheduled && (
+                                    <Badge variant="outline" className="text-orange-600 border-orange-200 bg-orange-50 gap-1">
+                                        <CalendarClock className="h-3 w-3" />
+                                        {format(scheduledDate, "M/d HH:mm")} 公開予定
+                                    </Badge>
+                                )}
+                            </div>
+                            <h1 className="text-2xl font-bold text-slate-800">{event.title}</h1>
                         </div>
 
                         <div className="flex gap-2 items-start">
@@ -109,7 +128,7 @@ export default async function EventDetailPage({
                                         "use server";
                                         await deleteEvent(id);
                                     }}>
-                                        <Button variant="ghost" size="icon" className="text-red-500 hover:text-red-600 hover:bg-red-50">
+                                        <Button variant="ghost" size="icon" className="text-red-500 hover:text-red-600 hover:bg-red-50 rounded-xl">
                                             <Trash2 className="h-5 w-5" />
                                         </Button>
                                     </form>
@@ -126,12 +145,12 @@ export default async function EventDetailPage({
 
                     <div className="space-y-4 text-sm">
                         <div className="flex items-center gap-3">
-                            <Clock className="h-5 w-5 text-blue-600" />
+                            <div className="p-2 bg-blue-50 rounded-lg text-blue-600"><Clock className="h-5 w-5" /></div>
                             <div>
-                                <span className="font-bold text-base mr-2">
+                                <span className="font-bold text-base mr-2 text-slate-800">
                                     {format(new Date(event.start_at), "M月d日 (E)", { locale: ja })}
                                 </span>
-                                <span className="text-gray-600">
+                                <span className="text-slate-500">
                                     {format(new Date(event.start_at), "HH:mm")}
                                     {event.end_at && ` 〜 ${format(new Date(event.end_at), "HH:mm")}`}
                                 </span>
@@ -140,11 +159,11 @@ export default async function EventDetailPage({
 
                         {event.location && (
                             <div className="flex items-center gap-3">
-                                <MapPin className="h-5 w-5 text-orange-600" />
+                                <div className="p-2 bg-orange-50 rounded-lg text-orange-600"><MapPin className="h-5 w-5" /></div>
                                 <div className="flex items-center gap-2">
-                                    <span>{event.location}</span>
+                                    <span className="text-slate-700">{event.location}</span>
                                     {event.location_url && (
-                                        <a href={event.location_url} target="_blank" rel="noopener noreferrer" className="text-blue-500 underline text-xs">
+                                        <a href={event.location_url} target="_blank" rel="noopener noreferrer" className="text-primary underline text-xs">
                                             地図を開く
                                         </a>
                                     )}
@@ -154,8 +173,8 @@ export default async function EventDetailPage({
 
                         {event.description && (
                             <div className="flex items-start gap-3">
-                                <AlignLeft className="h-5 w-5 text-slate-600 mt-0.5" />
-                                <div className="text-gray-700 flex-1">
+                                <div className="p-2 bg-slate-50 rounded-lg text-slate-500"><AlignLeft className="h-5 w-5" /></div>
+                                <div className="text-slate-700 flex-1 pt-1.5">
                                     <LinkifiedText content={event.description} />
                                 </div>
                             </div>
@@ -165,9 +184,9 @@ export default async function EventDetailPage({
             </Card>
 
             {myChildren.length > 0 && (
-                <Card className="border-blue-200 bg-blue-50/30">
+                <Card className="border-primary/20 bg-primary/5 rounded-2xl shadow-none">
                     <CardHeader className="pb-3">
-                        <CardTitle className="text-lg flex items-center gap-2 text-blue-800">
+                        <CardTitle className="text-lg flex items-center gap-2 text-primary">
                             <Smile className="h-5 w-5" />
                             出欠を回答する
                         </CardTitle>
@@ -177,8 +196,7 @@ export default async function EventDetailPage({
                             const myAtt = attendances?.find(a => a.member_id === child.id);
                             return (
                                 <div key={child.id} className="space-y-2">
-                                    {/* ★修正: 子供のアバター表示 */}
-                                    <div className="flex items-center gap-2 font-bold text-sm text-gray-700">
+                                    <div className="flex items-center gap-2 font-bold text-sm text-slate-700">
                                         <Avatar className="h-6 w-6">
                                             <AvatarImage src={child.avatar_url || ""} />
                                             <AvatarFallback className="bg-white">{child.name[0]}</AvatarFallback>

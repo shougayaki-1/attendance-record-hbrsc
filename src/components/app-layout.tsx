@@ -1,11 +1,9 @@
 import { SidebarContent } from "./sidebar-content";
-import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
-import { Button } from "@/components/ui/button";
-import { Menu } from "lucide-react";
 import { createClient } from "@/utils/supabase/server";
 import { MobileNav } from "./mobile-nav";
-// ★追加: モバイル用FABと新規作成コンポーネント用
 import { MobileCreateFab } from "./mobile-create-fab";
+import { RealtimeTracker } from "./realtime-tracker";
+import { MobileHeader } from "./mobile-header";
 
 export async function AppLayout({ children }: { children: React.ReactNode }) {
     const supabase = await createClient();
@@ -13,71 +11,107 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
 
     if (!user) return <>{children}</>;
 
-    // --- 1. 基本権限情報 & チームIDの収集 ---
-    const { data: familyUser } = await supabase.from("family_users").select("family_id").eq("user_id", user.id).single();
-    const isFamily = !!familyUser;
+    // --- 1. 基本情報を並列取得 ---
+    // ここは配列リテラルで渡しているため、型推論が柔軟に働きエラーになりにくい箇所です
+    const [familyRes, adminRes, ownedRes] = await Promise.all([
+        supabase.from("family_users").select("family_id").eq("user_id", user.id).single(),
+        supabase.from("team_admins").select("role, team_id").eq("user_id", user.id),
+        supabase.from("teams").select("id").eq("owner_id", user.id)
+    ]);
 
-    const { data: adminRoles } = await supabase.from("team_admins").select("role, team_id").eq("user_id", user.id);
+    const familyUser = familyRes.data;
+    const adminRoles = adminRes.data;
+    const ownedTeams = ownedRes.data;
+
+    const isFamily = !!familyUser;
     const hasOwnerRole = adminRoles?.some(r => r.role === 'owner') ?? false;
     const hasStaffRole = adminRoles?.some(r => ['coach', 'manager', 'owner'].includes(r.role)) ?? false;
-
     const permissions = { isFamily, isManager: hasStaffRole, isAdmin: hasOwnerRole };
 
+    // ID収集
     const adminTeamIds = adminRoles?.map(r => r.team_id) || [];
+    const ownedTeamIds = ownedTeams?.map(t => t.id) || [];
     let familyTeamIds: string[] = [];
+
     if (familyUser) {
         const { data: familyMembers } = await supabase.from("members").select("team_id").eq("family_id", familyUser.family_id);
         familyTeamIds = familyMembers?.map(m => m.team_id) || [];
     }
-    const { data: ownedTeams } = await supabase.from("teams").select("id").eq("owner_id", user.id);
-    const ownedTeamIds = ownedTeams?.map(t => t.id) || [];
+
     const allTeamIds = Array.from(new Set([...adminTeamIds, ...familyTeamIds, ...ownedTeamIds]));
+    const manageableTeamIds = Array.from(new Set([...adminTeamIds, ...ownedTeamIds]));
 
-    // --- 2. 未読カウント ---
-    let unreadCount = 0;
+    // --- 2. チームデータと未読、テンプレートを並列取得 ---
+
+    const promises: Promise<any>[] = [];
+
+    // A. チーム一覧
     if (allTeamIds.length > 0) {
-        const { data: recentAnnouncements } = await supabase
-            .from("announcements")
-            .select("id")
-            .in("team_id", allTeamIds)
-            .gte("created_at", new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString());
-
-        if (recentAnnouncements && recentAnnouncements.length > 0) {
-            const { data: myReads } = await supabase.from("announcement_reads").select("announcement_id").eq("user_id", user.id).in("announcement_id", recentAnnouncements.map(a => a.id));
-            const readIds = new Set(myReads?.map(r => r.announcement_id));
-            unreadCount = recentAnnouncements.filter(a => !readIds.has(a.id)).length;
-        }
+        promises.push(
+            supabase.from("teams")
+                .select("id, name, logo_url, category, event_type_config, default_event_template_id, grade_config")
+                .in("id", allTeamIds)
+                .order("name") as unknown as Promise<any> // ★修正: as unknown as Promise<any>
+        );
+    } else {
+        promises.push(Promise.resolve({ data: [] }));
     }
 
-    // --- 3. チーム一覧 & テンプレート一括取得 ---
-    let myTeams: any[] = [];
+    // B. 未読カウント用のお知らせ
     if (allTeamIds.length > 0) {
-        const { data } = await supabase.from("teams").select("id, name, logo_url, category, event_type_config, default_event_template_id, grade_config").in("id", allTeamIds).order("name");
-        myTeams = data || [];
+        promises.push(
+            supabase.from("announcements")
+                .select("id")
+                .in("team_id", allTeamIds)
+                .gte("created_at", new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString()) as unknown as Promise<any> // ★修正
+        );
+    } else {
+        promises.push(Promise.resolve({ data: [] }));
+    }
+
+    // C. テンプレート類 (管理者のみ)
+    if (manageableTeamIds.length > 0) {
+        // ★修正: 全て as unknown as Promise<any> を追加
+        promises.push(supabase.from("event_templates").select("*").in("team_id", manageableTeamIds) as unknown as Promise<any>);
+        promises.push(supabase.from("location_templates").select("*").in("team_id", manageableTeamIds) as unknown as Promise<any>);
+        promises.push(supabase.from("description_templates").select("*").in("team_id", manageableTeamIds) as unknown as Promise<any>);
+        promises.push(supabase.from("announcement_templates").select("*").in("team_id", manageableTeamIds) as unknown as Promise<any>);
+    } else {
+        promises.push(Promise.resolve({ data: [] }));
+        promises.push(Promise.resolve({ data: [] }));
+        promises.push(Promise.resolve({ data: [] }));
+        promises.push(Promise.resolve({ data: [] }));
+    }
+
+    // 一括待機
+    const [
+        teamsRes,
+        announcementsRes,
+        etRes, ltRes, dtRes, atRes
+    ] = await Promise.all(promises);
+
+    const myTeams = teamsRes.data || [];
+
+    // 未読計算
+    let unreadCount = 0;
+    const recentAnnouncements = announcementsRes.data || [];
+    if (recentAnnouncements.length > 0) {
+        const { data: myReads } = await supabase
+            .from("announcement_reads")
+            .select("announcement_id")
+            .eq("user_id", user.id)
+            .in("announcement_id", recentAnnouncements.map((a: any) => a.id));
+        const readIds = new Set(myReads?.map(r => r.announcement_id));
+        unreadCount = recentAnnouncements.filter((a: any) => !readIds.has(a.id)).length;
     }
 
     let globalData = {
         teams: myTeams,
-        eventTemplates: [] as any[],
-        locationTemplates: [] as any[],
-        descTemplates: [] as any[],
-        announcementTemplates: [] as any[], // 追加
+        eventTemplates: etRes.data || [],
+        locationTemplates: ltRes.data || [],
+        descTemplates: dtRes.data || [],
+        announcementTemplates: atRes.data || [],
     };
-
-    const manageableTeamIds = Array.from(new Set([...adminTeamIds, ...ownedTeamIds]));
-    if (manageableTeamIds.length > 0) {
-        const [et, lt, dt, at] = await Promise.all([
-            supabase.from("event_templates").select("*").in("team_id", manageableTeamIds),
-            supabase.from("location_templates").select("*").in("team_id", manageableTeamIds),
-            supabase.from("description_templates").select("*").in("team_id", manageableTeamIds),
-            // ★追加: お知らせテンプレート取得
-            supabase.from("announcement_templates").select("*").in("team_id", manageableTeamIds),
-        ]);
-        globalData.eventTemplates = et.data || [];
-        globalData.locationTemplates = lt.data || [];
-        globalData.descTemplates = dt.data || [];
-        globalData.announcementTemplates = at.data || [];
-    }
 
     return (
         <div className="flex min-h-screen w-full bg-[#F8F9FA]">
@@ -92,10 +126,15 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
             </aside>
 
             <div className="flex-1 flex flex-col md:pl-72 mb-16 md:mb-0">
-                <header className="md:hidden flex h-14 items-center justify-center border-b bg-white sticky top-0 z-40">
-                    <div className="font-bold font-display text-primary text-lg">Attendance</div>
-                </header>
-                <main className="flex-1 p-4 md:p-8 max-w-7xl mx-auto w-full">
+                <MobileHeader
+                    email={user.email || ""}
+                    permissions={permissions}
+                    unreadCount={unreadCount}
+                    teams={globalData.teams}
+                    globalData={globalData}
+                />
+
+                <main className="flex-1 max-w-7xl mx-auto w-full">
                     {children}
                 </main>
             </div>
@@ -108,7 +147,6 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
                 globalData={globalData}
             />
 
-            {/* ★追加: モバイル用FAB (管理者のみ) */}
             {permissions.isManager && (
                 <MobileCreateFab
                     teams={globalData.teams}
@@ -118,6 +156,8 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
                     announcementTemplates={globalData.announcementTemplates}
                 />
             )}
+
+            <RealtimeTracker />
         </div>
     );
 }

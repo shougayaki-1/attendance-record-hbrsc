@@ -1,6 +1,6 @@
 "use client";
 
-import { deleteAnnouncement } from "../actions";
+import { deleteAnnouncement } from "@/actions/announcement-actions";
 import { Button } from "@/components/ui/button";
 import { Trash2 } from "lucide-react";
 

@@ -1,80 +1,83 @@
-import { createTeam } from "../actions";
+"use client"; // フックを使うためClient Component化
+
+import { useState } from "react";
+import { createTeam } from "@/actions/team-actions"; // actionsの場所注意
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-    Card,
-    CardHeader,
-    CardTitle,
-    CardDescription,
-    CardContent,
-    CardFooter,
-} from "@/components/ui/card";
-import {
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-} from "@/components/ui/select";
-import Link from "next/link"; // ★追加: 1行目あたりに
-
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import Link from "next/link";
+import { Users, ArrowLeft, Loader2, Plus } from "lucide-react";
+import { toast } from "sonner";
 
 export default function CreateTeamPage() {
+    const [isSubmitting, setIsSubmitting] = useState(false);
+
+    const handleSubmit = async (formData: FormData) => {
+        setIsSubmitting(true);
+        try {
+            await createTeam(formData);
+            // 成功時はリダイレクトされるためToastは一瞬ですが念のため
+            toast.success("チームを作成しました");
+        } catch (e) {
+            toast.error("作成に失敗しました");
+            setIsSubmitting(false);
+        }
+    };
+
     return (
-        <div className="flex min-h-screen items-center justify-center bg-gray-50 p-4">
-            <Card className="w-full max-w-lg">
-                <CardHeader>
-                    <CardTitle>チームを新規作成</CardTitle>
-                    <CardDescription>
-                        チーム名とカテゴリを設定してください。<br />
-                        あなたは自動的に「管理者（Owner）」になります。
+        <div className="flex min-h-screen items-center justify-center bg-[#F8F9FA] p-4">
+            <Card className="w-full max-w-lg border-0 shadow-soft rounded-2xl overflow-hidden">
+                <div className="bg-primary/5 p-6 text-center border-b border-primary/10">
+                    <div className="mx-auto bg-white p-3 rounded-full w-fit mb-3 shadow-sm text-primary">
+                        <Users className="h-8 w-8" />
+                    </div>
+                    <CardTitle className="text-2xl font-poppins font-extrabold text-primary">Create Team</CardTitle>
+                    <CardDescription className="mt-2 text-slate-600">
+                        新しいチームを作成して、活動を始めましょう。
                     </CardDescription>
-                </CardHeader>
+                </div>
 
-                {/* Server Actionを呼び出すフォーム */}
-                <form action={createTeam}>
-                    <CardContent className="space-y-4">
-
-                        {/* チーム名入力 */}
+                <form action={handleSubmit}>
+                    <CardContent className="space-y-6 p-6">
                         <div className="space-y-2">
-                            <Label htmlFor="name">チーム名</Label>
+                            <Label className="font-bold text-slate-700">チーム名</Label>
                             <Input
-                                id="name"
                                 name="name"
                                 placeholder="例: ホワイトベアーズ, ○○小学校PTA"
                                 required
+                                className="h-12 rounded-xl text-lg"
                             />
                         </div>
 
-                        {/* カテゴリ選択 */}
                         <div className="space-y-2">
-                            <Label htmlFor="category">チームの種類</Label>
+                            <Label className="font-bold text-slate-700">チームの種類</Label>
                             <Select name="category" required defaultValue="school">
-                                <SelectTrigger>
+                                <SelectTrigger className="h-12 rounded-xl">
                                     <SelectValue placeholder="選択してください" />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    <SelectItem value="school">
-                                        学校・学年あり (例: スポ少, 部活)
-                                    </SelectItem>
-                                    <SelectItem value="general">
-                                        一般・社会人 (学年管理なし)
-                                    </SelectItem>
+                                    <SelectItem value="school">学校・学年あり (例: 部活, スポ少)</SelectItem>
+                                    <SelectItem value="general">一般・社会人 (学年管理なし)</SelectItem>
                                 </SelectContent>
                             </Select>
-                            <p className="text-xs text-gray-500">
-                                ※「学校」を選ぶと、メンバーごとに「卒業年度（学年）」を管理できます。
+                            <p className="text-xs text-slate-400 pl-1">
+                                ※「学校」を選ぶと、メンバーごとに「学年（卒業年度）」を管理できます。
                             </p>
                         </div>
-
                     </CardContent>
 
-                    <CardFooter className="flex justify-between">
-                        <Button variant="ghost" type="button" asChild>
-                            <Link href="/">キャンセル</Link>
+                    <CardFooter className="flex flex-col-reverse sm:flex-row justify-between gap-4 p-6 bg-slate-50 border-t border-slate-100">
+                        <Button variant="ghost" type="button" asChild className="rounded-xl text-slate-500 hover:text-slate-700">
+                            <Link href="/">
+                                <ArrowLeft className="mr-2 h-4 w-4" /> キャンセル
+                            </Link>
                         </Button>
-                        <Button type="submit">作成する</Button>
+                        <Button type="submit" disabled={isSubmitting} className="rounded-xl bg-primary hover:bg-primary/90 font-bold shadow-md w-full sm:w-auto h-11 px-8">
+                            {isSubmitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Plus className="mr-2 h-4 w-4" />}
+                            作成する
+                        </Button>
                     </CardFooter>
                 </form>
             </Card>

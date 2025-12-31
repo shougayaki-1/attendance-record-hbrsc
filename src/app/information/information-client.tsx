@@ -9,24 +9,13 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CalendarDays, List, Bell } from "lucide-react";
 import { AnnouncementCard } from "@/components/announcement-card";
 
-type AnnouncementType = {
-  id: string;
-  title: string;
-  content: string;
-  importance: string;
-  created_at: string;
-  team_id: string;
-  teams: { name: string };
-  announcement_reads: { user_id: string }[];
-};
-
 type Props = {
-  announcements: AnnouncementType[];
+  announcements: any[];
   teams: { id: string; name: string }[];
   currentUserId: string;
 };
-export function InformationClient({ announcements, teams, currentUserId }: any) {
-  // ... (Stateロジックは既存のまま) ...
+
+export function InformationClient({ announcements, teams, currentUserId }: Props) {
   const [filterTeamId, setFilterTeamId] = useState<string>("all");
   const [viewMode, setViewMode] = useState<"list" | "calendar">("list");
   const [selectedDate, setSelectedDate] = useState<Date | undefined>(new Date());
@@ -42,12 +31,12 @@ export function InformationClient({ announcements, teams, currentUserId }: any) 
   });
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 pb-20">
       {/* コントロールバー */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-4 rounded-2xl border border-slate-100 shadow-soft sticky top-0 z-10">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-4 rounded-2xl border border-slate-100 shadow-soft sticky top-0 z-10 w-full">
         <div className="w-full sm:w-[200px]">
           <Select value={filterTeamId} onValueChange={setFilterTeamId}>
-            <SelectTrigger className="rounded-xl border-slate-200"><SelectValue placeholder="全てのチーム" /></SelectTrigger>
+            <SelectTrigger className="rounded-xl border-slate-200 w-full"><SelectValue placeholder="全てのチーム" /></SelectTrigger>
             <SelectContent>
               <SelectItem value="all">全てのチーム</SelectItem>
               {teams.map((team: any) => (
@@ -56,10 +45,16 @@ export function InformationClient({ announcements, teams, currentUserId }: any) 
             </SelectContent>
           </Select>
         </div>
-        <Tabs value={viewMode} onValueChange={(v: string) => setViewMode(v as "list" | "calendar")}>
-          <TabsList className="bg-slate-100 rounded-xl">
-            <TabsTrigger value="list" className="rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-sm flex items-center gap-2"><List className="h-4 w-4" /> <span className="hidden sm:inline">リスト</span></TabsTrigger>
-            <TabsTrigger value="calendar" className="rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-sm flex items-center gap-2"><CalendarDays className="h-4 w-4" /> <span className="hidden sm:inline">カレンダー</span></TabsTrigger>
+
+        {/* スマホ対応: 幅いっぱいに広げる */}
+        <Tabs value={viewMode} onValueChange={(v: string) => setViewMode(v as "list" | "calendar")} className="w-full sm:w-auto">
+          <TabsList className="bg-slate-100 rounded-xl w-full sm:w-auto grid grid-cols-2 sm:flex">
+            <TabsTrigger value="list" className="rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-sm flex items-center gap-2 justify-center">
+              <List className="h-4 w-4" /> <span className="">リスト</span>
+            </TabsTrigger>
+            <TabsTrigger value="calendar" className="rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-sm flex items-center gap-2 justify-center">
+              <CalendarDays className="h-4 w-4" /> <span className="">カレンダー</span>
+            </TabsTrigger>
           </TabsList>
         </Tabs>
       </div>
@@ -78,14 +73,14 @@ export function InformationClient({ announcements, teams, currentUserId }: any) 
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-          <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-soft flex justify-center h-fit">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-8 w-full">
+          <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-soft flex justify-center h-fit w-full overflow-hidden">
             <Calendar
               mode="single"
               selected={selectedDate}
               onSelect={setSelectedDate}
               locale={ja}
-              className="rounded-xl"
+              className="rounded-xl w-full"
               modifiers={{ hasEvent: activeDays }}
               modifiersClassNames={{ hasEvent: "font-bold text-primary underline decoration-primary underline-offset-4" }}
             />

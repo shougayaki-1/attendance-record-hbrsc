@@ -15,6 +15,7 @@ export async function createEvent(formData: FormData) {
     const description = formData.get("description") as string;
     const eventType = formData.get("eventType") as string;
     const startAt = formData.get("startAt") as string;
+    const scheduledAt = formData.get("scheduledAt") as string || new Date().toISOString();
     const endAt = formData.get("endAt") as string;
 
     // 学年処理
@@ -34,9 +35,10 @@ export async function createEvent(formData: FormData) {
         location_url: locationUrl || null,
         description,
         target_grad_years: targetGradYears,
+        scheduled_at: scheduledAt,
     })
-    .select()
-    .single();
+        .select()
+        .single();
 
     if (error) {
         console.error("Create Event Error:", error);

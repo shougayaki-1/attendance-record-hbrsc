@@ -1,9 +1,10 @@
 import { createClient } from "@/utils/supabase/server";
 import { redirect } from "next/navigation";
-import { acceptMemberInvite } from "@/app/admin/members/invite-actions";
+// ★修正: パスを変更 (admin配下から共通アクションへ)
+import { acceptMemberInvite } from "@/actions/member-invite-actions";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader, CardTitle, CardContent, CardDescription, CardFooter } from "@/components/ui/card";
-import { UserPlus } from "lucide-react";
+import { UserPlus, CheckCircle2, AlertCircle } from "lucide-react";
 import Link from "next/link";
 
 export default async function MemberInvitePage({
@@ -15,8 +16,7 @@ export default async function MemberInvitePage({
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
 
-    // 未ログインならログインページへ (リダイレクト先を修正)
-    // ★修正: リダイレクト先も /invite/member/... に合わせる
+    // 未ログインならログインページへ
     if (!user) {
         redirect(`/login?next=/invite/member/${token}`);
     }
@@ -30,13 +30,17 @@ export default async function MemberInvitePage({
         .is("used_at", null)
         .single();
 
+    // 無効な場合
     if (!invite) {
         return (
-            <div className="min-h-screen flex items-center justify-center bg-gray-50 p-4">
-                <Card className="w-full max-w-md text-center p-6">
-                    <h2 className="text-xl font-bold text-red-600 mb-2">リンクが無効です</h2>
-                    <p className="text-gray-500 mb-4">招待リンクが期限切れか、既に使用されています。</p>
-                    <Button asChild><Link href="/">トップへ戻る</Link></Button>
+            <div className="min-h-screen flex items-center justify-center bg-[#F8F9FA] p-4">
+                <Card className="w-full max-w-md text-center p-6 border-0 shadow-soft rounded-2xl">
+                    <div className="mx-auto bg-red-50 p-4 rounded-full w-fit mb-4 text-red-500">
+                        <AlertCircle className="h-8 w-8" />
+                    </div>
+                    <h2 className="text-xl font-bold text-slate-800 mb-2">リンクが無効です</h2>
+                    <p className="text-slate-500 mb-6">招待リンクが期限切れか、既に使用されています。</p>
+                    <Button asChild variant="outline" className="rounded-xl"><Link href="/">トップへ戻る</Link></Button>
                 </Card>
             </div>
         );
@@ -51,41 +55,40 @@ export default async function MemberInvitePage({
     const memberNames = targets?.map(m => m.name).join("、") || "不明なメンバー";
 
     return (
-        <div className="min-h-screen flex items-center justify-center bg-gray-50 p-4">
-            <Card className="w-full max-w-md">
-                <CardHeader className="text-center">
-                    <div className="mx-auto bg-blue-100 p-3 rounded-full w-fit mb-2">
-                        <UserPlus className="h-8 w-8 text-blue-600" />
+        <div className="min-h-screen flex items-center justify-center bg-[#F8F9FA] p-4">
+            <Card className="w-full max-w-md border-0 shadow-soft rounded-2xl overflow-hidden">
+                <div className="bg-primary/5 p-6 text-center border-b border-primary/10">
+                    <div className="mx-auto bg-white p-3 rounded-full w-fit mb-3 shadow-sm text-primary">
+                        <UserPlus className="h-8 w-8" />
                     </div>
-                    <CardTitle>選手連携の招待</CardTitle>
-                    <CardDescription>
-                        チーム <strong>{(invite.teams as any).name}</strong> から招待が届いています。
+                    <CardTitle className="text-xl font-poppins text-primary">Invitation</CardTitle>
+                    <CardDescription className="mt-2 text-slate-600">
+                        チーム <strong>{(invite.teams as any).name}</strong> から<br />選手連携の招待が届いています。
                     </CardDescription>
-                </CardHeader>
+                </div>
 
-                <CardContent className="space-y-4">
-                    <div className="bg-slate-50 p-4 rounded-lg border text-center">
-                        <p className="text-xs text-gray-500 mb-1">以下の選手の保護者として登録します</p>
-                        <p className="text-lg font-bold text-gray-900">{memberNames}</p>
+                <CardContent className="space-y-6 p-6">
+                    <div className="bg-slate-50 p-4 rounded-xl border border-slate-100 text-center">
+                        <p className="text-xs text-slate-400 mb-1 font-bold uppercase tracking-wider">Target Members</p>
+                        <p className="text-lg font-bold text-slate-800">{memberNames}</p>
                     </div>
 
                     <form action={async () => {
                         "use server";
                         const res = await acceptMemberInvite(token);
-
                         if (res.success) redirect("/");
-                        // ★修正: エラー時のリダイレクト先も合わせる
                         else redirect(`/invite/member/${token}?error=${encodeURIComponent(res.message || "エラー")}`);
                     }}>
-                        <Button className="w-full bg-blue-600 hover:bg-blue-700" size="lg">
+                        <Button className="w-full h-12 rounded-xl bg-primary hover:bg-primary/90 text-white font-bold text-base shadow-md transition-transform active:scale-[0.98]">
+                            <CheckCircle2 className="mr-2 h-5 w-5" />
                             連携して始める
                         </Button>
                     </form>
                 </CardContent>
 
-                <CardFooter className="justify-center">
-                    <Button variant="link" size="sm" asChild>
-                        <Link href="/" className="text-gray-400">キャンセルして戻る</Link>
+                <CardFooter className="justify-center pb-6 bg-slate-50/50 pt-4">
+                    <Button variant="link" size="sm" asChild className="text-slate-400 hover:text-slate-600">
+                        <Link href="/">キャンセルして戻る</Link>
                     </Button>
                 </CardFooter>
             </Card>

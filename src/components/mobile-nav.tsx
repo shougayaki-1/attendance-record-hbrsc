@@ -4,7 +4,10 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { LayoutDashboard, Calendar, Bell, Menu } from "lucide-react";
-import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
+import {
+    Sheet, SheetContent, SheetTrigger,
+    SheetHeader, SheetTitle, SheetDescription
+} from "@/components/ui/sheet";
 import { SidebarContent } from "./sidebar-content";
 import { useState } from "react";
 
@@ -78,13 +81,19 @@ export function MobileNav({ email, permissions, unreadCount, teams, globalData }
                         <span className="text-[10px] font-bold">Menu</span>
                     </SheetTrigger>
                     <SheetContent side="left" className="p-0 w-80">
-                        {/* サイドバーコンテンツを再利用 */}
+                        <SheetHeader className="sr-only">
+                            <SheetTitle>ナビゲーションメニュー</SheetTitle>
+                            <SheetDescription>サイト内の移動用メニュー</SheetDescription>
+                        </SheetHeader>
+
+                        {/* サイドバーコンテンツを再利用: onNavClickで閉じる */}
                         <SidebarContent
                             email={email}
                             permissions={permissions}
                             unreadCount={unreadCount}
                             teams={teams}
                             globalData={globalData}
+                            onNavClick={() => setOpen(false)}
                         />
                     </SheetContent>
                 </Sheet>

@@ -1,12 +1,9 @@
-import { joinFamily } from "@/app/family/settings/actions";
+import { joinFamily } from "@/actions/family-actions";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { CheckCircle2, XCircle } from "lucide-react";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from "@/components/ui/card";
+import { Home, CheckCircle2, AlertCircle } from "lucide-react"; // アイコン変更
 import Link from "next/link";
 import { redirect } from "next/navigation";
-
-// クライアントコンポーネントとして実装して、ボタンアクションで参加させる形でも良いですが、
-// シンプルにフォームアクションで実装します。
 
 export default async function InvitePage({
     params,
@@ -15,19 +12,21 @@ export default async function InvitePage({
 }) {
     const { token } = await params;
 
-    // 自動的に参加処理を走らせるか、ボタンを押させるか。
-    // 安全のため「ボタンを押して参加」にします。
-
     return (
-        <div className="min-h-screen flex items-center justify-center bg-gray-50 p-4">
-            <Card className="w-full max-w-md text-center">
-                <CardHeader>
-                    <CardTitle>家族への招待</CardTitle>
-                    <CardDescription>
-                        家族グループへの招待が届いています。
+        <div className="min-h-screen flex items-center justify-center bg-[#F8F9FA] p-4">
+            <Card className="w-full max-w-md border-0 shadow-soft rounded-2xl overflow-hidden">
+                <div className="bg-primary/5 p-6 text-center border-b border-primary/10">
+                    <div className="mx-auto bg-white p-3 rounded-full w-fit mb-3 shadow-sm text-primary">
+                        <Home className="h-8 w-8" />
+                    </div>
+                    <CardTitle className="text-xl font-poppins text-primary">Family Invitation</CardTitle>
+                    <CardDescription className="mt-2 text-slate-600">
+                        家族グループへの招待が届いています。<br />
+                        参加すると、お子様の予定を共有できます。
                     </CardDescription>
-                </CardHeader>
-                <CardContent>
+                </div>
+
+                <CardContent className="p-6">
                     <form action={async () => {
                         "use server";
                         const result = await joinFamily(token);
@@ -35,20 +34,21 @@ export default async function InvitePage({
                             redirect("/");
                         } else {
                             // エラー表示 (簡易)
-                            return redirect(`/invite/${token}?error=${encodeURIComponent(result.message || "")}`);
+                            redirect(`/invite/family/${token}?error=${encodeURIComponent(result.message || "")}`);
                         }
                     }}>
-                        <Button className="w-full bg-blue-600 hover:bg-blue-700">
+                        <Button className="w-full h-12 rounded-xl bg-primary hover:bg-primary/90 text-white font-bold text-base shadow-md transition-transform active:scale-[0.98]">
+                            <CheckCircle2 className="mr-2 h-5 w-5" />
                             参加する
                         </Button>
                     </form>
-
-                    <div className="mt-4">
-                        <Button variant="link" asChild>
-                            <Link href="/">トップへ戻る</Link>
-                        </Button>
-                    </div>
                 </CardContent>
+
+                <CardFooter className="justify-center pb-6 bg-slate-50/50 pt-4">
+                    <Button variant="link" size="sm" asChild className="text-slate-400 hover:text-slate-600">
+                        <Link href="/">キャンセルして戻る</Link>
+                    </Button>
+                </CardFooter>
             </Card>
         </div>
     );

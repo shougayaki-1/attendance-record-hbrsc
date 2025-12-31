@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useParams } from "next/navigation";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from "@/components/ui/dialog"; // ★追加
 import { Button } from "@/components/ui/button";
 import { Bell } from "lucide-react";
 import { CreateInfoForm } from "@/components/create-info-form";
@@ -35,6 +35,10 @@ export function GlobalCreateInfoDialog({ teams }: Props) {
                         </div>
                         お知らせを配信
                     </DialogTitle>
+                    {/* ★追加 */}
+                    <DialogDescription className="text-sm text-slate-500 pl-1">
+                        チームメンバーへのお知らせを作成・配信します。
+                    </DialogDescription>
                 </DialogHeader>
 
                 <CreateInfoForm

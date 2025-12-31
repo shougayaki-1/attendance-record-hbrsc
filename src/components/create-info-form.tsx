@@ -10,26 +10,25 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Card, CardContent, CardFooter } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { Loader2, Send, CalendarClock, Copy } from "lucide-react";
+import { toast } from "sonner"; // ★追加
 
 type Props = {
     teams: { id: string; name: string }[];
     defaultTeamId?: string;
-    announcementTemplates?: any[]; // 追加
+    announcementTemplates?: any[];
 };
 
 export function CreateInfoForm({ teams, defaultTeamId, announcementTemplates = [] }: Props) {
     const [isSubmitting, setIsSubmitting] = useState(false);
 
-    // フォームステート
     const [title, setTitle] = useState("");
     const [content, setContent] = useState("");
-    const [scheduledAt, setScheduledAt] = useState(""); // YYYY-MM-DDTHH:mm
+    const [scheduledAt, setScheduledAt] = useState("");
 
     const initialTeamId = defaultTeamId && teams.some(t => t.id === defaultTeamId)
         ? defaultTeamId
         : teams[0]?.id;
 
-    // テンプレート適用ハンドラ
     const handleTemplateSelect = (tplId: string) => {
         const tpl = announcementTemplates.find(t => t.id === tplId);
         if (tpl) {
@@ -44,13 +43,15 @@ export function CreateInfoForm({ teams, defaultTeamId, announcementTemplates = [
         try {
             const formData = new FormData(e.currentTarget);
             await createAnnouncement(formData);
-            alert(scheduledAt ? "予約投稿を保存しました" : "お知らせを配信しました");
-            // フォームリセット
+
+            // ★変更: alert -> toast
+            toast.success(scheduledAt ? "予約投稿を保存しました" : "お知らせを配信しました");
+
             setTitle("");
             setContent("");
             setScheduledAt("");
         } catch {
-            alert("エラーが発生しました");
+            toast.error("エラーが発生しました");
         } finally {
             setIsSubmitting(false);
         }
@@ -76,7 +77,6 @@ export function CreateInfoForm({ teams, defaultTeamId, announcementTemplates = [
                         </Select>
                     </div>
 
-                    {/* ★追加: テンプレート選択 */}
                     {announcementTemplates.length > 0 && (
                         <div className="bg-slate-50 p-3 rounded-xl border border-dashed border-slate-300 flex items-center gap-2">
                             <Copy className="h-4 w-4 text-primary" />
@@ -131,7 +131,6 @@ export function CreateInfoForm({ teams, defaultTeamId, announcementTemplates = [
                         />
                     </div>
 
-                    {/* ★追加: 予約投稿 */}
                     <div className="space-y-2 pt-2 border-t">
                         <Label className="flex items-center gap-2 text-slate-700"><CalendarClock className="h-4 w-4" /> 予約投稿 (任意)</Label>
                         <Input

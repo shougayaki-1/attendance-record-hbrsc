@@ -9,11 +9,10 @@ import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import {
     LayoutDashboard, Calendar, Bell, Settings,
-    LogOut, PlusCircle, Shield
+    LogOut, PlusCircle, Shield, User
 } from "lucide-react";
 import { signOut } from "@/app/login/actions";
 import { GlobalCreateEventDialog } from "./global-create-event-dialog";
-// ★追加: お知らせ作成ダイアログをインポート
 import { GlobalCreateInfoDialog } from "./global-create-info-dialog";
 
 type UserPermissions = {
@@ -22,54 +21,63 @@ type UserPermissions = {
     isAdmin: boolean;
 };
 
+type Team = {
+    id: string;
+    name: string;
+    logo_url?: string | null;
+};
+
+type GlobalData = {
+    teams: any[];
+    eventTemplates: any[];
+    locationTemplates: any[];
+    descTemplates: any[];
+};
+
 type Props = {
     email: string;
     permissions: UserPermissions;
     unreadCount?: number;
-    teams?: { id: string; name: string; logo_url?: string | null }[];
-    globalData: {
-        teams: any[];
-        eventTemplates: any[];
-        locationTemplates: any[];
-        descTemplates: any[];
-    };
+    teams?: Team[];
+    globalData: GlobalData;
+    onNavClick?: () => void; // ★追加: リンククリック時のコールバック
 };
 
-export function SidebarContent({ email, permissions, unreadCount = 0, teams = [], globalData }: Props) {
+// NavItemコンポーネントを外に出して最適化
+const NavItem = ({ href, icon: Icon, label, badgeCount, isActive, onClick }: { href: string; icon: any; label: string; badgeCount?: number; isActive: boolean; onClick?: () => void }) => {
+    return (
+        <Button
+            variant="ghost"
+            className={cn(
+                "w-full justify-start gap-3 mb-1 font-medium h-10 rounded-lg transition-all",
+                isActive
+                    ? "bg-primary-light text-primary hover:bg-primary-light"
+                    : "text-text-main hover:bg-slate-50"
+            )}
+            asChild
+            onClick={onClick}
+        >
+            <Link href={href}>
+                <Icon className={cn("h-5 w-5", isActive ? "text-primary" : "text-slate-400")} />
+                <span className="flex-1">{label}</span>
+                {badgeCount !== undefined && badgeCount > 0 && (
+                    <Badge variant="destructive" className="h-5 px-1.5 text-[10px] rounded-full">
+                        {badgeCount > 99 ? '99+' : badgeCount}
+                    </Badge>
+                )}
+            </Link>
+        </Button>
+    );
+};
+
+export function SidebarContent({ email, permissions, unreadCount = 0, teams = [], globalData, onNavClick }: Props) {
     const pathname = usePathname();
     const isActive = (path: string) => pathname === path || pathname.startsWith(path + "/");
 
-    const NavItem = ({ href, icon: Icon, label, badgeCount, exact = false }: any) => {
-        const active = exact ? pathname === href : isActive(href);
-        return (
-            <Button
-                variant="ghost"
-                className={cn(
-                    "w-full justify-start gap-3 mb-1 font-medium h-10 rounded-lg transition-all",
-                    active
-                        ? "bg-primary-light text-primary hover:bg-primary-light"
-                        : "text-text-main hover:bg-slate-50"
-                )}
-                asChild
-            >
-                <Link href={href}>
-                    <Icon className={cn("h-5 w-5", active ? "text-primary" : "text-slate-400")} />
-                    <span className="flex-1">{label}</span>
-                    {badgeCount > 0 && (
-                        <Badge variant="destructive" className="h-5 px-1.5 text-[10px] rounded-full">
-                            {badgeCount > 99 ? '99+' : badgeCount}
-                        </Badge>
-                    )}
-                </Link>
-            </Button>
-        );
-    };
-
     return (
         <div className="flex h-full flex-col bg-white">
-            {/* ロゴエリア */}
             <div className="flex h-16 items-center px-6 border-b">
-                <Link href="/" className="font-display font-bold text-xl tracking-tight text-primary flex items-center gap-2">
+                <Link href="/" className="font-display font-bold text-xl tracking-tight text-primary flex items-center gap-2" onClick={onNavClick}>
                     <div className="w-8 h-8 bg-primary rounded-lg flex items-center justify-center text-white">
                         A
                     </div>
@@ -79,8 +87,6 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
 
             <ScrollArea className="flex-1 py-6">
                 <div className="px-4 space-y-8">
-
-                    {/* 1. Global Actions */}
                     {permissions.isManager && (
                         <div className="space-y-3">
                             <GlobalCreateEventDialog
@@ -95,22 +101,22 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                         </div>
                     )}
 
-                    {/* 2. Personal */}
                     <div>
                         <h3 className="mb-2 px-2 text-[11px] font-bold text-slate-400 uppercase tracking-wider font-display">
                             Personal
                         </h3>
                         <div className="space-y-0.5">
-                            <NavItem href="/" icon={LayoutDashboard} label="Home" exact />
-                            <NavItem href="/events" icon={Calendar} label="Calendar" />
-                            <NavItem href="/information" icon={Bell} label="Inbox" badgeCount={unreadCount} />
+                            <NavItem href="/" icon={LayoutDashboard} label="Home" isActive={pathname === "/"} onClick={onNavClick} />
+                            <NavItem href="/events" icon={Calendar} label="Calendar" isActive={isActive("/events")} onClick={onNavClick} />
+                            <NavItem href="/information" icon={Bell} label="Inbox" badgeCount={unreadCount} isActive={isActive("/information")} onClick={onNavClick} />
+                            <NavItem href="/profile" icon={User} label="Account" isActive={isActive("/profile")} onClick={onNavClick} />
+
                             {permissions.isFamily && (
-                                <NavItem href="/family/settings" icon={Settings} label="Settings" />
+                                <NavItem href="/family/settings" icon={Settings} label="Family Settings" isActive={isActive("/family/settings")} onClick={onNavClick} />
                             )}
                         </div>
                     </div>
 
-                    {/* 3. My Teams */}
                     <div>
                         <h3 className="mb-2 px-2 text-[11px] font-bold text-slate-400 uppercase tracking-wider font-display">
                             My Teams
@@ -128,6 +134,7 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                                                 isTeamActive ? "bg-primary-light border border-blue-100" : "hover:bg-slate-50 border border-transparent"
                                             )}
                                             asChild
+                                            onClick={onNavClick}
                                         >
                                             <Link href={`/teams/${team.id}/dashboard`} title={team.name}>
                                                 <Avatar className="h-8 w-8 border border-white shadow-sm">
@@ -153,6 +160,7 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                                 variant="ghost"
                                 className="w-full justify-start gap-3 text-slate-500 hover:text-primary mt-2 h-10"
                                 asChild
+                                onClick={onNavClick}
                             >
                                 <Link href="/teams/create">
                                     <div className="w-8 h-8 rounded-full border-2 border-dashed border-slate-300 flex items-center justify-center">
@@ -163,15 +171,13 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                             </Button>
                         </div>
                     </div>
-
                 </div>
             </ScrollArea>
 
-            {/* フッター */}
             <div className="p-4 border-t bg-slate-50/50">
                 <div className="flex items-center gap-3 mb-3 px-2">
                     <div className="h-8 w-8 rounded-full bg-primary flex items-center justify-center text-xs font-bold text-white shadow-md">
-                        {email[0].toUpperCase()}
+                        {email[0]?.toUpperCase()}
                     </div>
                     <div className="flex-1 overflow-hidden">
                         <p className="truncate text-xs font-bold text-text-main">

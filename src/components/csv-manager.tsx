@@ -6,10 +6,11 @@ import { Button } from "@/components/ui/button";
 import {
     DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog"; // ★追加
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { FileDown, FileUp, Loader2, Download, Copy, FileSpreadsheet } from "lucide-react";
 import { bulkInsertMembers } from "@/actions/member-invite-actions";
+import { toast } from "sonner"; // ★追加
 
 type Props = {
     teamId: string;
@@ -40,6 +41,7 @@ export function CsvManager({ teamId, members }: Props) {
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
+        toast.success("CSVをダウンロードしました"); // ★追加
     };
 
     // テンプレートDL
@@ -78,20 +80,20 @@ export function CsvManager({ teamId, members }: Props) {
                     }).filter((m: any) => m !== null);
 
                     if (validMembers.length === 0) {
-                        alert("有効なデータが見つかりませんでした。");
+                        toast.error("有効なデータが見つかりませんでした"); // ★変更
                         return;
                     }
 
                     if (confirm(`${validMembers.length}件を登録しますか？`)) {
                         const res = await bulkInsertMembers(teamId, validMembers, window.location.origin);
                         if (res.success) {
+                            toast.success("登録が完了しました"); // ★追加
                             if (res.invites && res.invites.length > 0) setInviteResult(res.invites);
-                            else alert("登録完了しました");
                         } else {
-                            alert(res.message);
+                            toast.error(res.message || "エラーが発生しました"); // ★変更
                         }
                     }
-                } catch { alert("エラー"); } finally { setIsImporting(false); if (fileInputRef.current) fileInputRef.current.value = ""; }
+                } catch { toast.error("予期せぬエラーが発生しました"); } finally { setIsImporting(false); if (fileInputRef.current) fileInputRef.current.value = ""; }
             }
         });
     };
@@ -128,7 +130,6 @@ export function CsvManager({ teamId, members }: Props) {
                 <DialogContent className="max-w-2xl">
                     <DialogHeader>
                         <DialogTitle>登録完了 & 招待リンク</DialogTitle>
-                        {/* ★追加 */}
                         <DialogDescription>
                             一括登録が完了しました。以下の招待リンクを対象者に共有してください。
                         </DialogDescription>
@@ -139,7 +140,7 @@ export function CsvManager({ teamId, members }: Props) {
                                 <div className="font-bold mb-1">{invite.email || "メールなし"} <span className="font-normal text-xs text-slate-500">({invite.names.join(", ")})</span></div>
                                 <div className="flex gap-2">
                                     <Input value={invite.url} readOnly className="h-8 text-xs font-mono" />
-                                    <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => navigator.clipboard.writeText(invite.url)}><Copy className="h-4 w-4" /></Button>
+                                    <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => { navigator.clipboard.writeText(invite.url); toast.success("コピーしました"); }}><Copy className="h-4 w-4" /></Button>
                                 </div>
                             </div>
                         ))}

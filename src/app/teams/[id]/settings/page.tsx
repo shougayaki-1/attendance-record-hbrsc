@@ -13,10 +13,12 @@ export default async function TeamSettingsPage({ params }: { params: Promise<{ i
         .single();
 
     // 各種テンプレート
-    const [et, lt, dt] = await Promise.all([
+    const [et, lt, dt, at] = await Promise.all([
         supabase.from("event_templates").select("*").eq("team_id", teamId).order("created_at", { ascending: false }),
         supabase.from("location_templates").select("*").eq("team_id", teamId).order("created_at", { ascending: false }),
         supabase.from("description_templates").select("*").eq("team_id", teamId).order("created_at", { ascending: false }),
+        // ★追加: お知らせテンプレートの取得
+        supabase.from("announcement_templates").select("*").eq("team_id", teamId).order("created_at", { ascending: false }),
     ]);
 
     return (
@@ -25,6 +27,8 @@ export default async function TeamSettingsPage({ params }: { params: Promise<{ i
             eventTemplates={et.data || []}
             locationTemplates={lt.data || []}
             descTemplates={dt.data || []}
+            // ★追加: データ渡し
+            announcementTemplates={at.data || []}
         />
     );
 }

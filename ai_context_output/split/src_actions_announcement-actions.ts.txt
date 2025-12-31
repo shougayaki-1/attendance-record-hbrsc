@@ -12,12 +12,14 @@ export async function createAnnouncement(formData: FormData) {
     const title = formData.get("title") as string;
     const content = formData.get("content") as string;
     const importance = formData.get("importance") as string; // 'normal' | 'high'
+    const scheduledAt = formData.get("scheduledAt") as string || new Date().toISOString();
 
     const { error } = await supabase.from("announcements").insert({
         team_id: teamId,
         title,
         content,
         importance,
+        scheduled_at: scheduledAt,
     });
 
     if (error) {

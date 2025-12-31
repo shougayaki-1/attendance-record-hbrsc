@@ -1,13 +1,13 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { createEvent } from "@/actions/event-actions"; // ★ここを修正
+import { createEvent } from "@/actions/event-actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Calendar } from "@/components/ui/calendar";
-import { Card, CardHeader, CardTitle, CardContent, CardFooter } from "@/components/ui/card";
+import { Card, CardContent, CardFooter } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { format, nextDay, Day } from "date-fns";
@@ -16,50 +16,14 @@ import { CalendarIcon, Loader2, MapPin, Copy, Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { DEFAULT_GRADE_CONFIG, GradeConfig } from "@/lib/grade-logic";
 import { MarkdownEditor } from "@/components/markdown-editor";
+import { toast } from "sonner"; // ★追加
 
-// 型定義
-type TeamType = {
-    id: string;
-    name: string;
-    category: "school" | "general";
-    event_type_config?: string[];
-    default_event_template_id?: string | null;
-    grade_config?: GradeConfig[];
-};
-
-type EventTemplateType = {
-    id: string;
-    name: string;
-    title: string;
-    event_type?: string;
-    start_time: string | null;
-    end_time?: string | null;
-    location: string | null;
-    description: string | null;
-    target_weekday?: number | null;
-    team_id: string;
-};
-
-type LocationTemplateType = {
-    id: string;
-    name: string;
-    url: string | null;
-    team_id: string;
-};
-
-type DescTemplateType = {
-    id: string;
-    title: string;
-    content: string;
-    team_id: string;
-};
-
-type Props = {
-    teams: TeamType[];
-    eventTemplates: EventTemplateType[];
-    locationTemplates: LocationTemplateType[];
-    descTemplates: DescTemplateType[];
-};
+// ... (型定義は変更なし) ...
+type TeamType = { id: string; name: string; category: "school" | "general"; event_type_config?: string[]; default_event_template_id?: string | null; grade_config?: GradeConfig[]; };
+type EventTemplateType = { id: string; name: string; title: string; event_type?: string; start_time: string | null; end_time?: string | null; location: string | null; description: string | null; target_weekday?: number | null; team_id: string; };
+type LocationTemplateType = { id: string; name: string; url: string | null; team_id: string; };
+type DescTemplateType = { id: string; title: string; content: string; team_id: string; };
+type Props = { teams: TeamType[]; eventTemplates: EventTemplateType[]; locationTemplates: LocationTemplateType[]; descTemplates: DescTemplateType[]; };
 
 export function CreateEventForm({ teams, eventTemplates, locationTemplates, descTemplates }: Props) {
     const [selectedTeamId, setSelectedTeamId] = useState<string>(teams[0]?.id || "");
@@ -76,13 +40,7 @@ export function CreateEventForm({ teams, eventTemplates, locationTemplates, desc
     const myDescTemplates = descTemplates.filter(t => t.team_id === selectedTeamId);
 
     const [formData, setFormData] = useState({
-        title: "",
-        eventType: eventTypes[0],
-        startTime: "09:00",
-        endTime: "",
-        location: "",
-        locationUrl: "",
-        description: ""
+        title: "", eventType: eventTypes[0], startTime: "09:00", endTime: "", location: "", locationUrl: "", description: ""
     });
 
     const [isTitleManuallyEdited, setIsTitleManuallyEdited] = useState(false);
@@ -99,8 +57,7 @@ export function CreateEventForm({ teams, eventTemplates, locationTemplates, desc
             if (tpl) {
                 setSelectedTemplateId(tpl.id);
                 if (tpl.target_weekday !== null && tpl.target_weekday !== undefined) {
-                    const today = new Date();
-                    setDate(nextDay(today, tpl.target_weekday as Day));
+                    setDate(nextDay(new Date(), tpl.target_weekday as Day));
                 }
                 setFormData(prev => ({
                     ...prev,
@@ -116,19 +73,14 @@ export function CreateEventForm({ teams, eventTemplates, locationTemplates, desc
             }
         } else {
             setSelectedTemplateId("");
-            setFormData(prev => ({
-                ...prev,
-                eventType: currentTeam.event_type_config?.[0] || '練習'
-            }));
+            setFormData(prev => ({ ...prev, eventType: currentTeam.event_type_config?.[0] || '練習' }));
             setIsTitleManuallyEdited(false);
         }
     }, [selectedTeamId, currentTeam, eventTemplates]);
 
     useEffect(() => {
         if (!date || isTitleManuallyEdited) return;
-        const dateStr = format(date, "M/d", { locale: ja });
-        const typeStr = formData.eventType;
-        setFormData(prev => ({ ...prev, title: `${dateStr} ${typeStr}` }));
+        setFormData(prev => ({ ...prev, title: `${format(date, "M/d", { locale: ja })} ${formData.eventType}` }));
     }, [date, formData.eventType, isTitleManuallyEdited]);
 
     const handleTemplateSelect = (tplId: string) => {
@@ -136,8 +88,7 @@ export function CreateEventForm({ teams, eventTemplates, locationTemplates, desc
         const tpl = myEventTemplates.find(t => t.id === tplId);
         if (!tpl) return;
         if (tpl.target_weekday !== null && tpl.target_weekday !== undefined) {
-            const today = new Date();
-            setDate(nextDay(today, tpl.target_weekday as Day));
+            setDate(nextDay(new Date(), tpl.target_weekday as Day));
         }
         setFormData({
             title: tpl.title,
@@ -154,19 +105,12 @@ export function CreateEventForm({ teams, eventTemplates, locationTemplates, desc
     const handleLocationSelect = (locId: string) => {
         const loc = myLocTemplates.find(l => l.id === locId);
         if (loc) {
-            setFormData(prev => ({
-                ...prev,
-                location: loc.name,
-                locationUrl: loc.url || ""
-            }));
+            setFormData(prev => ({ ...prev, location: loc.name, locationUrl: loc.url || "" }));
         }
     };
 
     const handleInsertDesc = (content: string) => {
-        setFormData(prev => ({
-            ...prev,
-            description: prev.description ? `${prev.description}\n${content}` : content
-        }));
+        setFormData(prev => ({ ...prev, description: prev.description ? `${prev.description}\n${content}` : content }));
     };
 
     const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -186,7 +130,6 @@ export function CreateEventForm({ teams, eventTemplates, locationTemplates, desc
                 const [sh, sm] = formData.startTime.split(":").map(Number);
                 startDateTime.setHours(sh, sm);
                 submitData.set("startAt", startDateTime.toISOString());
-
                 if (formData.endTime) {
                     const endDateTime = new Date(date);
                     const [eh, em] = formData.endTime.split(":").map(Number);
@@ -194,14 +137,14 @@ export function CreateEventForm({ teams, eventTemplates, locationTemplates, desc
                     submitData.set("endAt", endDateTime.toISOString());
                 }
             }
-
             const formEl = e.currentTarget;
             const grades = formEl.querySelectorAll('input[name="gradeOffsets"]:checked');
             grades.forEach((g: any) => submitData.append("gradeOffsets", g.value));
 
             await createEvent(submitData);
+            toast.success("イベントを作成しました"); // ★変更
         } catch {
-            alert("エラーが発生しました");
+            toast.error("作成に失敗しました"); // ★変更
             setIsSubmitting(false);
         }
     };
