@@ -1,0 +1,152 @@
+"use client";
+
+import { useState, useRef } from "react";
+import Papa from "papaparse";
+import { Button } from "@/components/ui/button";
+import {
+    DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog"; // ★追加
+import { Input } from "@/components/ui/input";
+import { FileDown, FileUp, Loader2, Download, Copy, FileSpreadsheet } from "lucide-react";
+import { bulkInsertMembers } from "@/actions/member-invite-actions";
+
+type Props = {
+    teamId: string;
+    members: any[];
+};
+
+export function CsvManager({ teamId, members }: Props) {
+    const fileInputRef = useRef<HTMLInputElement>(null);
+    const [isImporting, setIsImporting] = useState(false);
+    const [inviteResult, setInviteResult] = useState<{ email: string; url: string; names: string[] }[] | null>(null);
+
+    // CSVエクスポート
+    const handleExport = () => {
+        const data = members.map(m => ({
+            名前: m.name,
+            生年月日: "",
+            保護者メール: "",
+            _登録済み誕生月: m.birth_month,
+            _登録済み卒業年度: m.graduation_year || "",
+            _連携コード: m.claim_code,
+            _連携状態: m.family_id ? "連携済" : "未連携"
+        }));
+        const csv = Papa.unparse(data);
+        const blob = new Blob([new Uint8Array([0xEF, 0xBB, 0xBF]), csv], { type: "text/csv;charset=utf-8;" });
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(blob);
+        link.setAttribute("download", `members_export.csv`);
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    };
+
+    // テンプレートDL
+    const handleDownloadTemplate = () => {
+        const csv = Papa.unparse([
+            { 名前: "佐藤 太郎", 生年月日: "2012-04-02", 保護者メール: "sample@example.com" },
+            { 名前: "鈴木 花子", 生年月日: "2013-12-24", 保護者メール: "" },
+        ]);
+        const blob = new Blob([new Uint8Array([0xEF, 0xBB, 0xBF]), csv], { type: "text/csv;charset=utf-8;" });
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(blob);
+        link.setAttribute("download", "template.csv");
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    };
+
+    // インポート
+    const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        setIsImporting(true);
+
+        Papa.parse(file, {
+            header: true,
+            skipEmptyLines: true,
+            complete: async (results: any) => {
+                try {
+                    const rows = results.data;
+                    const validMembers = rows.map((row: any) => {
+                        const name = row["名前"] || row["name"];
+                        const birthday = row["生年月日"] || row["birthday"];
+                        const email = row["保護者メール"] || row["parentEmail"];
+                        if (!name || !birthday) return null;
+                        return { name, birthday, parentEmail: email };
+                    }).filter((m: any) => m !== null);
+
+                    if (validMembers.length === 0) {
+                        alert("有効なデータが見つかりませんでした。");
+                        return;
+                    }
+
+                    if (confirm(`${validMembers.length}件を登録しますか？`)) {
+                        const res = await bulkInsertMembers(teamId, validMembers, window.location.origin);
+                        if (res.success) {
+                            if (res.invites && res.invites.length > 0) setInviteResult(res.invites);
+                            else alert("登録完了しました");
+                        } else {
+                            alert(res.message);
+                        }
+                    }
+                } catch { alert("エラー"); } finally { setIsImporting(false); if (fileInputRef.current) fileInputRef.current.value = ""; }
+            }
+        });
+    };
+
+    return (
+        <>
+            <div className="flex gap-2">
+                <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                        <Button variant="outline" disabled={isImporting} className="rounded-xl border-slate-200 text-slate-600 hover:text-primary font-bold gap-2">
+                            {isImporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileUp className="h-4 w-4" />}
+                            CSV一括登録
+                        </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                        <DropdownMenuItem onClick={handleDownloadTemplate} className="cursor-pointer">
+                            <Download className="mr-2 h-4 w-4" /> テンプレートDL
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => fileInputRef.current?.click()} className="cursor-pointer">
+                            <FileSpreadsheet className="mr-2 h-4 w-4" /> CSVアップロード
+                        </DropdownMenuItem>
+                    </DropdownMenuContent>
+                </DropdownMenu>
+
+                <Button variant="ghost" onClick={handleExport} disabled={members.length === 0} className="rounded-xl text-slate-500 hover:text-primary hover:bg-slate-50 font-bold gap-2" title="メンバーリストをCSV出力">
+                    <FileDown className="h-4 w-4" />
+                    リスト出力
+                </Button>
+
+                <input type="file" ref={fileInputRef} accept=".csv" className="hidden" onChange={handleFileChange} />
+            </div>
+
+            <Dialog open={!!inviteResult} onOpenChange={(open) => !open && setInviteResult(null)}>
+                <DialogContent className="max-w-2xl">
+                    <DialogHeader>
+                        <DialogTitle>登録完了 & 招待リンク</DialogTitle>
+                        {/* ★追加 */}
+                        <DialogDescription>
+                            一括登録が完了しました。以下の招待リンクを対象者に共有してください。
+                        </DialogDescription>
+                    </DialogHeader>
+                    <div className="max-h-[60vh] overflow-y-auto space-y-2">
+                        {inviteResult?.map((invite, i) => (
+                            <div key={i} className="p-3 bg-slate-50 rounded-lg border text-sm">
+                                <div className="font-bold mb-1">{invite.email || "メールなし"} <span className="font-normal text-xs text-slate-500">({invite.names.join(", ")})</span></div>
+                                <div className="flex gap-2">
+                                    <Input value={invite.url} readOnly className="h-8 text-xs font-mono" />
+                                    <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => navigator.clipboard.writeText(invite.url)}><Copy className="h-4 w-4" /></Button>
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                    <DialogFooter><Button onClick={() => setInviteResult(null)}>閉じる</Button></DialogFooter>
+                </DialogContent>
+            </Dialog>
+        </>
+    );
+}

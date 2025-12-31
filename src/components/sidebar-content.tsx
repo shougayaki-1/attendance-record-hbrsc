@@ -13,6 +13,8 @@ import {
 } from "lucide-react";
 import { signOut } from "@/app/login/actions";
 import { GlobalCreateEventDialog } from "./global-create-event-dialog";
+// ★追加: お知らせ作成ダイアログをインポート
+import { GlobalCreateInfoDialog } from "./global-create-info-dialog";
 
 type UserPermissions = {
     isFamily: boolean;
@@ -87,7 +89,9 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                                 locationTemplates={globalData.locationTemplates}
                                 descTemplates={globalData.descTemplates}
                             />
-                            {/* お知らせ作成ボタンなどもここに追加可能 */}
+                            <GlobalCreateInfoDialog
+                                teams={globalData.teams}
+                            />
                         </div>
                     )}
 

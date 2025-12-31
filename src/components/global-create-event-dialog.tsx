@@ -1,13 +1,12 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { useParams } from "next/navigation"; // URLパラメータ取得用
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { useState } from "react";
+import { useParams } from "next/navigation";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from "@/components/ui/dialog"; // ★追加
 import { Button } from "@/components/ui/button";
 import { Plus, CalendarPlus } from "lucide-react";
-import { CreateEventForm } from "@/app/manager/events/new/create-event-form";
+import { CreateEventForm } from "@/components/create-event-form";
 
-// 親からデータを受け取る
 type Props = {
   teams: any[];
   eventTemplates: any[];
@@ -18,16 +17,9 @@ type Props = {
 export function GlobalCreateEventDialog({ teams, eventTemplates, locationTemplates, descTemplates }: Props) {
   const [open, setOpen] = useState(false);
   const params = useParams();
-  
-  // URLにチームIDが含まれていれば、それを初期値にする
-  // (例: /teams/123/dashboard -> "123")
   const contextTeamId = params?.id as string;
-  
-  // CreateEventFormは内部でstateを持っているので、
-  // keyを変えることで、ダイアログが開くたびに(あるいはチームが変わるたびに)リセットさせる
-  const formKey = open ? `open-${contextTeamId}` : "closed";
+  const formKey = open ? `open-${contextTeamId || 'default'}` : "closed";
 
-  // チーム管理権限がない場合はボタンを表示しない（簡易制御）
   if (teams.length === 0) return null;
 
   return (
@@ -46,19 +38,16 @@ export function GlobalCreateEventDialog({ teams, eventTemplates, locationTemplat
             </div>
             <DialogTitle className="text-xl">イベントを作成</DialogTitle>
           </div>
+          {/* ★追加 */}
+          <DialogDescription className="text-sm text-slate-500 pl-1">
+            新しいイベントの予定を作成します。
+          </DialogDescription>
         </DialogHeader>
-        
+
         <div className="p-6">
-          {/* 
-            Smart Context: 
-            teams配列の並び順を並び替えて、現在のチームを先頭にする処理を
-            CreateEventForm側でやるのは大変なので、
-            ここでは「初期選択」のロジックは Form 内部に任せつつ、
-            key を使って再マウントさせることで整合性を保ちます。
-          */}
-          <CreateEventForm 
+          <CreateEventForm
             key={formKey}
-            teams={teams}
+            teams={contextTeamId ? [...teams.filter(t => t.id === contextTeamId), ...teams.filter(t => t.id !== contextTeamId)] : teams}
             eventTemplates={eventTemplates}
             locationTemplates={locationTemplates}
             descTemplates={descTemplates}

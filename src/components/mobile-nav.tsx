@@ -1,0 +1,94 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { cn } from "@/lib/utils";
+import { LayoutDashboard, Calendar, Bell, Menu } from "lucide-react";
+import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
+import { SidebarContent } from "./sidebar-content";
+import { useState } from "react";
+
+type Props = {
+    email: string;
+    permissions: any;
+    unreadCount: number;
+    teams: any[];
+    globalData: any;
+};
+
+export function MobileNav({ email, permissions, unreadCount, teams, globalData }: Props) {
+    const pathname = usePathname();
+    const [open, setOpen] = useState(false);
+
+    const isActive = (path: string) => pathname === path;
+
+    return (
+        <div className="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 z-50 h-16 pb-safe">
+            <div className="grid grid-cols-4 h-full">
+                {/* 1. Home */}
+                <Link
+                    href="/"
+                    className={cn(
+                        "flex flex-col items-center justify-center gap-1",
+                        isActive("/") ? "text-primary" : "text-slate-400 hover:text-slate-600"
+                    )}
+                >
+                    <LayoutDashboard className="h-6 w-6" />
+                    <span className="text-[10px] font-bold">Home</span>
+                </Link>
+
+                {/* 2. Calendar */}
+                <Link
+                    href="/events"
+                    className={cn(
+                        "flex flex-col items-center justify-center gap-1",
+                        isActive("/events") ? "text-primary" : "text-slate-400 hover:text-slate-600"
+                    )}
+                >
+                    <Calendar className="h-6 w-6" />
+                    <span className="text-[10px] font-bold">Calendar</span>
+                </Link>
+
+                {/* 3. Inbox */}
+                <Link
+                    href="/information"
+                    className={cn(
+                        "flex flex-col items-center justify-center gap-1 relative",
+                        isActive("/information") ? "text-primary" : "text-slate-400 hover:text-slate-600"
+                    )}
+                >
+                    <div className="relative">
+                        <Bell className="h-6 w-6" />
+                        {unreadCount > 0 && (
+                            <span className="absolute -top-1 -right-1 bg-red-500 text-white text-[9px] font-bold w-4 h-4 rounded-full flex items-center justify-center border-2 border-white">
+                                {unreadCount > 9 ? '9+' : unreadCount}
+                            </span>
+                        )}
+                    </div>
+                    <span className="text-[10px] font-bold">Inbox</span>
+                </Link>
+
+                {/* 4. Menu (Sidebar sheet) */}
+                <Sheet open={open} onOpenChange={setOpen}>
+                    <SheetTrigger className={cn(
+                        "flex flex-col items-center justify-center gap-1",
+                        open ? "text-primary" : "text-slate-400 hover:text-slate-600"
+                    )}>
+                        <Menu className="h-6 w-6" />
+                        <span className="text-[10px] font-bold">Menu</span>
+                    </SheetTrigger>
+                    <SheetContent side="left" className="p-0 w-80">
+                        {/* サイドバーコンテンツを再利用 */}
+                        <SidebarContent
+                            email={email}
+                            permissions={permissions}
+                            unreadCount={unreadCount}
+                            teams={teams}
+                            globalData={globalData}
+                        />
+                    </SheetContent>
+                </Sheet>
+            </div>
+        </div>
+    );
+}

@@ -3,7 +3,8 @@ import { format } from "date-fns";
 import { ja } from "date-fns/locale";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
-import { CheckCircle2, AlertCircle, ChevronRight } from "lucide-react";
+import { CheckCircle2, AlertCircle, ChevronRight, Bell } from "lucide-react";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 
 type Props = {
     announcement: any;
@@ -17,40 +18,42 @@ export function AnnouncementCard({ announcement: info, currentUserId }: Props) {
     const isImportant = info.importance === "high";
 
     // デザイン判定
-    const borderClass = isRead
-        ? "border-l-4 border-l-slate-200" // 既読: グレー
-        : isImportant
-            ? "border-l-4 border-l-red-500 bg-red-50/20" // 未読＆重要: 薄い赤背景 + 赤線
-            : "border-l-4 border-l-blue-500"; // 未読＆通常: 青線
-
-    const titleClass = isRead ? "text-gray-600 font-normal" : "text-gray-900 font-bold";
+    const borderClass = isImportant
+        ? "border-l-4 border-l-red-500 bg-red-50/10"
+        : isRead
+            ? "border-l-4 border-l-slate-200 opacity-80"
+            : "border-l-4 border-l-primary bg-white";
 
     return (
         <Link href={`/information/${info.id}`} className="block group">
-            <Card className={`shadow-sm hover:shadow-md transition relative ${borderClass}`}>
-                <CardContent className="p-4 flex gap-4 justify-between items-center">
+            <Card className={`border-0 shadow-soft rounded-xl transition-all hover:shadow-md active:scale-[0.99] overflow-hidden ${borderClass}`}>
+                <CardContent className="p-4 flex gap-4 items-start">
+
+                    {/* アイコン部分 */}
+                    <div className={`mt-1 p-2 rounded-full ${isImportant ? 'bg-red-100 text-red-600' : isRead ? 'bg-slate-100 text-slate-400' : 'bg-primary-light text-primary'}`}>
+                        {isImportant ? <AlertCircle size={20} /> : <Bell size={20} />}
+                    </div>
 
                     <div className="space-y-1 flex-1 min-w-0">
                         {/* ヘッダー情報 */}
                         <div className="flex flex-wrap items-center gap-2 mb-1">
-                            <Badge variant="outline" className="bg-white text-[10px] font-normal text-gray-500 px-2 py-0">
-                                {(info.teams as any).name}
-                            </Badge>
+                            {/* チームロゴ表示 */}
+                            <div className="flex items-center gap-1.5 px-2 py-0.5 bg-slate-50 rounded-full border border-slate-100">
+                                <Avatar className="w-4 h-4">
+                                    <AvatarImage src={info.teams?.logo_url} />
+                                    <AvatarFallback className="text-[8px]">{info.teams?.name[0]}</AvatarFallback>
+                                </Avatar>
+                                <span className="text-[10px] font-bold text-slate-600 truncate max-w-[100px]">
+                                    {info.teams?.name}
+                                </span>
+                            </div>
 
-                            <span className="text-xs text-gray-400">
+                            <span className="text-xs text-slate-400 font-mono">
                                 {format(new Date(info.created_at), "M/d HH:mm", { locale: ja })}
                             </span>
 
-                            {/* バッジ類 */}
-                            {isImportant && (
-                                <Badge variant={isRead ? "outline" : "destructive"} className="text-[10px] h-5 px-1.5 gap-1">
-                                    <AlertCircle className="h-3 w-3" />
-                                    重要
-                                </Badge>
-                            )}
-
-                            {!isRead && !isImportant && (
-                                <Badge className="text-[10px] h-5 px-1.5 bg-blue-600">
+                            {!isRead && (
+                                <Badge className="text-[9px] h-5 px-1.5 bg-primary hover:bg-primary border-none shadow-none">
                                     NEW
                                 </Badge>
                             )}
@@ -58,27 +61,21 @@ export function AnnouncementCard({ announcement: info, currentUserId }: Props) {
 
                         {/* タイトル & 本文 */}
                         <div>
-                            <h3 className={`text-base truncate flex items-center gap-2 ${titleClass}`}>
-                                {!isRead && (
-                                    <span className={`inline-block w-2 h-2 rounded-full flex-shrink-0 ${isImportant ? "bg-red-500 animate-pulse" : "bg-blue-500"}`} />
-                                )}
+                            <h3 className={`text-sm md:text-base font-bold leading-tight mb-1 ${isRead ? "text-slate-600" : "text-slate-900"}`}>
                                 {info.title}
                             </h3>
-                            <p className="text-xs text-gray-500 line-clamp-1 mt-1">
+                            <p className="text-xs text-slate-500 line-clamp-1">
                                 {info.content}
                             </p>
                         </div>
                     </div>
 
-                    {/* 右側のアイコンエリア */}
-                    <div className="flex-shrink-0 flex items-center text-gray-300">
+                    {/* 右側のアイコン */}
+                    <div className="flex-shrink-0 self-center">
                         {isRead ? (
-                            <div className="flex flex-col items-center gap-1">
-                                <CheckCircle2 className="h-5 w-5 text-slate-300" />
-                                <span className="text-[10px]">既読</span>
-                            </div>
+                            <CheckCircle2 className="h-5 w-5 text-slate-300" />
                         ) : (
-                            <ChevronRight className="h-5 w-5 group-hover:text-blue-500 transition-colors" />
+                            <ChevronRight className="h-5 w-5 text-slate-300 group-hover:text-primary transition-colors" />
                         )}
                     </div>
 

@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import { useRouter } from "next/navigation"; // ★追加
-import { markAsRead } from "../actions";
+import { markAsRead } from "@/actions/announcement-actions";
 
 export function MarkReadTrigger({ id }: { id: string }) {
   const router = useRouter();

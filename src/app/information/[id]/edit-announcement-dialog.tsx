@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { updateAnnouncement } from "../actions";
+import { updateAnnouncement } from "@/actions/announcement-actions";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,

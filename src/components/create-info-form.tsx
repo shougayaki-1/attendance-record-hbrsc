@@ -1,0 +1,158 @@
+"use client";
+
+import { useState } from "react";
+import { createAnnouncement } from "@/actions/announcement-actions";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Card, CardContent, CardFooter } from "@/components/ui/card";
+import { Textarea } from "@/components/ui/textarea";
+import { Loader2, Send, CalendarClock, Copy } from "lucide-react";
+
+type Props = {
+    teams: { id: string; name: string }[];
+    defaultTeamId?: string;
+    announcementTemplates?: any[]; // 追加
+};
+
+export function CreateInfoForm({ teams, defaultTeamId, announcementTemplates = [] }: Props) {
+    const [isSubmitting, setIsSubmitting] = useState(false);
+
+    // フォームステート
+    const [title, setTitle] = useState("");
+    const [content, setContent] = useState("");
+    const [scheduledAt, setScheduledAt] = useState(""); // YYYY-MM-DDTHH:mm
+
+    const initialTeamId = defaultTeamId && teams.some(t => t.id === defaultTeamId)
+        ? defaultTeamId
+        : teams[0]?.id;
+
+    // テンプレート適用ハンドラ
+    const handleTemplateSelect = (tplId: string) => {
+        const tpl = announcementTemplates.find(t => t.id === tplId);
+        if (tpl) {
+            setTitle(tpl.title);
+            setContent(tpl.content);
+        }
+    };
+
+    const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+        e.preventDefault();
+        setIsSubmitting(true);
+        try {
+            const formData = new FormData(e.currentTarget);
+            await createAnnouncement(formData);
+            alert(scheduledAt ? "予約投稿を保存しました" : "お知らせを配信しました");
+            // フォームリセット
+            setTitle("");
+            setContent("");
+            setScheduledAt("");
+        } catch {
+            alert("エラーが発生しました");
+        } finally {
+            setIsSubmitting(false);
+        }
+    };
+
+    return (
+        <form onSubmit={handleSubmit}>
+            <Card className="border-0 shadow-none">
+                <CardContent className="space-y-6 p-0">
+                    <div className="space-y-2">
+                        <Label>配信するチーム</Label>
+                        <Select name="teamId" required defaultValue={initialTeamId}>
+                            <SelectTrigger className="rounded-xl h-10">
+                                <SelectValue placeholder="チームを選択" />
+                            </SelectTrigger>
+                            <SelectContent>
+                                {teams.map((team) => (
+                                    <SelectItem key={team.id} value={team.id}>
+                                        {team.name}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                    </div>
+
+                    {/* ★追加: テンプレート選択 */}
+                    {announcementTemplates.length > 0 && (
+                        <div className="bg-slate-50 p-3 rounded-xl border border-dashed border-slate-300 flex items-center gap-2">
+                            <Copy className="h-4 w-4 text-primary" />
+                            <Select onValueChange={handleTemplateSelect}>
+                                <SelectTrigger className="bg-white h-8 text-xs w-full border-slate-200">
+                                    <SelectValue placeholder="定型文から読み込む" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {announcementTemplates.map(t => (
+                                        <SelectItem key={t.id} value={t.id}>{t.title}</SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </div>
+                    )}
+
+                    <div className="space-y-2">
+                        <Label>重要度</Label>
+                        <RadioGroup name="importance" defaultValue="normal" className="flex gap-4 p-1">
+                            <div className="flex items-center space-x-2">
+                                <RadioGroupItem value="normal" id="normal" />
+                                <Label htmlFor="normal" className="font-normal cursor-pointer text-slate-700">通常</Label>
+                            </div>
+                            <div className="flex items-center space-x-2">
+                                <RadioGroupItem value="high" id="high" className="text-red-500 border-red-500 text-red-600 focus:ring-red-500" />
+                                <Label htmlFor="high" className="font-bold cursor-pointer text-red-600">重要</Label>
+                            </div>
+                        </RadioGroup>
+                    </div>
+
+                    <div className="space-y-2">
+                        <Label>タイトル</Label>
+                        <Input
+                            name="title"
+                            value={title}
+                            onChange={(e) => setTitle(e.target.value)}
+                            placeholder="例: 今月の予定について"
+                            required
+                            className="rounded-xl h-10 font-bold"
+                        />
+                    </div>
+
+                    <div className="space-y-2">
+                        <Label>本文</Label>
+                        <Textarea
+                            name="content"
+                            value={content}
+                            onChange={(e) => setContent(e.target.value)}
+                            placeholder="詳細を入力してください..."
+                            className="min-h-[200px] rounded-xl leading-relaxed"
+                            required
+                        />
+                    </div>
+
+                    {/* ★追加: 予約投稿 */}
+                    <div className="space-y-2 pt-2 border-t">
+                        <Label className="flex items-center gap-2 text-slate-700"><CalendarClock className="h-4 w-4" /> 予約投稿 (任意)</Label>
+                        <Input
+                            type="datetime-local"
+                            name="scheduledAt"
+                            className="rounded-xl h-10 w-full sm:w-auto"
+                            value={scheduledAt}
+                            onChange={e => setScheduledAt(e.target.value)}
+                        />
+                        <p className="text-[10px] text-slate-400">設定しない場合は即時配信されます。</p>
+                    </div>
+
+                </CardContent>
+
+                <CardFooter className="flex justify-end p-0 pt-4">
+                    <Button type="submit" disabled={isSubmitting} className="w-full h-12 rounded-xl bg-primary hover:bg-primary/90 font-bold shadow-soft gap-2">
+                        {isSubmitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : scheduledAt ? <CalendarClock className="h-4 w-4" /> : <Send className="h-4 w-4" />}
+                        {scheduledAt ? "予約する" : "配信する"}
+                    </Button>
+                </CardFooter>
+            </Card>
+        </form>
+    );
+}

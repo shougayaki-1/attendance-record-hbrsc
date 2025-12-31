@@ -1,196 +1,162 @@
 import { createClient } from "@/utils/supabase/server";
 import { redirect } from "next/navigation";
-import { Card, CardContent } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import Link from "next/link";
 import { format } from "date-fns";
 import { ja } from "date-fns/locale";
-import { CalendarDays, Bell, ArrowRight, Users } from "lucide-react";
+import { CalendarDays, Bell, ArrowRight, Clock, MapPin } from "lucide-react";
+import { Card, CardContent } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { AnnouncementCard } from "@/components/announcement-card";
 import { AttendanceToggle } from "@/app/family/attendance-toggle";
-import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar"; // ★追加
 
 export default async function OverviewPage() {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect("/login");
 
-  // 1. ユーザーの所属情報を確実に取得
-  const { data: adminRoles } = await supabase
-    .from("team_admins")
-    .select("team_id")
-    .eq("user_id", user.id);
-  const adminTeamIds = adminRoles?.map(r => r.team_id) || [];
-
-  const { data: familyUser } = await supabase
-    .from("family_users")
-    .select("family_id")
-    .eq("user_id", user.id)
-    .single();
-
-  const myFamilyId = familyUser?.family_id;
+  // 1. 所属チームID収集
+  const { data: adminRoles } = await supabase.from("team_admins").select("team_id").eq("user_id", user.id);
+  const { data: familyUser } = await supabase.from("family_users").select("family_id").eq("user_id", user.id).single();
 
   let familyMembers: any[] = [];
-  let familyTeamIds: string[] = [];
-
-  if (myFamilyId) {
-    const { data: members } = await supabase
-      .from("members")
-      // ★修正: avatar_url を取得
-      .select("id, name, team_id, avatar_url")
-      .eq("family_id", myFamilyId);
-
-    familyMembers = members || [];
-    familyTeamIds = familyMembers.map(m => m.team_id);
+  if (familyUser) {
+    const { data } = await supabase.from("members").select("id, name, team_id, avatar_url").eq("family_id", familyUser.family_id);
+    familyMembers = data || [];
   }
 
-  const allTeamIds = Array.from(new Set([...adminTeamIds, ...familyTeamIds]));
+  const allTeamIds = Array.from(new Set([
+    ...(adminRoles?.map(r => r.team_id) || []),
+    ...familyMembers.map(m => m.team_id)
+  ]));
 
-  // 2. 直近のイベント
+  // 2. 直近のイベント (7日以内)
   let recentEvents: any[] = [];
   let myAttendances: any[] = [];
-  let eventStats: Record<string, number> = {};
 
   if (allTeamIds.length > 0) {
-    const { data: events } = await supabase
+    const now = new Date().toISOString();
+    const nextWeek = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+
+    const { data } = await supabase
       .from("events")
-      // ★修正: logo_url を取得
       .select("*, teams(name, logo_url)")
       .in("team_id", allTeamIds)
-      .gte("start_at", new Date().toISOString())
-      .lte("start_at", new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString())
+      .gte("start_at", now)
+      .lte("start_at", nextWeek)
       .order("start_at", { ascending: true })
-      .limit(10);
-    recentEvents = events || [];
+      .limit(5);
+    recentEvents = data || [];
 
-    if (recentEvents.length > 0) {
-      if (familyMembers.length > 0) {
-        const { data: atts } = await supabase
-          .from("attendances")
-          .select("*")
-          .in("member_id", familyMembers.map(m => m.id))
-          .in("event_id", recentEvents.map(e => e.id));
-        myAttendances = atts || [];
-      }
-
-      const { data: allAtts } = await supabase
+    if (recentEvents.length > 0 && familyMembers.length > 0) {
+      const { data: atts } = await supabase
         .from("attendances")
-        .select("event_id")
-        .eq("status", "present")
+        .select("*")
+        .in("member_id", familyMembers.map(m => m.id))
         .in("event_id", recentEvents.map(e => e.id));
-
-      allAtts?.forEach((a: any) => {
-        eventStats[a.event_id] = (eventStats[a.event_id] || 0) + 1;
-      });
+      myAttendances = atts || [];
     }
   }
 
   // 3. 未読のお知らせ
   let unreadAnnouncements: any[] = [];
   if (allTeamIds.length > 0) {
-    const { data: announcements } = await supabase
+    const { data } = await supabase
       .from("announcements")
-      .select("*, teams(name), announcement_reads(user_id)")
+      .select("*, teams(name, logo_url), announcement_reads(user_id)")
       .in("team_id", allTeamIds)
       .order("created_at", { ascending: false })
-      .limit(5);
+      .limit(10); // 多めに取得してフィルタ
 
-    unreadAnnouncements = announcements?.filter(a => {
-      const myRead = a.announcement_reads.find((r: any) => r.user_id === user.id);
-      return !myRead;
-    }) || [];
+    unreadAnnouncements = data?.filter((a: any) =>
+      !a.announcement_reads.some((r: any) => r.user_id === user.id)
+    ).slice(0, 5) || [];
   }
 
   return (
     <div className="max-w-5xl mx-auto space-y-8 pb-10">
 
-      <div>
-        <h1 className="text-2xl font-bold text-gray-900">Overview</h1>
-        <p className="text-gray-500 text-sm">直近の予定とお知らせを確認しましょう</p>
+      {/* ヒーローヘッダー */}
+      <div className="bg-primary/5 p-6 rounded-2xl border border-primary/10">
+        <h1 className="text-2xl font-poppins font-extrabold text-primary">Overview</h1>
+        <p className="text-slate-600 text-sm mt-1">
+          ようこそ。直近の予定と未読のお知らせを確認できます。
+        </p>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
 
+        {/* --- イベントセクション --- */}
         <section className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg font-semibold flex items-center gap-2">
-              <CalendarDays className="h-5 w-5 text-blue-600" />
+          <div className="flex items-center justify-between px-1">
+            <h2 className="text-lg font-bold text-slate-700 flex items-center gap-2">
+              <CalendarDays className="h-5 w-5 text-primary" />
               Upcoming Events
             </h2>
-            <Link href="/events" className="text-xs text-blue-600 hover:underline flex items-center">
+            <Link href="/events" className="text-xs font-bold text-primary hover:underline flex items-center">
               View all <ArrowRight className="h-3 w-3 ml-1" />
             </Link>
           </div>
 
           {recentEvents.length > 0 ? (
-            <div className="space-y-3">
+            <div className="space-y-4">
               {recentEvents.map(event => {
-                const myChildrenInTeam = familyMembers.filter(m => m.team_id === event.team_id);
-                const attendingCount = eventStats[event.id] || 0;
-
+                const myChildren = familyMembers.filter(m => m.team_id === event.team_id);
                 return (
-                  <Card key={event.id} className="shadow-sm hover:shadow-md transition">
+                  <Card key={event.id} className="border-0 shadow-soft rounded-xl overflow-hidden group">
                     <CardContent className="p-0">
-                      <Link href={`/events/${event.id}`} className="block p-4 pb-2">
-                        <div className="flex justify-between items-start mb-2">
-                          <div className="flex items-center gap-2">
-                            <Avatar className="h-5 w-5">
-                              <AvatarImage src={event.teams.logo_url || ""} />
-                              <AvatarFallback className="text-[8px] bg-slate-200">{event.teams.name[0]}</AvatarFallback>
-                            </Avatar>
-                            <Badge variant="outline" className="text-[10px] font-normal text-gray-500 bg-slate-50">
-                              {(event.teams as any).name}
-                            </Badge>
-                          </div>
-                          <span className="text-xs font-bold text-blue-600 bg-blue-50 px-2 py-0.5 rounded">
-                            {format(new Date(event.start_at), "M/d (E)", { locale: ja })}
-                          </span>
-                        </div>
-                        <h3 className="font-bold text-gray-800 mb-1">{event.title}</h3>
-
-                        <div className="flex justify-between items-end">
-                          <div className="text-xs text-gray-500 flex flex-col gap-1">
-                            <span>⏰ {format(new Date(event.start_at), "HH:mm")}</span>
-                            {event.location && <span>📍 {event.location}</span>}
+                      {/* イベントリンク部分 */}
+                      <Link href={`/events/${event.id}`} className="block p-4 bg-white hover:bg-slate-50 transition-colors">
+                        <div className="flex gap-4">
+                          {/* 日付ボックス */}
+                          <div className="flex-shrink-0 w-14 h-14 bg-primary-light rounded-xl flex flex-col items-center justify-center text-primary border border-blue-100">
+                            <span className="text-sm font-bold leading-none mb-1">{format(new Date(event.start_at), "M/d")}</span>
+                            <span className="text-[10px] font-bold opacity-80">{format(new Date(event.start_at), "E", { locale: ja })}</span>
                           </div>
 
-                          <div className="flex items-center gap-1 text-xs bg-slate-100 px-2 py-1 rounded text-slate-600">
-                            <Users className="h-3 w-3" />
-                            <span className="font-bold">{attendingCount}</span>名 参加
+                          <div className="flex-1 min-w-0">
+                            <div className="flex justify-between items-start mb-1">
+                              <h3 className="font-bold text-slate-800 truncate group-hover:text-primary transition-colors">{event.title}</h3>
+                              <Badge variant="outline" className="bg-white text-[9px] font-normal text-slate-500 border-slate-200">
+                                {event.teams.name}
+                              </Badge>
+                            </div>
+                            <div className="flex flex-col gap-1 text-xs text-slate-500">
+                              <div className="flex items-center gap-1.5">
+                                <Clock className="h-3.5 w-3.5" />
+                                <span className="font-medium">{format(new Date(event.start_at), "HH:mm")}</span>
+                              </div>
+                              {event.location && (
+                                <div className="flex items-center gap-1.5 truncate">
+                                  <MapPin className="h-3.5 w-3.5" />
+                                  <span>{event.location}</span>
+                                </div>
+                              )}
+                            </div>
                           </div>
                         </div>
                       </Link>
 
-                      {myChildrenInTeam.length > 0 && (
-                        <div className="bg-slate-50/50 border-t p-3 space-y-3">
-                          {myChildrenInTeam.map(child => {
-                            const status = myAttendances.find(
-                              a => a.event_id === event.id && a.member_id === child.id
-                            )?.status || "undecided";
-                            const note = myAttendances.find(
-                              a => a.event_id === event.id && a.member_id === child.id
-                            )?.note || "";
-
+                      {/* 出欠入力エリア (子供がいる場合) */}
+                      {myChildren.length > 0 && (
+                        <div className="bg-slate-50/80 p-3 border-t border-slate-100 space-y-3">
+                          {myChildren.map(child => {
+                            const att = myAttendances.find(a => a.event_id === event.id && a.member_id === child.id);
                             return (
-                              <div key={child.id} className="flex flex-col gap-2 border-t pt-3 first:border-0 first:pt-0">
-                                <div className="flex items-center gap-2 mb-1">
-                                  {/* ★修正: 子供のアバター表示 */}
-                                  <Avatar className="h-5 w-5">
-                                    <AvatarImage src={child.avatar_url || ""} />
-                                    <AvatarFallback className="text-[9px] bg-white text-gray-500">{child.name[0]}</AvatarFallback>
+                              <div key={child.id} className="flex flex-col gap-2">
+                                <div className="flex items-center gap-2">
+                                  <Avatar className="h-5 w-5 border border-white shadow-sm">
+                                    <AvatarImage src={child.avatar_url} />
+                                    <AvatarFallback className="text-[8px] bg-white text-primary font-bold">{child.name[0]}</AvatarFallback>
                                   </Avatar>
-                                  <span className="text-sm font-bold text-gray-700">
-                                    {child.name}
-                                  </span>
+                                  <span className="text-xs font-bold text-slate-700">{child.name}</span>
                                 </div>
-                                <div className="w-full">
-                                  <AttendanceToggle
-                                    eventId={event.id}
-                                    memberId={child.id}
-                                    initialStatus={status}
-                                    initialNote={note}
-                                  />
-                                </div>
+                                <AttendanceToggle
+                                  eventId={event.id}
+                                  memberId={child.id}
+                                  initialStatus={att?.status || "undecided"}
+                                  initialNote={att?.note || ""}
+                                />
                               </div>
                             );
                           })}
@@ -202,19 +168,20 @@ export default async function OverviewPage() {
               })}
             </div>
           ) : (
-            <div className="bg-slate-50 rounded-lg p-6 text-center text-gray-400 text-sm border border-dashed">
-              直近のイベントはありません
+            <div className="bg-white rounded-2xl p-8 text-center border-2 border-dashed border-slate-200">
+              <p className="text-slate-400 font-bold text-sm">直近のイベントはありません</p>
             </div>
           )}
         </section>
 
+        {/* --- お知らせセクション --- */}
         <section className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg font-semibold flex items-center gap-2">
+          <div className="flex items-center justify-between px-1">
+            <h2 className="text-lg font-bold text-slate-700 flex items-center gap-2">
               <Bell className="h-5 w-5 text-orange-500" />
-              Unread Information
+              Unread Info
             </h2>
-            <Link href="/information" className="text-xs text-blue-600 hover:underline flex items-center">
+            <Link href="/information" className="text-xs font-bold text-primary hover:underline flex items-center">
               View all <ArrowRight className="h-3 w-3 ml-1" />
             </Link>
           </div>
@@ -230,8 +197,8 @@ export default async function OverviewPage() {
               ))}
             </div>
           ) : (
-            <div className="bg-slate-50 rounded-lg p-6 text-center text-gray-400 text-sm border border-dashed">
-              未読のお知らせはありません
+            <div className="bg-white rounded-2xl p-8 text-center border-2 border-dashed border-slate-200">
+              <p className="text-slate-400 font-bold text-sm">未読のお知らせはありません</p>
             </div>
           )}
         </section>

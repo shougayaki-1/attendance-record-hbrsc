@@ -7,8 +7,8 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { updateFamilyName } from "./actions";
 import { InviteButton } from "./invite-button";
-import { ClaimMemberDialog } from "@/app/family/claim-dialog"; // ★追加
-import { Users, UserPlus, Smile } from "lucide-react";
+import { ClaimMemberDialog } from "@/app/family/claim-dialog";
+import { Users, UserPlus, Smile, CheckCircle2 } from "lucide-react";
 import { DeleteAccountSection } from "./delete-account-section";
 
 export default async function FamilySettingsPage() {
@@ -16,39 +16,24 @@ export default async function FamilySettingsPage() {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) redirect("/login");
 
-    const { data: familyUser } = await supabase
-        .from("family_users")
-        .select("family_id, families(id, name)")
-        .eq("user_id", user.id)
-        .single();
-
+    const { data: familyUser } = await supabase.from("family_users").select("family_id, families(id, name)").eq("user_id", user.id).single();
     if (!familyUser) redirect("/");
 
     const family = familyUser.families as any;
-
-    // 1. 家族メンバー(大人)の取得
-    const { data: members } = await supabase
-        .from("family_users")
-        .select("user_id")
-        .eq("family_id", family.id);
-
-    // 2. ★追加: 連携済みの子供(Members)の取得
-    const { data: children } = await supabase
-        .from("members")
-        .select("id, name, teams(name)")
-        .eq("family_id", family.id);
+    const { data: members } = await supabase.from("family_users").select("user_id").eq("family_id", family.id);
+    const { data: children } = await supabase.from("members").select("id, name, teams(name)").eq("family_id", family.id);
 
     return (
         <div className="max-w-2xl mx-auto space-y-8 pb-20">
-            <div>
-                <h1 className="text-2xl font-bold text-gray-900">Family Settings</h1>
-                <p className="text-gray-500 text-sm">家族グループの設定と管理</p>
+            <div className="bg-white p-6 rounded-2xl shadow-soft border-0">
+                <h1 className="text-2xl font-poppins font-extrabold text-slate-800">Settings</h1>
+                <p className="text-slate-500 text-sm mt-1">家族グループの設定と管理</p>
             </div>
 
             {/* 1. 基本設定 */}
-            <Card>
+            <Card className="shadow-soft border-0 rounded-2xl">
                 <CardHeader>
-                    <CardTitle>基本設定</CardTitle>
+                    <CardTitle className="text-lg text-slate-800">基本設定</CardTitle>
                     <CardDescription>アプリ内での家族表示名を設定します。</CardDescription>
                 </CardHeader>
                 <form action={updateFamilyName}>
@@ -56,70 +41,68 @@ export default async function FamilySettingsPage() {
                         <input type="hidden" name="familyId" value={family.id} />
                         <div className="space-y-2">
                             <Label>家族名</Label>
-                            <Input name="name" defaultValue={family.name} placeholder="例: 佐藤家" />
+                            <Input name="name" defaultValue={family.name} placeholder="例: 佐藤家" className="rounded-xl h-10" />
                         </div>
                     </CardContent>
-                    <CardFooter className="bg-slate-50 border-t p-4 flex justify-end">
-                        <Button type="submit">保存する</Button>
+                    <CardFooter className="bg-slate-50 rounded-b-2xl p-4 flex justify-end">
+                        <Button type="submit" className="bg-primary hover:bg-primary/90 font-bold rounded-xl">保存する</Button>
                     </CardFooter>
                 </form>
             </Card>
 
-            {/* 2. ★追加: 子供の連携管理 */}
-            <Card>
+            {/* 2. 子供の連携 */}
+            <Card className="shadow-soft border-0 rounded-2xl">
                 <CardHeader>
                     <div className="flex items-center gap-2">
-                        <Smile className="h-5 w-5 text-green-600" />
-                        <CardTitle>子供の連携</CardTitle>
+                        <div className="p-2 bg-green-50 rounded-lg text-green-600"><Smile className="h-5 w-5" /></div>
+                        <CardTitle className="text-lg text-slate-800">子供の連携</CardTitle>
                     </div>
-                    <CardDescription>
-                        チームから発行されたコードを入力して、お子様のデータを連携します。
-                    </CardDescription>
+                    <CardDescription>チームから発行されたコードを入力して、お子様のデータを連携します。</CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
-
                     {children && children.length > 0 ? (
-                        <div className="space-y-2 border rounded-md p-2">
+                        <div className="space-y-2 border border-slate-100 rounded-xl p-3 bg-slate-50/50">
                             {children.map((child: any) => (
-                                <div key={child.id} className="flex justify-between items-center p-2 bg-slate-50 rounded">
-                                    <span className="font-bold text-sm">{child.name}</span>
-                                    <Badge variant="outline" className="bg-white text-xs">
+                                <div key={child.id} className="flex justify-between items-center p-3 bg-white rounded-lg shadow-sm border border-slate-100">
+                                    <div className="flex items-center gap-2">
+                                        <CheckCircle2 className="h-4 w-4 text-green-500" />
+                                        <span className="font-bold text-sm text-slate-700">{child.name}</span>
+                                    </div>
+                                    <Badge variant="outline" className="bg-slate-50 text-xs font-normal border-slate-200">
                                         {child.teams.name}
                                     </Badge>
                                 </div>
                             ))}
                         </div>
                     ) : (
-                        <p className="text-sm text-gray-500">
+                        <div className="text-center py-6 text-sm text-slate-400 border-2 border-dashed border-slate-100 rounded-xl">
                             まだ連携されているお子様はいません。
-                        </p>
+                        </div>
                     )}
-
                     <div className="pt-2">
                         <ClaimMemberDialog />
                     </div>
                 </CardContent>
             </Card>
 
-            {/* 3. 家族(大人)の招待 */}
-            <Card>
+            {/* 3. 家族の招待 */}
+            <Card className="shadow-soft border-0 rounded-2xl">
                 <CardHeader>
                     <div className="flex items-center gap-2">
-                        <UserPlus className="h-5 w-5 text-blue-600" />
-                        <CardTitle>家族を招待</CardTitle>
+                        <div className="p-2 bg-blue-50 rounded-lg text-blue-600"><UserPlus className="h-5 w-5" /></div>
+                        <CardTitle className="text-lg text-slate-800">家族を招待</CardTitle>
                     </div>
-                    <CardDescription>
-                        配偶者やパートナーを招待します。<br />
-                        招待されたユーザーは、上記のお子様の予定を共有できます。
-                    </CardDescription>
+                    <CardDescription>配偶者やパートナーを招待し、予定を共有します。</CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
-                    <div className="text-sm bg-blue-50 text-blue-800 p-3 rounded-md">
+                    <div className="text-sm bg-primary-light text-primary p-3 rounded-xl border border-blue-100 flex items-center gap-2">
+                        <Users className="h-4 w-4" />
                         現在の保護者メンバー: <strong>{members?.length}名</strong>
                     </div>
                     <InviteButton familyId={family.id} />
                 </CardContent>
             </Card>
+
             <DeleteAccountSection />
         </div>
     );

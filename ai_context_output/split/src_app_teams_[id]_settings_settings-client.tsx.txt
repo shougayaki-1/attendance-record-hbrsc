@@ -1,0 +1,163 @@
+"use client";
+
+import { useState } from "react";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Shield, MapPin, FileText, Settings as SettingsIcon, Save, ExternalLink, Trash2 } from "lucide-react";
+// ★修正: 新しいアクションパスに変更
+import {
+    updateTeamConfig,
+    upsertLocationTemplate,
+    upsertDescriptionTemplate,
+    deleteLocationTemplate,
+    deleteDescriptionTemplate
+} from "@/actions/template-actions";
+import { ImageUpload } from "@/components/image-upload";
+
+export function SettingsClient({ team, eventTemplates, locationTemplates, descTemplates }: any) {
+    const [activeTab, setActiveTab] = useState("general");
+    const [logoUrl, setLogoUrl] = useState(team.logo_url || "");
+
+    // チーム設定保存ハンドラ
+    const handleConfigSave = async (formData: FormData) => {
+        await updateTeamConfig(formData);
+        alert("設定を保存しました");
+    };
+
+    return (
+        <div className="max-w-4xl mx-auto">
+            <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
+                <TabsList className="bg-white p-1 rounded-xl border border-slate-100 shadow-sm w-full justify-start h-auto">
+                    <TabsTrigger value="general" className="rounded-lg data-[state=active]:bg-primary-light data-[state=active]:text-primary py-2.5 px-4 gap-2">
+                        <SettingsIcon className="h-4 w-4" /> 基本設定
+                    </TabsTrigger>
+                    <TabsTrigger value="locations" className="rounded-lg data-[state=active]:bg-primary-light data-[state=active]:text-primary py-2.5 px-4 gap-2">
+                        <MapPin className="h-4 w-4" /> 場所リスト
+                    </TabsTrigger>
+                    <TabsTrigger value="templates" className="rounded-lg data-[state=active]:bg-primary-light data-[state=active]:text-primary py-2.5 px-4 gap-2">
+                        <FileText className="h-4 w-4" /> 定型文
+                    </TabsTrigger>
+                </TabsList>
+
+                {/* --- 基本設定 --- */}
+                <TabsContent value="general">
+                    <Card className="shadow-soft border-0 rounded-2xl">
+                        <CardHeader>
+                            <CardTitle>チーム設定</CardTitle>
+                            <CardDescription>チームの基本情報やデフォルト値を設定します。</CardDescription>
+                        </CardHeader>
+                        <form action={handleConfigSave}>
+                            <input type="hidden" name="teamId" value={team.id} />
+                            <CardContent className="space-y-6">
+                                <div className="space-y-2">
+                                    <Label>チームロゴ</Label>
+                                    <input type="hidden" name="logo_url" value={logoUrl} />
+                                    <ImageUpload currentUrl={logoUrl} onUploadComplete={setLogoUrl} folder="teams" />
+                                </div>
+                                <div className="space-y-2">
+                                    <Label>イベント属性 (改行区切り)</Label>
+                                    <Textarea
+                                        name="event_type_config"
+                                        defaultValue={team.event_type_config?.join("\n") || "練習\n試合"}
+                                        className="rounded-xl border-slate-200 focus:ring-primary"
+                                        rows={5}
+                                    />
+                                    <p className="text-xs text-slate-400">イベント作成時に選択できる種類です。</p>
+                                </div>
+                                {/* 学年設定などの高度な設定は省略または必要に応じて追加 */}
+                            </CardContent>
+                            <CardFooter className="bg-slate-50 rounded-b-2xl p-4 flex justify-end">
+                                <Button type="submit" className="rounded-xl bg-primary hover:bg-primary/90 font-bold">
+                                    <Save className="mr-2 h-4 w-4" /> 保存する
+                                </Button>
+                            </CardFooter>
+                        </form>
+                    </Card>
+                </TabsContent>
+
+                {/* --- 場所リスト --- */}
+                <TabsContent value="locations">
+                    <div className="grid gap-6">
+                        <Card className="shadow-soft border-0 rounded-2xl">
+                            <CardHeader><CardTitle>新しい場所を追加</CardTitle></CardHeader>
+                            <CardContent>
+                                <form action={upsertLocationTemplate} className="flex gap-4 items-end">
+                                    <input type="hidden" name="teamId" value={team.id} />
+                                    <div className="flex-1 space-y-2">
+                                        <Label>場所名</Label>
+                                        <Input name="name" required placeholder="市民グラウンド" className="rounded-xl" />
+                                    </div>
+                                    <div className="flex-1 space-y-2">
+                                        <Label>地図URL (任意)</Label>
+                                        <Input name="url" placeholder="https://maps.google..." className="rounded-xl" />
+                                    </div>
+                                    <Button type="submit" className="rounded-xl bg-primary hover:bg-primary/90">追加</Button>
+                                </form>
+                            </CardContent>
+                        </Card>
+
+                        <div className="space-y-2">
+                            {locationTemplates.map((l: any) => (
+                                <div key={l.id} className="bg-white p-4 rounded-xl border border-slate-100 shadow-sm flex justify-between items-center">
+                                    <div className="flex items-center gap-3">
+                                        <div className="p-2 bg-orange-50 rounded-lg text-orange-500"><MapPin className="h-5 w-5" /></div>
+                                        <div className="flex flex-col">
+                                            <span className="font-bold text-slate-700">{l.name}</span>
+                                            {l.url && <a href={l.url} target="_blank" className="text-xs text-blue-500 flex items-center gap-1"><ExternalLink className="h-3 w-3" />地図を開く</a>}
+                                        </div>
+                                    </div>
+                                    <Button variant="ghost" size="sm" onClick={() => { if (confirm("削除しますか？")) deleteLocationTemplate(l.id); }} className="text-red-400 hover:text-red-500 hover:bg-red-50">
+                                        <Trash2 className="h-4 w-4" />
+                                    </Button>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                </TabsContent>
+
+                {/* --- 定型文 --- */}
+                <TabsContent value="templates">
+                    <div className="grid gap-6">
+                        <Card className="shadow-soft border-0 rounded-2xl">
+                            <CardHeader><CardTitle>新しい定型文を追加</CardTitle></CardHeader>
+                            <CardContent>
+                                <form action={upsertDescriptionTemplate} className="space-y-4">
+                                    <input type="hidden" name="teamId" value={team.id} />
+                                    <div className="space-y-2">
+                                        <Label>タイトル (ボタン名)</Label>
+                                        <Input name="title" required placeholder="例: 雨天時" className="rounded-xl" />
+                                    </div>
+                                    <div className="space-y-2">
+                                        <Label>内容</Label>
+                                        <Textarea name="content" required placeholder="雨天の場合は中止となります..." className="rounded-xl" />
+                                    </div>
+                                    <div className="flex justify-end">
+                                        <Button type="submit" className="rounded-xl bg-primary hover:bg-primary/90">追加</Button>
+                                    </div>
+                                </form>
+                            </CardContent>
+                        </Card>
+
+                        <div className="space-y-2">
+                            {descTemplates.map((d: any) => (
+                                <div key={d.id} className="bg-white p-4 rounded-xl border border-slate-100 shadow-sm">
+                                    <div className="flex justify-between items-center mb-2">
+                                        <span className="font-bold text-slate-700">{d.title}</span>
+                                        <Button variant="ghost" size="sm" onClick={() => { if (confirm("削除しますか？")) deleteDescriptionTemplate(d.id); }} className="text-red-400 hover:text-red-500 hover:bg-red-50">
+                                            <Trash2 className="h-4 w-4" />
+                                        </Button>
+                                    </div>
+                                    <p className="text-sm text-slate-500 bg-slate-50 p-2 rounded-lg">{d.content}</p>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                </TabsContent>
+            </Tabs>
+        </div>
+    );
+}

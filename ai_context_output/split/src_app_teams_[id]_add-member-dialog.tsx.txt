@@ -21,7 +21,7 @@ import {
     SelectTrigger,
     SelectValue,
 } from "@/components/ui/select";
-import { GRADE_OPTIONS } from "@/lib/grade-logic";
+import { DEFAULT_GRADE_CONFIG as GRADE_OPTIONS } from "@/lib/grade-logic";
 
 // ★修正ポイント: Propsで category を受け取れるように型定義を変更
 export function AddMemberDialog({
