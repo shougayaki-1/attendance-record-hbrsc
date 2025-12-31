@@ -4,25 +4,41 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { LayoutDashboard, Calendar, Users, BarChart3, Settings } from "lucide-react";
+import { Role, hasRole } from "@/lib/permissions";
 
 type Props = {
     teamId: string;
-    isManager: boolean;
+    role: Role;
 };
 
-export function TeamNav({ teamId, isManager }: Props) {
+export function TeamNav({ teamId, role }: Props) {
     const pathname = usePathname();
 
     const links = [
-        { href: `/teams/${teamId}/dashboard`, label: "ホーム", icon: LayoutDashboard, show: true },
-        { href: `/teams/${teamId}/schedule`, label: "予定", icon: Calendar, show: true },
-        { href: `/teams/${teamId}/members`, label: "メンバー", icon: Users, show: isManager },
-        { href: `/teams/${teamId}/stats`, label: "分析", icon: BarChart3, show: isManager },
-        { href: `/teams/${teamId}/settings`, label: "設定", icon: Settings, show: isManager },
+        {
+            href: `/teams/${teamId}/dashboard`, label: "ホーム", icon: LayoutDashboard,
+            show: true
+        },
+        {
+            href: `/teams/${teamId}/schedule`, label: "予定", icon: Calendar,
+            show: true
+        },
+        {
+            href: `/teams/${teamId}/members`, label: "メンバー", icon: Users,
+            show: hasRole(role, 'admin') // Admin以上
+        },
+        {
+            href: `/teams/${teamId}/stats`, label: "分析", icon: BarChart3,
+            show: hasRole(role, 'manager') // Manager以上
+        },
+        {
+            href: `/teams/${teamId}/settings`, label: "設定", icon: Settings,
+            show: hasRole(role, 'admin') // Admin以上
+        },
     ];
 
     return (
-        <div className="w-full bg-white overflow-hidden border-t border-slate-50">
+        <div className="w-full overflow-hidden bg-white">
             <nav className="flex items-center gap-1 overflow-x-auto no-scrollbar w-full px-4 md:px-8">
                 {links.filter(l => l.show).map((link) => {
                     const Icon = link.icon;

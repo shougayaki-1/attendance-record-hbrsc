@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogD
 import { Input } from "@/components/ui/input";
 import { FileDown, FileUp, Loader2, Download, Copy, FileSpreadsheet } from "lucide-react";
 import { bulkInsertMembers } from "@/actions/member-invite-actions";
-import { toast } from "sonner"; // ★追加
+import { toast } from "sonner";
 
 type Props = {
     teamId: string;
@@ -28,6 +28,7 @@ export function CsvManager({ teamId, members }: Props) {
             名前: m.name,
             生年月日: "",
             保護者メール: "",
+            権限: "general", // エクスポート時は初期値
             _登録済み誕生月: m.birth_month,
             _登録済み卒業年度: m.graduation_year || "",
             _連携コード: m.claim_code,
@@ -41,14 +42,15 @@ export function CsvManager({ teamId, members }: Props) {
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
-        toast.success("CSVをダウンロードしました"); // ★追加
+        toast.success("CSVをダウンロードしました");
     };
 
-    // テンプレートDL
+    // テンプレートDL (カラム追加)
     const handleDownloadTemplate = () => {
         const csv = Papa.unparse([
-            { 名前: "佐藤 太郎", 生年月日: "2012-04-02", 保護者メール: "sample@example.com" },
-            { 名前: "鈴木 花子", 生年月日: "2013-12-24", 保護者メール: "" },
+            { 名前: "佐藤 太郎", 生年月日: "2012-04-02", 保護者メール: "sato@example.com", 権限: "coach" },
+            { 名前: "佐藤 花子", 生年月日: "2014-05-05", 保護者メール: "sato@example.com", 権限: "" },
+            { 名前: "", 生年月日: "", 保護者メール: "tanaka@example.com", 権限: "manager" }, // 子供なしスタッフ例
         ]);
         const blob = new Blob([new Uint8Array([0xEF, 0xBB, 0xBF]), csv], { type: "text/csv;charset=utf-8;" });
         const link = document.createElement("a");
@@ -71,29 +73,43 @@ export function CsvManager({ teamId, members }: Props) {
             complete: async (results: any) => {
                 try {
                     const rows = results.data;
-                    const validMembers = rows.map((row: any) => {
-                        const name = row["名前"] || row["name"];
-                        const birthday = row["生年月日"] || row["birthday"];
-                        const email = row["保護者メール"] || row["parentEmail"];
-                        if (!name || !birthday) return null;
-                        return { name, birthday, parentEmail: email };
+                    const validRows = rows.map((row: any) => {
+                        // 日本語・英語ヘッダー両対応
+                        const name = row["名前"] || row["name"] || "";
+                        const birthday = row["生年月日"] || row["birthday"] || "";
+                        const email = row["保護者メール"] || row["parentEmail"] || row["email"];
+                        const role = row["権限"] || row["role"] || "general";
+
+                        // メールアドレスは必須（招待を送るため）
+                        if (!email) return null;
+
+                        // 子供情報がある場合は両方必須 (子供なしスタッフ登録も許容)
+                        if (name && !birthday) return null;
+
+                        return { name, birthday, parentEmail: email, role };
                     }).filter((m: any) => m !== null);
 
-                    if (validMembers.length === 0) {
-                        toast.error("有効なデータが見つかりませんでした"); // ★変更
+                    if (validRows.length === 0) {
+                        toast.error("有効なデータが見つかりませんでした (メールアドレス必須)");
                         return;
                     }
 
-                    if (confirm(`${validMembers.length}件を登録しますか？`)) {
-                        const res = await bulkInsertMembers(teamId, validMembers, window.location.origin);
+                    if (confirm(`${validRows.length}行のデータを処理しますか？`)) {
+                        const res = await bulkInsertMembers(teamId, validRows, window.location.origin);
                         if (res.success) {
-                            toast.success("登録が完了しました"); // ★追加
+                            toast.success("処理が完了しました");
                             if (res.invites && res.invites.length > 0) setInviteResult(res.invites);
                         } else {
-                            toast.error(res.message || "エラーが発生しました"); // ★変更
+                            toast.error(res.message || "エラーが発生しました");
                         }
                     }
-                } catch { toast.error("予期せぬエラーが発生しました"); } finally { setIsImporting(false); if (fileInputRef.current) fileInputRef.current.value = ""; }
+                } catch (e) {
+                    console.error(e);
+                    toast.error("予期せぬエラーが発生しました");
+                } finally {
+                    setIsImporting(false);
+                    if (fileInputRef.current) fileInputRef.current.value = "";
+                }
             }
         });
     };
@@ -118,9 +134,8 @@ export function CsvManager({ teamId, members }: Props) {
                     </DropdownMenuContent>
                 </DropdownMenu>
 
-                <Button variant="ghost" onClick={handleExport} disabled={members.length === 0} className="rounded-xl text-slate-500 hover:text-primary hover:bg-slate-50 font-bold gap-2" title="メンバーリストをCSV出力">
-                    <FileDown className="h-4 w-4" />
-                    リスト出力
+                <Button variant="ghost" onClick={handleExport} disabled={members.length === 0} className="rounded-xl text-slate-400 hover:text-primary" title="メンバーリストをCSV出力">
+                    <FileDown className="h-5 w-5" />
                 </Button>
 
                 <input type="file" ref={fileInputRef} accept=".csv" className="hidden" onChange={handleFileChange} />
@@ -137,7 +152,7 @@ export function CsvManager({ teamId, members }: Props) {
                     <div className="max-h-[60vh] overflow-y-auto space-y-2">
                         {inviteResult?.map((invite, i) => (
                             <div key={i} className="p-3 bg-slate-50 rounded-lg border text-sm">
-                                <div className="font-bold mb-1">{invite.email || "メールなし"} <span className="font-normal text-xs text-slate-500">({invite.names.join(", ")})</span></div>
+                                <div className="font-bold mb-1">{invite.email} <span className="font-normal text-xs text-slate-500">({invite.names.join(", ")})</span></div>
                                 <div className="flex gap-2">
                                     <Input value={invite.url} readOnly className="h-8 text-xs font-mono" />
                                     <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => { navigator.clipboard.writeText(invite.url); toast.success("コピーしました"); }}><Copy className="h-4 w-4" /></Button>

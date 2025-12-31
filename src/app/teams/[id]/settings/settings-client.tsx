@@ -22,55 +22,18 @@ import { ImageUpload } from "@/components/image-upload";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { toast } from "sonner";
+import { Role } from "@/lib/permissions"; // ★追加
 
-// コンポーネントを外に出す
-const AddButton = ({ label, icon: Icon, children }: { label: string; icon: any; children: React.ReactNode }) => (
-    <Sheet>
-        <SheetTrigger asChild>
-            <Button className="w-full h-12 rounded-xl bg-primary hover:bg-primary/90 font-bold shadow-soft mb-4">
-                <Icon className="mr-2 h-5 w-5" /> {label}
-            </Button>
-        </SheetTrigger>
-        <SheetContent side="bottom" className="rounded-t-2xl p-6 h-[85vh] overflow-y-auto">
-            <SheetHeader className="mb-6 text-left">
-                <SheetTitle className="flex items-center gap-2">
-                    <Icon className="h-5 w-5 text-primary" /> {label}
-                </SheetTitle>
-            </SheetHeader>
-            {children}
-        </SheetContent>
-    </Sheet>
-);
-
-const ListItem = ({ title, subtitle, icon: Icon, onDelete }: { title: string; subtitle?: string; icon: any; onDelete: () => void }) => (
-    <div className="bg-white p-4 rounded-xl border border-slate-100 shadow-sm flex items-center justify-between gap-3 mb-3">
-        <div className="flex items-center gap-3 overflow-hidden">
-            <div className="p-2.5 bg-primary/10 rounded-lg text-primary flex-shrink-0">
-                <Icon className="h-5 w-5" />
-            </div>
-            <div className="min-w-0">
-                <p className="font-bold text-slate-800 text-sm truncate">{title}</p>
-                {subtitle && <p className="text-xs text-slate-500 truncate">{subtitle}</p>}
-            </div>
-        </div>
-        <Button variant="ghost" size="icon" onClick={onDelete} className="text-slate-400 hover:text-red-500 hover:bg-red-50 flex-shrink-0">
-            <Trash2 className="h-5 w-5" />
-        </Button>
-    </div>
-);
-
-export function SettingsClient({ team, eventTemplates = [], locationTemplates = [], descTemplates = [], announcementTemplates = [] }: any) {
+// userRoleを追加
+export function SettingsClient({ team, eventTemplates = [], locationTemplates = [], descTemplates = [], announcementTemplates = [], userRole }: any & { userRole: Role }) {
     const [activeTab, setActiveTab] = useState("general");
     const [logoUrl, setLogoUrl] = useState(team.logo_url || "");
     const [isDeleting, setIsDeleting] = useState(false);
 
-    // useMediaQueryはカスタムフックなので、useEffect内ではなくトップレベルで呼ぶ
     const isDesktop = useMediaQuery("(min-width: 1024px)");
 
     const [mounted, setMounted] = useState(false);
-    useEffect(() => {
-        setMounted(true);
-    }, []);
+    useEffect(() => setMounted(true), []);
 
     if (!mounted) return null;
 
@@ -85,6 +48,7 @@ export function SettingsClient({ team, eventTemplates = [], locationTemplates = 
 
     const handleDeleteTeam = async () => {
         if (!confirm("本当に削除しますか？この操作は取り消せません。")) return;
+
         setIsDeleting(true);
         try {
             await deleteTeam(team.id);
@@ -94,6 +58,42 @@ export function SettingsClient({ team, eventTemplates = [], locationTemplates = 
             setIsDeleting(false);
         }
     };
+
+    // --- 共通パーツ ---
+    const AddButton = ({ label, icon: Icon, children }: any) => (
+        <Sheet>
+            <SheetTrigger asChild>
+                <Button className="w-full h-12 rounded-xl bg-primary hover:bg-primary/90 font-bold shadow-soft mb-4">
+                    <Icon className="mr-2 h-5 w-5" /> {label}
+                </Button>
+            </SheetTrigger>
+            <SheetContent side="bottom" className="rounded-t-2xl p-6 h-[85vh] overflow-y-auto">
+                <SheetHeader className="mb-6 text-left">
+                    <SheetTitle className="flex items-center gap-2">
+                        <Icon className="h-5 w-5 text-primary" /> {label}
+                    </SheetTitle>
+                </SheetHeader>
+                {children}
+            </SheetContent>
+        </Sheet>
+    );
+
+    const ListItem = ({ title, subtitle, icon: Icon, onDelete }: any) => (
+        <div className="bg-white p-4 rounded-xl border border-slate-100 shadow-sm flex items-center justify-between gap-3 mb-3">
+            <div className="flex items-center gap-3 overflow-hidden">
+                <div className="p-2.5 bg-primary/10 rounded-lg text-primary flex-shrink-0">
+                    <Icon className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                    <p className="font-bold text-slate-800 text-sm truncate">{title}</p>
+                    {subtitle && <p className="text-xs text-slate-500 truncate">{subtitle}</p>}
+                </div>
+            </div>
+            <Button variant="ghost" size="icon" onClick={onDelete} className="text-slate-400 hover:text-red-500 hover:bg-red-50 flex-shrink-0">
+                <Trash2 className="h-5 w-5" />
+            </Button>
+        </div>
+    );
 
     const wrapAction = async (action: any, formData: FormData) => {
         try {
@@ -106,7 +106,6 @@ export function SettingsClient({ team, eventTemplates = [], locationTemplates = 
 
     return (
         <div className="max-w-4xl mx-auto pb-24 px-4 md:px-0">
-            {/* 中身は変更なし。ListItemコンポーネントなどを利用 */}
             <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
 
                 <div className="sticky top-0 z-10 bg-[#F8F9FA] pt-2 pb-2 -mx-4 px-4 md:static md:mx-0 md:p-0 md:bg-transparent">
@@ -128,6 +127,7 @@ export function SettingsClient({ team, eventTemplates = [], locationTemplates = 
                     </TabsList>
                 </div>
 
+                {/* --- 基本設定 --- */}
                 <TabsContent value="general" className="space-y-6">
                     <Card className="border-0 shadow-none bg-transparent md:bg-white md:shadow-soft md:rounded-2xl">
                         <form action={handleConfigSave}>
@@ -164,18 +164,22 @@ export function SettingsClient({ team, eventTemplates = [], locationTemplates = 
                         </form>
                     </Card>
 
-                    <div className="pt-8">
-                        <button
-                            onClick={handleDeleteTeam}
-                            disabled={isDeleting}
-                            className="w-full py-4 text-red-500 text-sm font-bold bg-red-50 rounded-xl hover:bg-red-100 transition-colors flex items-center justify-center gap-2"
-                        >
-                            {isDeleting ? <Loader2 className="animate-spin h-4 w-4" /> : <Trash2 className="h-4 w-4" />}
-                            このチームを削除する
-                        </button>
-                    </div>
+                    {/* ★修正: チーム削除はOwnerのみ表示 */}
+                    {userRole === 'owner' && (
+                        <div className="pt-8">
+                            <button
+                                onClick={handleDeleteTeam}
+                                disabled={isDeleting}
+                                className="w-full py-4 text-red-500 text-sm font-bold bg-red-50 rounded-xl hover:bg-red-100 transition-colors flex items-center justify-center gap-2"
+                            >
+                                {isDeleting ? <Loader2 className="animate-spin h-4 w-4" /> : <Trash2 className="h-4 w-4" />}
+                                このチームを削除する
+                            </button>
+                        </div>
+                    )}
                 </TabsContent>
 
+                {/* --- 場所リスト --- */}
                 <TabsContent value="locations">
                     <AddButton label="新しい場所を追加" icon={Plus}>
                         <form action={(fd) => wrapAction(upsertLocationTemplate, fd)} className="space-y-4">
@@ -192,6 +196,7 @@ export function SettingsClient({ team, eventTemplates = [], locationTemplates = 
                         </form>
                     </AddButton>
                     <div className="space-y-1">
+                        {locationTemplates.length === 0 && <p className="text-center text-slate-400 py-10 text-sm">登録された場所はありません</p>}
                         {locationTemplates.map((l: any) => (
                             <ListItem
                                 key={l.id}
@@ -209,6 +214,7 @@ export function SettingsClient({ team, eventTemplates = [], locationTemplates = 
                     </div>
                 </TabsContent>
 
+                {/* --- 定型文 --- */}
                 <TabsContent value="templates">
                     <AddButton label="定型文を追加" icon={Plus}>
                         <form action={(fd) => wrapAction(upsertDescriptionTemplate, fd)} className="space-y-4">
@@ -225,6 +231,7 @@ export function SettingsClient({ team, eventTemplates = [], locationTemplates = 
                         </form>
                     </AddButton>
                     <div className="space-y-1">
+                        {descTemplates.length === 0 && <p className="text-center text-slate-400 py-10 text-sm">登録された定型文はありません</p>}
                         {descTemplates.map((d: any) => (
                             <ListItem
                                 key={d.id}
@@ -242,6 +249,7 @@ export function SettingsClient({ team, eventTemplates = [], locationTemplates = 
                     </div>
                 </TabsContent>
 
+                {/* --- お知らせ定型文 --- */}
                 <TabsContent value="announcement-templates">
                     <AddButton label="お知らせ定型文を追加" icon={Plus}>
                         <form action={(fd) => wrapAction(upsertAnnouncementTemplate, fd)} className="space-y-4">
@@ -258,6 +266,7 @@ export function SettingsClient({ team, eventTemplates = [], locationTemplates = 
                         </form>
                     </AddButton>
                     <div className="space-y-1">
+                        {announcementTemplates.length === 0 && <p className="text-center text-slate-400 py-10 text-sm">登録された定型文はありません</p>}
                         {announcementTemplates.map((t: any) => (
                             <ListItem
                                 key={t.id}

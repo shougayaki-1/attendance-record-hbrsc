@@ -5,10 +5,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import { updateFamilyName } from "@/actions/family-actions";
+import { updateFamilyName, createFamily } from "@/actions/family-actions"; // createFamilyを追加
 import { InviteButton } from "./invite-button";
 import { ClaimMemberDialog } from "@/app/family/claim-dialog";
-import { Users, UserPlus, Smile, CheckCircle2 } from "lucide-react";
+import { Users, UserPlus, Smile, CheckCircle2, Home } from "lucide-react";
 import { DeleteAccountSection } from "./delete-account-section";
 
 export default async function FamilySettingsPage() {
@@ -17,14 +17,42 @@ export default async function FamilySettingsPage() {
     if (!user) redirect("/login");
 
     const { data: familyUser } = await supabase.from("family_users").select("family_id, families(id, name)").eq("user_id", user.id).single();
-    if (!familyUser) redirect("/");
+
+    // ★変更: リダイレクトをやめて、分岐させる
+    if (!familyUser) {
+        return (
+            <div className="max-w-2xl mx-auto space-y-8 pb-20 p-4 md:p-8">
+                <div className="bg-white p-6 rounded-2xl shadow-soft border-0">
+                    <h1 className="text-2xl font-poppins font-extrabold text-slate-800">Family Settings</h1>
+                    <p className="text-slate-500 text-sm mt-1">家族グループの設定と管理</p>
+                </div>
+                <Card className="shadow-soft border-0 rounded-2xl text-center py-10">
+                    <CardContent className="flex flex-col items-center gap-4">
+                        <div className="bg-primary/10 p-4 rounded-full text-primary">
+                            <Home className="h-8 w-8" />
+                        </div>
+                        <div>
+                            <h2 className="text-lg font-bold text-slate-800">家族グループがありません</h2>
+                            <p className="text-slate-500 text-sm mt-1">
+                                連携を行うには、まずあなたの家族グループを作成する必要があります。
+                            </p>
+                        </div>
+                        <form action={createFamily}>
+                            <Button className="rounded-xl font-bold bg-primary hover:bg-primary/90 px-8">
+                                家族グループを作成する
+                            </Button>
+                        </form>
+                    </CardContent>
+                </Card>
+            </div>
+        );
+    }
 
     const family = familyUser.families as any;
     const { data: members } = await supabase.from("family_users").select("user_id").eq("family_id", family.id);
     const { data: children } = await supabase.from("members").select("id, name, teams(name)").eq("family_id", family.id);
 
     return (
-        // 修正箇所: p-4 md:p-8 を追加
         <div className="max-w-2xl mx-auto space-y-8 pb-20 p-4 md:p-8">
             <div className="bg-white p-6 rounded-2xl shadow-soft border-0">
                 <h1 className="text-2xl font-poppins font-extrabold text-slate-800">Settings</h1>

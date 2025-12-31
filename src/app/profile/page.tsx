@@ -3,13 +3,14 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/utils/supabase/client";
+import { updateEmail } from "@/actions/auth-actions"; // ★追加: メール変更アクション
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
-import { Loader2, User, Lock, LogOut, ArrowLeft, Moon, Sun, Laptop } from "lucide-react";
+import { Loader2, User, Lock, LogOut, ArrowLeft, Moon, Sun, Laptop, Mail } from "lucide-react";
 import { toast } from "sonner";
 import { useTheme } from "next-themes";
 
@@ -26,6 +27,9 @@ export default function ProfilePage() {
     const [email, setEmail] = useState("");
     const [name, setName] = useState("");
     const [role, setRole] = useState("");
+
+    // メール変更用
+    const [newEmail, setNewEmail] = useState("");
 
     // パスワード変更用
     const [newPassword, setNewPassword] = useState("");
@@ -62,6 +66,7 @@ export default function ProfilePage() {
         }
     };
 
+    // プロフィール更新 (名前・パスワード)
     const handleUpdateProfile = async () => {
         if (!name.trim()) {
             toast.error("名前を入力してください");
@@ -81,6 +86,7 @@ export default function ProfilePage() {
 
         setSaving(true);
         try {
+            // プロフィールの更新
             const { error: profileError } = await supabase
                 .from("profiles")
                 .update({ name: name })
@@ -88,6 +94,7 @@ export default function ProfilePage() {
 
             if (profileError) throw profileError;
 
+            // パスワードの更新
             if (newPassword) {
                 const { error: authError } = await supabase.auth.updateUser({
                     password: newPassword
@@ -100,6 +107,26 @@ export default function ProfilePage() {
             setConfirmPassword("");
         } catch (error: any) {
             toast.error("更新に失敗しました: " + error.message);
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    // メールアドレス変更
+    const handleUpdateEmail = async () => {
+        if (!newEmail.trim()) return;
+        setSaving(true);
+        try {
+            const formData = new FormData();
+            formData.append("email", newEmail);
+            await updateEmail(formData);
+
+            toast.success("確認メールを送信しました。新旧両方のアドレスで承認してください。", {
+                duration: 5000,
+            });
+            setNewEmail("");
+        } catch (e: any) {
+            toast.error("メール変更エラー: " + e.message);
         } finally {
             setSaving(false);
         }
@@ -149,7 +176,37 @@ export default function ProfilePage() {
                     </CardContent>
                 </Card>
 
-                {/* 2. 外観設定 (テーマ切り替え) */}
+                {/* 2. メールアドレス変更 */}
+                <Card className="border-0 shadow-soft rounded-2xl">
+                    <CardHeader>
+                        <CardTitle className="text-lg flex items-center gap-2">
+                            <Mail className="h-5 w-5 text-primary" /> メールアドレス変更
+                        </CardTitle>
+                        <CardDescription>変更するには、新旧両方のメールアドレスに届く確認リンクをクリックする必要があります。</CardDescription>
+                    </CardHeader>
+                    <CardContent className="space-y-4">
+                        <div className="grid gap-2">
+                            <Label>新しいメールアドレス</Label>
+                            <div className="flex gap-2">
+                                <Input
+                                    value={newEmail}
+                                    onChange={(e) => setNewEmail(e.target.value)}
+                                    placeholder="new@example.com"
+                                    className="rounded-xl"
+                                />
+                                <Button
+                                    onClick={handleUpdateEmail}
+                                    disabled={saving || !newEmail}
+                                    className="rounded-xl"
+                                >
+                                    変更
+                                </Button>
+                            </div>
+                        </div>
+                    </CardContent>
+                </Card>
+
+                {/* 3. 外観設定 (テーマ切り替え) */}
                 <Card className="border-0 shadow-soft rounded-2xl">
                     <CardHeader>
                         <CardTitle className="text-lg flex items-center gap-2">
@@ -184,7 +241,7 @@ export default function ProfilePage() {
                     </CardContent>
                 </Card>
 
-                {/* 3. パスワード変更 */}
+                {/* 4. パスワード変更 */}
                 <Card className="border-0 shadow-soft rounded-2xl">
                     <CardHeader>
                         <CardTitle className="text-lg flex items-center gap-2">
@@ -214,7 +271,7 @@ export default function ProfilePage() {
                     </CardContent>
                 </Card>
 
-                {/* 保存ボタン */}
+                {/* 保存ボタン (基本情報・パスワード用) */}
                 <div className="flex justify-end">
                     <Button
                         size="lg"

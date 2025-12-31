@@ -11,7 +11,8 @@ import {
     LayoutDashboard, Calendar, Bell, Settings,
     LogOut, PlusCircle, Shield, User
 } from "lucide-react";
-import { signOut } from "@/app/login/actions";
+// ★修正: インポートパスを変更
+import { signOut } from "@/actions/auth-actions";
 import { GlobalCreateEventDialog } from "./global-create-event-dialog";
 import { GlobalCreateInfoDialog } from "./global-create-info-dialog";
 
@@ -40,10 +41,10 @@ type Props = {
     unreadCount?: number;
     teams?: Team[];
     globalData: GlobalData;
-    onNavClick?: () => void; // ★追加: リンククリック時のコールバック
+    onNavClick?: () => void;
 };
 
-// NavItemコンポーネントを外に出して最適化
+// NavItemコンポーネント
 const NavItem = ({ href, icon: Icon, label, badgeCount, isActive, onClick }: { href: string; icon: any; label: string; badgeCount?: number; isActive: boolean; onClick?: () => void }) => {
     return (
         <Button
@@ -74,6 +75,16 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
     const pathname = usePathname();
     const isActive = (path: string) => pathname === path || pathname.startsWith(path + "/");
 
+    // Manager以上の権限を持つチームを抽出
+    // ※ globalData.userRolesMap が渡されていない場合は空配列になる安全策を追加
+    const manageableTeams = teams.filter((t: any) => {
+        const roleMap = (globalData as any).userRolesMap || {};
+        const role = roleMap[t.id];
+        return role === 'owner' || role === 'admin' || role === 'manager';
+    });
+
+    const canCreate = manageableTeams.length > 0;
+
     return (
         <div className="flex h-full flex-col bg-white">
             <div className="flex h-16 items-center px-6 border-b">
@@ -87,16 +98,17 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
 
             <ScrollArea className="flex-1 py-6">
                 <div className="px-4 space-y-8">
-                    {permissions.isManager && (
+                    {/* 作成ボタン群: Manager以上のチームがある場合のみ表示 */}
+                    {canCreate && (
                         <div className="space-y-3">
                             <GlobalCreateEventDialog
-                                teams={globalData.teams}
+                                teams={manageableTeams}
                                 eventTemplates={globalData.eventTemplates}
                                 locationTemplates={globalData.locationTemplates}
                                 descTemplates={globalData.descTemplates}
                             />
                             <GlobalCreateInfoDialog
-                                teams={globalData.teams}
+                                teams={manageableTeams}
                             />
                         </div>
                     )}

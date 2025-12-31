@@ -3,20 +3,21 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { format } from "date-fns";
 import { ja } from "date-fns/locale";
-import { CalendarDays, Bell, ArrowRight, Clock, MapPin, Plus, Users } from "lucide-react";
+import { CalendarDays, Bell, ArrowRight, Clock, MapPin, Plus, Users, UserPlus } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
-import { Button } from "@/components/ui/button"; // ★追加
+import { Button } from "@/components/ui/button";
 import { AnnouncementCard } from "@/components/announcement-card";
 import { AttendanceToggle } from "@/app/family/attendance-toggle";
+import { ClaimMemberDialog } from "@/app/family/claim-dialog"; // ★追加
 
 export default async function OverviewPage() {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect("/login");
 
-  // 1. 所属チームID収集
+  // ... (所属チーム取得ロジックは変更なし) ...
   const { data: adminRoles } = await supabase.from("team_admins").select("team_id").eq("user_id", user.id);
   const { data: familyUser } = await supabase.from("family_users").select("family_id").eq("user_id", user.id).single();
   const adminTeamIds = new Set(adminRoles?.map((r: any) => r.team_id));
@@ -32,7 +33,7 @@ export default async function OverviewPage() {
     ...familyMembers.map(m => m.team_id)
   ]));
 
-  // ★追加: チーム未所属の場合のオンボーディング表示
+  // ★修正: オンボーディング画面
   if (allTeamIds.length === 0) {
     return (
       <div className="max-w-3xl mx-auto py-20 px-4 text-center">
@@ -55,29 +56,44 @@ export default async function OverviewPage() {
                 <Plus className="mr-2 h-5 w-5" /> チームを作成する
               </Link>
             </Button>
-            <Button asChild variant="outline" className="h-12 rounded-xl border-slate-200 text-slate-600 font-bold px-8 text-base">
-              <Link href="/family/settings">
-                子供の連携コードを入力
-              </Link>
-            </Button>
+
+            {/* ★修正: ページ遷移せず、ここでダイアログを開く */}
+            <ClaimMemberDialog>
+              <Button variant="outline" className="h-12 rounded-xl border-slate-200 text-slate-600 font-bold px-8 text-base bg-white hover:bg-slate-50">
+                <UserPlus className="mr-2 h-5 w-5" /> 子供の連携コードを入力
+              </Button>
+            </ClaimMemberDialog>
           </div>
         </div>
       </div>
     );
   }
 
-  // --- 以下、通常表示 (変更なし) ---
+  // ... (以下、通常表示は変更なし) ...
   // 2. 直近のイベント (7日以内)
   let recentEvents: any[] = [];
   let myAttendances: any[] = [];
-  // ... (省略: 既存のロジックそのまま)
+
   if (allTeamIds.length > 0) {
     const now = new Date().toISOString();
     const nextWeek = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
-    const { data } = await supabase.from("events").select("*, teams(name, logo_url)").in("team_id", allTeamIds).gte("start_at", now).lte("start_at", nextWeek).order("start_at", { ascending: true }).limit(5);
+
+    const { data } = await supabase
+      .from("events")
+      .select("*, teams(name, logo_url)")
+      .in("team_id", allTeamIds)
+      .gte("start_at", now)
+      .lte("start_at", nextWeek)
+      .order("start_at", { ascending: true })
+      .limit(5);
     recentEvents = data || [];
+
     if (recentEvents.length > 0 && familyMembers.length > 0) {
-      const { data: atts } = await supabase.from("attendances").select("*").in("member_id", familyMembers.map(m => m.id)).in("event_id", recentEvents.map(e => e.id));
+      const { data: atts } = await supabase
+        .from("attendances")
+        .select("*")
+        .in("member_id", familyMembers.map(m => m.id))
+        .in("event_id", recentEvents.map(e => e.id));
       myAttendances = atts || [];
     }
   }
@@ -85,8 +101,15 @@ export default async function OverviewPage() {
   // 3. 未読のお知らせ
   let unreadAnnouncements: any[] = [];
   if (allTeamIds.length > 0) {
-    const { data } = await supabase.from("announcements").select("*, teams(name, logo_url), announcement_reads(user_id)").in("team_id", allTeamIds).order("scheduled_at", { ascending: false }).limit(15);
+    const { data } = await supabase
+      .from("announcements")
+      .select("*, teams(name, logo_url), announcement_reads(user_id)")
+      .in("team_id", allTeamIds)
+      .order("scheduled_at", { ascending: false })
+      .limit(15);
+
     const now = new Date();
+
     unreadAnnouncements = data?.filter((a: any) => {
       const isRead = a.announcement_reads.some((r: any) => r.user_id === user.id);
       if (isRead) return false;
@@ -98,6 +121,7 @@ export default async function OverviewPage() {
 
   return (
     <div className="max-w-5xl mx-auto space-y-8 pb-20 p-4 md:p-8">
+
       {/* ヒーローヘッダー */}
       <div className="bg-primary/5 p-6 rounded-2xl border border-primary/10">
         <h1 className="text-2xl font-poppins font-extrabold text-primary">Overview</h1>
@@ -118,6 +142,7 @@ export default async function OverviewPage() {
               View all <ArrowRight className="h-3 w-3 ml-1" />
             </Link>
           </div>
+
           {recentEvents.length > 0 ? (
             <div className="space-y-4">
               {recentEvents.map(event => {
@@ -166,7 +191,12 @@ export default async function OverviewPage() {
                                   </Avatar>
                                   <span className="text-xs font-bold text-slate-700">{child.name}</span>
                                 </div>
-                                <AttendanceToggle eventId={event.id} memberId={child.id} initialStatus={att?.status || "undecided"} initialNote={att?.note || ""} />
+                                <AttendanceToggle
+                                  eventId={event.id}
+                                  memberId={child.id}
+                                  initialStatus={att?.status || "undecided"}
+                                  initialNote={att?.note || ""}
+                                />
                               </div>
                             );
                           })}
@@ -198,7 +228,11 @@ export default async function OverviewPage() {
           {unreadAnnouncements.length > 0 ? (
             <div className="space-y-3">
               {unreadAnnouncements.map(info => (
-                <AnnouncementCard key={info.id} announcement={info} currentUserId={user.id} />
+                <AnnouncementCard
+                  key={info.id}
+                  announcement={info}
+                  currentUserId={user.id}
+                />
               ))}
             </div>
           ) : (

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+// ★修正: パスを変更
 import { claimMemberAction } from "@/actions/family-actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,29 +10,30 @@ import {
     Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
 } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { toast } from "sonner"; // ★追加
+import { toast } from "sonner";
 import { UserPlus } from "lucide-react";
 
-export function ClaimMemberDialog() {
+export function ClaimMemberDialog({ children }: { children?: React.ReactNode }) {
     const [open, setOpen] = useState(false);
-    // エラーメッセージはToastで出すためState削除
 
     async function handleSubmit(formData: FormData) {
         try {
             await claimMemberAction(formData);
             setOpen(false);
-            toast.success("連携に成功しました！"); // ★変更
+            toast.success("連携に成功しました！");
         } catch (e) {
-            toast.error("コードまたは誕生月が正しくありません"); // ★変更
+            toast.error("コードまたは誕生月が正しくありません");
         }
     }
 
     return (
         <Dialog open={open} onOpenChange={setOpen}>
             <DialogTrigger asChild>
-                <Button className="rounded-xl bg-primary hover:bg-primary/90 font-bold shadow-soft gap-2">
-                    <UserPlus className="h-4 w-4" /> メンバー連携
-                </Button>
+                {children ? children : (
+                    <Button className="rounded-xl bg-primary hover:bg-primary/90 font-bold shadow-soft gap-2">
+                        <UserPlus className="h-4 w-4" /> メンバー連携
+                    </Button>
+                )}
             </DialogTrigger>
             <DialogContent className="sm:max-w-[425px]">
                 <DialogHeader>
