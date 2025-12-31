@@ -12,20 +12,26 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { format, nextDay, Day } from "date-fns";
 import { ja } from "date-fns/locale";
-import { CalendarIcon, Loader2, MapPin, Copy, Plus } from "lucide-react";
+import { CalendarIcon, Loader2, MapPin, Copy, Plus, CalendarClock } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { DEFAULT_GRADE_CONFIG, GradeConfig } from "@/lib/grade-logic";
-import { MarkdownEditor } from "@/components/markdown-editor";
-import { toast } from "sonner"; // ★追加
+import { toast } from "sonner";
+import { useRouter } from "next/navigation";
 
-// ... (型定義は変更なし) ...
 type TeamType = { id: string; name: string; category: "school" | "general"; event_type_config?: string[]; default_event_template_id?: string | null; grade_config?: GradeConfig[]; };
 type EventTemplateType = { id: string; name: string; title: string; event_type?: string; start_time: string | null; end_time?: string | null; location: string | null; description: string | null; target_weekday?: number | null; team_id: string; };
 type LocationTemplateType = { id: string; name: string; url: string | null; team_id: string; };
 type DescTemplateType = { id: string; title: string; content: string; team_id: string; };
-type Props = { teams: TeamType[]; eventTemplates: EventTemplateType[]; locationTemplates: LocationTemplateType[]; descTemplates: DescTemplateType[]; };
+
+type Props = {
+    teams: TeamType[];
+    eventTemplates: EventTemplateType[];
+    locationTemplates: LocationTemplateType[];
+    descTemplates: DescTemplateType[];
+};
 
 export function CreateEventForm({ teams, eventTemplates, locationTemplates, descTemplates }: Props) {
+    const router = useRouter();
     const [selectedTeamId, setSelectedTeamId] = useState<string>(teams[0]?.id || "");
     const [date, setDate] = useState<Date | undefined>(new Date());
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -40,56 +46,24 @@ export function CreateEventForm({ teams, eventTemplates, locationTemplates, desc
     const myDescTemplates = descTemplates.filter(t => t.team_id === selectedTeamId);
 
     const [formData, setFormData] = useState({
-        title: "", eventType: eventTypes[0], startTime: "09:00", endTime: "", location: "", locationUrl: "", description: ""
+        title: "", eventType: eventTypes[0], startTime: "09:00", endTime: "", location: "", locationUrl: "", description: "", scheduledAt: ""
     });
 
     const [isTitleManuallyEdited, setIsTitleManuallyEdited] = useState(false);
-
-    const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-        setFormData({ ...formData, [e.target.name]: e.target.value });
-    };
-
-    useEffect(() => {
-        if (!currentTeam) return;
-        const defaultTplId = currentTeam.default_event_template_id;
-        if (defaultTplId) {
-            const tpl = eventTemplates.find(t => t.id === defaultTplId);
-            if (tpl) {
-                setSelectedTemplateId(tpl.id);
-                if (tpl.target_weekday !== null && tpl.target_weekday !== undefined) {
-                    setDate(nextDay(new Date(), tpl.target_weekday as Day));
-                }
-                setFormData(prev => ({
-                    ...prev,
-                    title: tpl.title,
-                    eventType: tpl.event_type || (currentTeam.event_type_config?.[0] || '練習'),
-                    startTime: tpl.start_time?.slice(0, 5) || "09:00",
-                    endTime: tpl.end_time?.slice(0, 5) || "",
-                    location: tpl.location || "",
-                    locationUrl: "",
-                    description: tpl.description || ""
-                }));
-                setIsTitleManuallyEdited(false);
-            }
-        } else {
-            setSelectedTemplateId("");
-            setFormData(prev => ({ ...prev, eventType: currentTeam.event_type_config?.[0] || '練習' }));
-            setIsTitleManuallyEdited(false);
-        }
-    }, [selectedTeamId, currentTeam, eventTemplates]);
 
     useEffect(() => {
         if (!date || isTitleManuallyEdited) return;
         setFormData(prev => ({ ...prev, title: `${format(date, "M/d", { locale: ja })} ${formData.eventType}` }));
     }, [date, formData.eventType, isTitleManuallyEdited]);
 
+    const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+        setFormData({ ...formData, [e.target.name]: e.target.value });
+    };
+
     const handleTemplateSelect = (tplId: string) => {
-        setSelectedTemplateId(tplId);
         const tpl = myEventTemplates.find(t => t.id === tplId);
         if (!tpl) return;
-        if (tpl.target_weekday !== null && tpl.target_weekday !== undefined) {
-            setDate(nextDay(new Date(), tpl.target_weekday as Day));
-        }
+        setSelectedTemplateId(tplId);
         setFormData({
             title: tpl.title,
             eventType: tpl.event_type || eventTypes[0],
@@ -97,194 +71,162 @@ export function CreateEventForm({ teams, eventTemplates, locationTemplates, desc
             endTime: tpl.end_time?.slice(0, 5) || "",
             location: tpl.location || "",
             locationUrl: "",
-            description: tpl.description || ""
+            description: tpl.description || "",
+            scheduledAt: ""
         });
         setIsTitleManuallyEdited(false);
-    };
-
-    const handleLocationSelect = (locId: string) => {
-        const loc = myLocTemplates.find(l => l.id === locId);
-        if (loc) {
-            setFormData(prev => ({ ...prev, location: loc.name, locationUrl: loc.url || "" }));
-        }
-    };
-
-    const handleInsertDesc = (content: string) => {
-        setFormData(prev => ({ ...prev, description: prev.description ? `${prev.description}\n${content}` : content }));
     };
 
     const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault();
         setIsSubmitting(true);
-        try {
-            const submitData = new FormData();
-            submitData.set("teamId", selectedTeamId);
-            submitData.set("title", formData.title);
-            submitData.set("eventType", formData.eventType);
-            submitData.set("location", formData.location);
-            submitData.set("locationUrl", formData.locationUrl);
-            submitData.set("description", formData.description);
 
-            if (date) {
-                const startDateTime = new Date(date);
-                const [sh, sm] = formData.startTime.split(":").map(Number);
-                startDateTime.setHours(sh, sm);
-                submitData.set("startAt", startDateTime.toISOString());
-                if (formData.endTime) {
-                    const endDateTime = new Date(date);
-                    const [eh, em] = formData.endTime.split(":").map(Number);
-                    endDateTime.setHours(eh, em);
-                    submitData.set("endAt", endDateTime.toISOString());
-                }
+        const submitData = new FormData();
+        submitData.set("teamId", selectedTeamId);
+        submitData.set("title", formData.title);
+        submitData.set("eventType", formData.eventType);
+        submitData.set("location", formData.location);
+        submitData.set("locationUrl", formData.locationUrl);
+        submitData.set("description", formData.description);
+        submitData.set("scheduledAt", formData.scheduledAt);
+
+        if (date) {
+            const startDateTime = new Date(date);
+            const [sh, sm] = formData.startTime.split(":").map(Number);
+            startDateTime.setHours(sh, sm);
+            submitData.set("startAt", startDateTime.toISOString());
+            if (formData.endTime) {
+                const endDateTime = new Date(date);
+                const [eh, em] = formData.endTime.split(":").map(Number);
+                endDateTime.setHours(eh, em);
+                submitData.set("endAt", endDateTime.toISOString());
             }
-            const formEl = e.currentTarget;
-            const grades = formEl.querySelectorAll('input[name="gradeOffsets"]:checked');
-            grades.forEach((g: any) => submitData.append("gradeOffsets", g.value));
+        }
 
-            await createEvent(submitData);
-            toast.success("イベントを作成しました"); // ★変更
-        } catch {
-            toast.error("作成に失敗しました"); // ★変更
+        const res = await createEvent(submitData);
+        if (res?.error) {
+            toast.error(res.error);
             setIsSubmitting(false);
+        } else {
+            toast.success("イベントを作成しました");
+            router.push(`/events/${res.id}`);
+            router.refresh();
         }
     };
 
     return (
-        <form onSubmit={handleSubmit}>
-            <Card className="border-0 shadow-none">
-                <CardContent className="space-y-6 p-0">
-                    <div className="space-y-2">
-                        <Label>チーム</Label>
-                        <Select value={selectedTeamId} onValueChange={setSelectedTeamId}>
-                            <SelectTrigger className="rounded-xl h-10"><SelectValue /></SelectTrigger>
-                            <SelectContent>{teams.map(t => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}</SelectContent>
+        <form onSubmit={handleSubmit} className="space-y-6">
+            <div className="space-y-2">
+                <Label>チーム</Label>
+                <Select value={selectedTeamId} onValueChange={setSelectedTeamId}>
+                    <SelectTrigger className="rounded-xl h-11"><SelectValue /></SelectTrigger>
+                    <SelectContent>{teams.map(t => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}</SelectContent>
+                </Select>
+            </div>
+
+            {myEventTemplates.length > 0 && (
+                <div className="bg-blue-50/50 p-3 rounded-xl border border-blue-100 flex items-center gap-3">
+                    <Copy className="h-4 w-4 text-primary" />
+                    <Select value={selectedTemplateId} onValueChange={handleTemplateSelect}>
+                        <SelectTrigger className="bg-white h-9 text-xs flex-1 rounded-lg border-blue-200">
+                            <SelectValue placeholder="テンプレートから読み込む" />
+                        </SelectTrigger>
+                        <SelectContent>
+                            {myEventTemplates.map(t => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}
+                        </SelectContent>
+                    </Select>
+                </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-2">
+                    <Label>日付</Label>
+                    <Popover>
+                        <PopoverTrigger asChild>
+                            <Button variant="outline" className={cn("w-full justify-start text-left font-normal rounded-xl h-11", !date && "text-muted-foreground")}>
+                                <CalendarIcon className="mr-2 h-4 w-4" />
+                                {date ? format(date, "yyyy/MM/dd (E)", { locale: ja }) : "日付を選択"}
+                            </Button>
+                        </PopoverTrigger>
+                        <PopoverContent className="w-auto p-0"><Calendar mode="single" selected={date} onSelect={setDate} initialFocus /></PopoverContent>
+                    </Popover>
+                </div>
+                <div className="flex gap-2">
+                    <div className="flex-1 space-y-1">
+                        <Label className="text-[10px]">開始</Label>
+                        <Input type="time" name="startTime" value={formData.startTime} onChange={handleInputChange} required className="rounded-xl h-11" />
+                    </div>
+                    <div className="flex-1 space-y-1">
+                        <Label className="text-[10px]">終了</Label>
+                        <Input type="time" name="endTime" value={formData.endTime} onChange={handleInputChange} className="rounded-xl h-11" />
+                    </div>
+                </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-2">
+                    <Label>属性</Label>
+                    <Select value={formData.eventType} onValueChange={v => setFormData({ ...formData, eventType: v })}>
+                        <SelectTrigger className="rounded-xl h-11"><SelectValue /></SelectTrigger>
+                        <SelectContent>{eventTypes.map((t) => (<SelectItem key={t} value={t}>{t}</SelectItem>))}</SelectContent>
+                    </Select>
+                </div>
+                <div className="space-y-2">
+                    <Label>タイトル</Label>
+                    <Input name="title" value={formData.title} onChange={e => { setFormData({ ...formData, title: e.target.value }); setIsTitleManuallyEdited(true); }} required className="rounded-xl h-11 font-bold" />
+                </div>
+            </div>
+
+            <div className="space-y-2">
+                <Label>場所</Label>
+                <div className="flex gap-2 mb-2">
+                    <Input placeholder="場所名" name="location" value={formData.location} onChange={handleInputChange} className="rounded-xl h-11 flex-1" />
+                    {myLocTemplates.length > 0 && (
+                        <Select onValueChange={(id) => {
+                            const loc = myLocTemplates.find(l => l.id === id);
+                            if (loc) setFormData(prev => ({ ...prev, location: loc.name, locationUrl: loc.url || "" }));
+                        }}>
+                            <SelectTrigger className="w-[100px] h-11 rounded-xl text-[10px]"><SelectValue placeholder="登録場所" /></SelectTrigger>
+                            <SelectContent>{myLocTemplates.map(l => <SelectItem key={l.id} value={l.id}>{l.name}</SelectItem>)}</SelectContent>
                         </Select>
-                    </div>
-
-                    {myEventTemplates.length > 0 && (
-                        <div className="bg-slate-50 p-3 rounded-xl border border-dashed border-slate-300 flex items-center gap-2">
-                            <Copy className="h-4 w-4 text-primary" />
-                            <Select value={selectedTemplateId} onValueChange={handleTemplateSelect}>
-                                <SelectTrigger className="bg-white h-8 text-xs w-[250px] border-slate-200">
-                                    <SelectValue placeholder="テンプレートから読み込む" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {myEventTemplates.map(t => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}
-                                </SelectContent>
-                            </Select>
-                        </div>
                     )}
+                </div>
+                <div className="relative">
+                    <MapPin className="absolute left-3 top-3.5 h-4 w-4 text-slate-400" />
+                    <Input className="pl-10 rounded-xl h-11" placeholder="Google Maps URL" name="locationUrl" value={formData.locationUrl} onChange={handleInputChange} />
+                </div>
+            </div>
 
-                    <div className="space-y-4">
-                        <div className="space-y-2">
-                            <Label>日付</Label>
-                            <Popover>
-                                <PopoverTrigger asChild>
-                                    <Button variant="outline" className={cn("w-full justify-start text-left font-normal rounded-xl h-10", !date && "text-muted-foreground")}>
-                                        <CalendarIcon className="mr-2 h-4 w-4" />
-                                        {date ? format(date, "yyyy/MM/dd (E)", { locale: ja }) : "日付を選択"}
-                                    </Button>
-                                </PopoverTrigger>
-                                <PopoverContent className="w-auto p-0"><Calendar mode="single" selected={date} onSelect={setDate} initialFocus /></PopoverContent>
-                            </Popover>
-                        </div>
+            <div className="space-y-2">
+                <Label>詳細</Label>
+                <textarea
+                    name="description"
+                    value={formData.description}
+                    onChange={handleInputChange}
+                    className="w-full min-h-[120px] rounded-xl border border-input bg-transparent px-3 py-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    placeholder="持ち物など"
+                />
+            </div>
 
-                        <div className="flex gap-4">
-                            <div className="space-y-2 flex-1">
-                                <Label>開始</Label>
-                                <Input type="time" value={formData.startTime} onChange={handleInputChange} name="startTime" required className="rounded-xl h-10" />
-                            </div>
-                            <div className="space-y-2 flex-1">
-                                <Label>終了 (任意)</Label>
-                                <Input type="time" value={formData.endTime} onChange={handleInputChange} name="endTime" className="rounded-xl h-10" />
-                            </div>
-                        </div>
-                    </div>
+            <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 space-y-3">
+                <div className="flex items-center gap-2 text-slate-700 font-bold text-sm">
+                    <CalendarClock className="h-4 w-4 text-primary" />
+                    予約投稿設定
+                </div>
+                <Input
+                    type="datetime-local"
+                    name="scheduledAt"
+                    value={formData.scheduledAt}
+                    onChange={handleInputChange}
+                    className="rounded-xl h-11 bg-white"
+                />
+                <p className="text-[10px] text-slate-500">空欄の場合は即時公開されます。</p>
+            </div>
 
-                    <div className="space-y-2">
-                        <Label>属性</Label>
-                        <Select value={formData.eventType} onValueChange={v => setFormData({ ...formData, eventType: v })}>
-                            <SelectTrigger className="rounded-xl h-10"><SelectValue /></SelectTrigger>
-                            <SelectContent>
-                                {eventTypes.map((t) => (
-                                    <SelectItem key={t} value={t}>{t}</SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
-                    </div>
-
-                    <div className="space-y-2">
-                        <Label>タイトル</Label>
-                        <Input
-                            name="title"
-                            value={formData.title}
-                            onChange={e => {
-                                setFormData({ ...formData, title: e.target.value });
-                                setIsTitleManuallyEdited(true);
-                            }}
-                            required
-                            className="rounded-xl h-10 font-bold"
-                        />
-                    </div>
-
-                    <div className="space-y-2">
-                        <div className="flex justify-between">
-                            <Label>場所</Label>
-                            {myLocTemplates.length > 0 && (
-                                <Select onValueChange={handleLocationSelect}>
-                                    <SelectTrigger className="h-6 text-[10px] w-[120px] rounded-lg"><SelectValue placeholder="場所を選択" /></SelectTrigger>
-                                    <SelectContent>{myLocTemplates.map(l => <SelectItem key={l.id} value={l.id}>{l.name}</SelectItem>)}</SelectContent>
-                                </Select>
-                            )}
-                        </div>
-                        <Input placeholder="場所名" name="location" value={formData.location} onChange={handleInputChange} className="rounded-xl h-10" />
-                        <div className="relative pt-1">
-                            <MapPin className="absolute left-2 top-3.5 h-4 w-4 text-gray-400" />
-                            <Input className="pl-8 rounded-xl h-10" placeholder="Google Maps URL (任意)" name="locationUrl" value={formData.locationUrl} onChange={handleInputChange} />
-                        </div>
-                    </div>
-
-                    <div className="space-y-2">
-                        <Label>詳細</Label>
-                        <MarkdownEditor
-                            name="description"
-                            value={formData.description}
-                            onChange={handleInputChange}
-                            className="min-h-[150px] rounded-xl"
-                            placeholder="持ち物: お弁当など..."
-                        />
-
-                        {myDescTemplates.length > 0 && (
-                            <div className="flex flex-wrap gap-2 pt-2">
-                                {myDescTemplates.map(d => (
-                                    <Button key={d.id} type="button" variant="outline" size="sm" className="h-6 text-xs rounded-lg" onClick={() => handleInsertDesc(d.content)}>
-                                        <Plus className="h-3 w-3 mr-1" /> {d.title}
-                                    </Button>
-                                ))}
-                            </div>
-                        )}
-                    </div>
-
-                    {currentTeam?.category === "school" && (
-                        <div className="space-y-2 pt-2 border-t">
-                            <Label>対象学年 (未選択＝全員)</Label>
-                            <div className="grid grid-cols-3 gap-2 border p-3 rounded-xl text-sm bg-slate-50">
-                                {gradeOptions.map((opt) => (
-                                    <div key={opt.offset} className="flex items-center space-x-2">
-                                        <Checkbox id={`g-${opt.offset}`} name="gradeOffsets" value={opt.offset.toString()} />
-                                        <Label htmlFor={`g-${opt.offset}`} className="font-normal cursor-pointer">{opt.label}</Label>
-                                    </div>
-                                ))}
-                            </div>
-                        </div>
-                    )}
-                </CardContent>
-                <CardFooter className="justify-end p-0 pt-4">
-                    <Button type="submit" disabled={isSubmitting} className="w-full h-12 rounded-xl bg-primary hover:bg-primary/90 font-bold text-base shadow-soft">
-                        {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} イベントを作成
-                    </Button>
-                </CardFooter>
-            </Card>
+            <Button type="submit" disabled={isSubmitting} className="w-full h-12 rounded-xl bg-primary hover:bg-primary/90 font-bold text-lg shadow-md">
+                {isSubmitting ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : <Plus className="mr-2 h-5 w-5" />}
+                イベントを作成する
+            </Button>
         </form>
     );
 }

@@ -16,29 +16,39 @@ export function TeamNav({ teamId, role }: Props) {
 
     const links = [
         {
-            href: `/teams/${teamId}/dashboard`, label: "ホーム", icon: LayoutDashboard,
+            href: `/teams/${teamId}/dashboard`,
+            label: "ホーム",
+            icon: LayoutDashboard,
             show: true
         },
         {
-            href: `/teams/${teamId}/schedule`, label: "予定", icon: Calendar,
+            href: `/teams/${teamId}/schedule`,
+            label: "予定",
+            icon: Calendar,
             show: true
         },
         {
-            href: `/teams/${teamId}/members`, label: "メンバー", icon: Users,
-            show: hasRole(role, 'admin') // Admin以上
+            href: `/teams/${teamId}/members`,
+            label: "メンバー管理",
+            icon: Users,
+            show: hasRole(role, 'admin') // 管理者以上
         },
         {
-            href: `/teams/${teamId}/stats`, label: "分析", icon: BarChart3,
-            show: hasRole(role, 'manager') // Manager以上
+            href: `/teams/${teamId}/stats`,
+            label: "データ分析",
+            icon: BarChart3,
+            show: hasRole(role, 'manager') // 運営以上
         },
         {
-            href: `/teams/${teamId}/settings`, label: "設定", icon: Settings,
-            show: hasRole(role, 'admin') // Admin以上
+            href: `/teams/${teamId}/settings`,
+            label: "チーム設定",
+            icon: Settings,
+            show: hasRole(role, 'admin') // 管理者以上
         },
     ];
 
     return (
-        <div className="w-full overflow-hidden bg-white">
+        <div className="w-full border-t border-slate-100 bg-white">
             <nav className="flex items-center gap-1 overflow-x-auto no-scrollbar w-full px-4 md:px-8">
                 {links.filter(l => l.show).map((link) => {
                     const Icon = link.icon;
@@ -49,10 +59,10 @@ export function TeamNav({ teamId, role }: Props) {
                             key={link.href}
                             href={link.href}
                             className={cn(
-                                "flex items-center gap-2 px-3 py-3 text-sm font-bold border-b-2 transition-all whitespace-nowrap flex-shrink-0",
+                                "flex items-center gap-2 px-4 py-4 text-sm font-bold border-b-2 transition-all whitespace-nowrap flex-shrink-0",
                                 isActive
-                                    ? "border-primary text-primary"
-                                    : "border-transparent text-slate-400 hover:text-slate-600"
+                                    ? "border-primary text-primary bg-primary/5"
+                                    : "border-transparent text-slate-400 hover:text-slate-600 hover:bg-slate-50"
                             )}
                         >
                             <Icon className="h-4 w-4" />

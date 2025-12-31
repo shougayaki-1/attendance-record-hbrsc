@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/utils/supabase/client";
 import { toast } from "sonner";
@@ -8,48 +8,40 @@ import { toast } from "sonner";
 export function RealtimeTracker() {
     const router = useRouter();
     const supabase = createClient();
+    const [currentUserId, setCurrentUserId] = useState<string | null>(null);
 
     useEffect(() => {
-        // チャンネルを作成して購読
+        // 現在のユーザーIDを取得
+        supabase.auth.getUser().then(({ data }) => {
+            setCurrentUserId(data.user?.id || null);
+        });
+
         const channel = supabase
             .channel("app-db-changes")
-            // 1. 出欠テーブルの変更を監視
             .on(
                 "postgres_changes",
-                {
-                    event: "*", // INSERT, UPDATE, DELETE すべて
-                    schema: "public",
-                    table: "attendances",
-                },
-                () => {
-                    // 変更があったら画面を更新
-                    router.refresh();
-                }
+                { event: "*", schema: "public", table: "attendances" },
+                () => { router.refresh(); }
             )
-            // 2. イベントテーブルの変更を監視 (新規作成など)
             .on(
                 "postgres_changes",
-                {
-                    event: "*",
-                    schema: "public",
-                    table: "events",
-                },
-                () => {
-                    router.refresh();
-                }
+                { event: "*", schema: "public", table: "events" },
+                () => { router.refresh(); }
             )
-            // 3. お知らせテーブルの変更を監視
             .on(
                 "postgres_changes",
-                {
-                    event: "*",
-                    schema: "public",
-                    table: "announcements",
-                },
+                { event: "INSERT", schema: "public", table: "announcements" },
                 (payload) => {
-                    // お知らせは新規投稿時にトーストを出してみる
-                    if (payload.eventType === "INSERT") {
-                        toast.info("新しいお知らせが届きました");
+                    // 自分以外が作成した時だけトーストを出す
+                    // (DBにcreated_byカラムがある前提。なければProfiles等で判定が必要)
+                    if (payload.new.created_by !== currentUserId) {
+                        toast.info("新しいお知らせが届きました", {
+                            description: payload.new.title,
+                            action: {
+                                label: "見る",
+                                onClick: () => router.push(`/information/${payload.new.id}`)
+                            }
+                        });
                     }
                     router.refresh();
                 }
@@ -59,7 +51,7 @@ export function RealtimeTracker() {
         return () => {
             supabase.removeChannel(channel);
         };
-    }, [router, supabase]);
+    }, [router, supabase, currentUserId]);
 
-    return null; // 画面には何も表示しない
+    return null;
 }

@@ -7,10 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import {
-    MapPin, FileText, Settings as SettingsIcon, Save,
-    ExternalLink, Trash2, AlertTriangle, Loader2, Bell, Plus
-} from "lucide-react";
+import { MapPin, FileText, Settings as SettingsIcon, Save, ExternalLink, Trash2, AlertTriangle, Loader2, Bell, Plus, CalendarClock } from "lucide-react";
 import {
     updateTeamConfig,
     upsertLocationTemplate,
@@ -18,37 +15,37 @@ import {
     deleteLocationTemplate,
     deleteDescriptionTemplate,
     upsertAnnouncementTemplate,
-    deleteAnnouncementTemplate
+    deleteAnnouncementTemplate,
+    upsertEventTemplate, // ★追加
+    deleteEventTemplate, // ★追加
 } from "@/actions/template-actions";
 import { deleteTeam } from "@/actions/team-actions";
 import { ImageUpload } from "@/components/image-upload";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { useMediaQuery } from "@/hooks/use-media-query";
+import { toast } from "sonner";
+import { Role } from "@/lib/permissions";
 
-// propsにデフォルト値を設定して安全にする
-export function SettingsClient({
-    team,
-    eventTemplates = [],
-    locationTemplates = [],
-    descTemplates = [],
-    announcementTemplates = []
-}: any) {
+export function SettingsClient({ team, eventTemplates = [], locationTemplates = [], descTemplates = [], announcementTemplates = [], userRole }: any & { userRole: Role }) {
     const [activeTab, setActiveTab] = useState("general");
     const [logoUrl, setLogoUrl] = useState(team.logo_url || "");
     const [isDeleting, setIsDeleting] = useState(false);
 
-    // スマホ判定 (lg未満をスマホ/タブレットとみなす)
     const isDesktop = useMediaQuery("(min-width: 1024px)");
+    const isOwner = userRole === 'owner'; // ★権限チェック
 
-    // クライアントサイドレンダリング待機 (Hydrationエラー防止)
     const [mounted, setMounted] = useState(false);
     useEffect(() => setMounted(true), []);
 
     if (!mounted) return null;
 
     const handleConfigSave = async (formData: FormData) => {
-        await updateTeamConfig(formData);
-        alert("設定を保存しました");
+        try {
+            await updateTeamConfig(formData);
+            toast.success("設定を保存しました");
+        } catch {
+            toast.error("保存に失敗しました");
+        }
     };
 
     const handleDeleteTeam = async () => {
@@ -56,13 +53,13 @@ export function SettingsClient({
         setIsDeleting(true);
         try {
             await deleteTeam(team.id);
+            toast.success("チームを削除しました");
         } catch (e: any) {
-            alert(e.message);
+            toast.error(e.message || "削除に失敗しました");
             setIsDeleting(false);
         }
     };
 
-    // --- 共通パーツ: 追加ボタン ---
     const AddButton = ({ label, icon: Icon, children }: any) => (
         <Sheet>
             <SheetTrigger asChild>
@@ -81,7 +78,6 @@ export function SettingsClient({
         </Sheet>
     );
 
-    // --- 共通パーツ: リストアイテム ---
     const ListItem = ({ title, subtitle, icon: Icon, onDelete }: any) => (
         <div className="bg-white p-4 rounded-xl border border-slate-100 shadow-sm flex items-center justify-between gap-3 mb-3">
             <div className="flex items-center gap-3 overflow-hidden">
@@ -99,15 +95,24 @@ export function SettingsClient({
         </div>
     );
 
+    const wrapAction = async (action: any, formData: FormData) => {
+        try {
+            await action(formData);
+            toast.success("完了しました");
+        } catch {
+            toast.error("エラーが発生しました");
+        }
+    };
+
     return (
         <div className="max-w-4xl mx-auto pb-24 px-4 md:px-0">
             <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
 
-                {/* 1. ナビゲーション */}
                 <div className="sticky top-0 z-10 bg-[#F8F9FA] pt-2 pb-2 -mx-4 px-4 md:static md:mx-0 md:p-0 md:bg-transparent">
                     <TabsList className="flex w-full md:w-auto overflow-x-auto no-scrollbar gap-2 bg-transparent h-auto p-0 justify-start">
                         {[
                             { id: "general", label: "基本設定", icon: SettingsIcon },
+                            { id: "event-templates", label: "イベント雛形", icon: CalendarClock }, // ★追加
                             { id: "locations", label: "場所", icon: MapPin },
                             { id: "templates", label: "定型文", icon: FileText },
                             { id: "announcement-templates", label: "お知らせ", icon: Bell },
@@ -123,20 +128,16 @@ export function SettingsClient({
                     </TabsList>
                 </div>
 
-                {/* --- コンテンツエリア --- */}
-
-                {/* 1. 基本設定 */}
                 <TabsContent value="general" className="space-y-6">
                     <Card className="border-0 shadow-none bg-transparent md:bg-white md:shadow-soft md:rounded-2xl">
                         <form action={handleConfigSave}>
                             <input type="hidden" name="teamId" value={team.id} />
-                            <div className="space-y-6">
+                            <CardContent className="space-y-6 p-0 md:p-6">
                                 <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm space-y-4">
                                     <Label className="text-base font-bold">チームロゴ</Label>
                                     <input type="hidden" name="logo_url" value={logoUrl} />
                                     <ImageUpload currentUrl={logoUrl} onUploadComplete={setLogoUrl} folder="teams" />
                                 </div>
-
                                 <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm space-y-4">
                                     <div className="space-y-2">
                                         <Label className="text-base font-bold">チーム名</Label>
@@ -144,127 +145,107 @@ export function SettingsClient({
                                     </div>
                                     <div className="space-y-2">
                                         <Label className="text-base font-bold">イベント属性</Label>
-                                        <Textarea
-                                            name="event_type_config"
-                                            defaultValue={team.event_type_config?.join("\n") || "練習\n試合"}
-                                            className="rounded-xl text-base"
-                                            rows={5}
-                                        />
+                                        <Textarea name="event_type_config" defaultValue={team.event_type_config?.join("\n") || "練習\n試合"} className="rounded-xl text-base" rows={5} />
                                         <p className="text-xs text-slate-400">改行区切りで入力してください。</p>
                                     </div>
                                 </div>
-                            </div>
-
-                            <div className="mt-6">
-                                <Button type="submit" className="w-full h-12 rounded-xl bg-primary hover:bg-primary/90 font-bold shadow-md text-base">
+                            </CardContent>
+                            <CardFooter className="p-0 md:p-6 md:pt-0 mt-6 md:mt-0 flex justify-end">
+                                <Button type="submit" className="w-full md:w-auto h-12 rounded-xl bg-primary hover:bg-primary/90 font-bold shadow-md text-base">
                                     <Save className="mr-2 h-5 w-5" /> 設定を保存
                                 </Button>
-                            </div>
+                            </CardFooter>
                         </form>
                     </Card>
 
-                    <div className="pt-8">
-                        <button
-                            onClick={handleDeleteTeam}
-                            disabled={isDeleting}
-                            className="w-full py-4 text-red-500 text-sm font-bold bg-red-50 rounded-xl hover:bg-red-100 transition-colors flex items-center justify-center gap-2"
-                        >
-                            {isDeleting ? <Loader2 className="animate-spin h-4 w-4" /> : <Trash2 className="h-4 w-4" />}
-                            このチームを削除する
-                        </button>
+                    {/* チーム削除ボタン (Ownerのみ) */}
+                    {isOwner && (
+                        <div className="pt-8">
+                            <button onClick={handleDeleteTeam} disabled={isDeleting} className="w-full py-4 text-red-500 text-sm font-bold bg-red-50 rounded-xl hover:bg-red-100 transition-colors flex items-center justify-center gap-2">
+                                {isDeleting ? <Loader2 className="animate-spin h-4 w-4" /> : <Trash2 className="h-4 w-4" />}
+                                このチームを削除する
+                            </button>
+                        </div>
+                    )}
+                </TabsContent>
+
+                {/* ★追加: イベントテンプレート */}
+                <TabsContent value="event-templates">
+                    <AddButton label="イベント雛形を追加" icon={Plus}>
+                        <form action={(fd) => wrapAction(upsertEventTemplate, fd)} className="space-y-4">
+                            <input type="hidden" name="teamId" value={team.id} />
+                            <div className="space-y-2">
+                                <Label>管理名 (例: 土曜練習)</Label>
+                                <Input name="name" required className="h-12 rounded-xl" />
+                            </div>
+                            <div className="space-y-2">
+                                <Label>イベント名 (例: 合同練習)</Label>
+                                <Input name="title" required className="h-12 rounded-xl" />
+                            </div>
+                            <div className="flex gap-2">
+                                <div className="space-y-2 flex-1">
+                                    <Label>開始時間</Label>
+                                    <Input name="start_time" type="time" className="rounded-xl h-10" />
+                                </div>
+                                <div className="space-y-2 flex-1">
+                                    <Label>終了時間</Label>
+                                    <Input name="end_time" type="time" className="rounded-xl h-10" />
+                                </div>
+                            </div>
+                            <Button type="submit" className="w-full h-12 rounded-xl bg-primary font-bold mt-4">保存する</Button>
+                        </form>
+                    </AddButton>
+                    <div className="space-y-1">
+                        {eventTemplates.map((t: any) => (
+                            <ListItem key={t.id} title={t.name} subtitle={t.title} icon={CalendarClock} onDelete={async () => { if (confirm("削除しますか？")) { await deleteEventTemplate(t.id); toast.success("削除しました"); } }} />
+                        ))}
                     </div>
                 </TabsContent>
 
-                {/* 2. 場所リスト */}
                 <TabsContent value="locations">
                     <AddButton label="新しい場所を追加" icon={Plus}>
-                        <form action={upsertLocationTemplate} className="space-y-4">
+                        <form action={(fd) => wrapAction(upsertLocationTemplate, fd)} className="space-y-4">
                             <input type="hidden" name="teamId" value={team.id} />
-                            <div className="space-y-2">
-                                <Label>場所名</Label>
-                                <Input name="name" required placeholder="市民グラウンド" className="h-12 rounded-xl" />
-                            </div>
-                            <div className="space-y-2">
-                                <Label>地図URL (任意)</Label>
-                                <Input name="url" placeholder="https://maps.google..." className="h-12 rounded-xl" />
-                            </div>
+                            <div className="space-y-2"><Label>場所名</Label><Input name="name" required placeholder="市民グラウンド" className="h-12 rounded-xl" /></div>
+                            <div className="space-y-2"><Label>地図URL (任意)</Label><Input name="url" placeholder="https://maps.google..." className="h-12 rounded-xl" /></div>
                             <Button type="submit" className="w-full h-12 rounded-xl bg-primary font-bold mt-4">保存する</Button>
                         </form>
                     </AddButton>
-
                     <div className="space-y-1">
-                        {locationTemplates.length === 0 && <p className="text-center text-slate-400 py-10 text-sm">登録された場所はありません</p>}
                         {locationTemplates.map((l: any) => (
-                            <ListItem
-                                key={l.id}
-                                title={l.name}
-                                subtitle={l.url ? "地図リンクあり" : ""}
-                                icon={MapPin}
-                                onDelete={() => { if (confirm("削除しますか？")) deleteLocationTemplate(l.id); }}
-                            />
+                            <ListItem key={l.id} title={l.name} subtitle={l.url ? "地図リンクあり" : ""} icon={MapPin} onDelete={async () => { if (confirm("削除しますか？")) { await deleteLocationTemplate(l.id); toast.success("削除しました"); } }} />
                         ))}
                     </div>
                 </TabsContent>
 
-                {/* 3. 定型文 */}
                 <TabsContent value="templates">
                     <AddButton label="定型文を追加" icon={Plus}>
-                        <form action={upsertDescriptionTemplate} className="space-y-4">
+                        <form action={(fd) => wrapAction(upsertDescriptionTemplate, fd)} className="space-y-4">
                             <input type="hidden" name="teamId" value={team.id} />
-                            <div className="space-y-2">
-                                <Label>タイトル (ボタン名)</Label>
-                                <Input name="title" required placeholder="例: 雨天時" className="h-12 rounded-xl" />
-                            </div>
-                            <div className="space-y-2">
-                                <Label>内容</Label>
-                                <Textarea name="content" required placeholder="中止となります..." className="min-h-[150px] rounded-xl" />
-                            </div>
+                            <div className="space-y-2"><Label>タイトル (ボタン名)</Label><Input name="title" required placeholder="例: 雨天時" className="h-12 rounded-xl" /></div>
+                            <div className="space-y-2"><Label>内容</Label><Textarea name="content" required placeholder="中止となります..." className="min-h-[150px] rounded-xl" /></div>
                             <Button type="submit" className="w-full h-12 rounded-xl bg-primary font-bold mt-4">保存する</Button>
                         </form>
                     </AddButton>
-
                     <div className="space-y-1">
-                        {descTemplates.length === 0 && <p className="text-center text-slate-400 py-10 text-sm">登録された定型文はありません</p>}
                         {descTemplates.map((d: any) => (
-                            <ListItem
-                                key={d.id}
-                                title={d.title}
-                                subtitle={d.content}
-                                icon={FileText}
-                                onDelete={() => { if (confirm("削除しますか？")) deleteDescriptionTemplate(d.id); }}
-                            />
+                            <ListItem key={d.id} title={d.title} subtitle={d.content} icon={FileText} onDelete={async () => { if (confirm("削除しますか？")) { await deleteDescriptionTemplate(d.id); toast.success("削除しました"); } }} />
                         ))}
                     </div>
                 </TabsContent>
 
-                {/* 4. お知らせ定型文 */}
                 <TabsContent value="announcement-templates">
                     <AddButton label="お知らせ定型文を追加" icon={Plus}>
-                        <form action={upsertAnnouncementTemplate} className="space-y-4">
+                        <form action={(fd) => wrapAction(upsertAnnouncementTemplate, fd)} className="space-y-4">
                             <input type="hidden" name="teamId" value={team.id} />
-                            <div className="space-y-2">
-                                <Label>タイトル</Label>
-                                <Input name="title" required placeholder="例: 月間予定" className="h-12 rounded-xl" />
-                            </div>
-                            <div className="space-y-2">
-                                <Label>本文</Label>
-                                <Textarea name="content" required placeholder="来月の予定です..." className="min-h-[150px] rounded-xl" />
-                            </div>
+                            <div className="space-y-2"><Label>タイトル</Label><Input name="title" required placeholder="例: 月間予定" className="h-12 rounded-xl" /></div>
+                            <div className="space-y-2"><Label>本文</Label><Textarea name="content" required placeholder="来月の予定です..." className="min-h-[150px] rounded-xl" /></div>
                             <Button type="submit" className="w-full h-12 rounded-xl bg-primary font-bold mt-4">保存する</Button>
                         </form>
                     </AddButton>
-
                     <div className="space-y-1">
-                        {/* ここがエラーになっていた箇所 */}
-                        {announcementTemplates.length === 0 && <p className="text-center text-slate-400 py-10 text-sm">登録された定型文はありません</p>}
                         {announcementTemplates.map((t: any) => (
-                            <ListItem
-                                key={t.id}
-                                title={t.title}
-                                subtitle={t.content}
-                                icon={Bell}
-                                onDelete={() => { if (confirm("削除しますか？")) deleteAnnouncementTemplate(t.id); }}
-                            />
+                            <ListItem key={t.id} title={t.title} subtitle={t.content} icon={Bell} onDelete={async () => { if (confirm("削除しますか？")) { await deleteAnnouncementTemplate(t.id); toast.success("削除しました"); } }} />
                         ))}
                     </div>
                 </TabsContent>

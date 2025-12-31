@@ -3,20 +3,36 @@
 import { createClient } from "@/utils/supabase/server";
 import { revalidatePath } from "next/cache";
 import { calculateGraduationYear } from "@/lib/grade-logic";
+import { memberSchema } from "@/lib/schemas"; // ★追加
 
-// メンバー追加
 export async function addMember(formData: FormData) {
     const supabase = await createClient();
 
-    const teamId = formData.get("teamId") as string;
-    const name = formData.get("name") as string;
-    const birthMonth = parseInt(formData.get("birthMonth") as string);
-
-    // 学年計算
+    // 学年オフセット処理
     const gradeOffsetStr = formData.get("gradeOffset");
-    let graduationYear: number | null = null;
+    let gradeOffset = undefined;
     if (gradeOffsetStr !== null && gradeOffsetStr !== "") {
-        graduationYear = calculateGraduationYear(parseInt(gradeOffsetStr as string));
+        gradeOffset = parseInt(gradeOffsetStr as string);
+    }
+
+    // 1. バリデーション
+    const validatedFields = memberSchema.safeParse({
+        teamId: formData.get("teamId"),
+        name: formData.get("name"),
+        birthMonth: parseInt(formData.get("birthMonth") as string),
+        gradeOffset: gradeOffset,
+    });
+
+    if (!validatedFields.success) {
+        throw new Error(validatedFields.error.issues[0].message);
+    }
+
+    const data = validatedFields.data;
+
+    // 卒業年度計算
+    let graduationYear: number | null = null;
+    if (data.gradeOffset !== undefined) {
+        graduationYear = calculateGraduationYear(data.gradeOffset);
     }
 
     // 連携コード生成
@@ -27,9 +43,9 @@ export async function addMember(formData: FormData) {
     }
 
     const { error } = await supabase.from("members").insert({
-        team_id: teamId,
-        name,
-        birth_month: birthMonth,
+        team_id: data.teamId,
+        name: data.name,
+        birth_month: data.birthMonth,
         graduation_year: graduationYear,
         claim_code: claimCode,
     });
@@ -39,6 +55,6 @@ export async function addMember(formData: FormData) {
         throw new Error("メンバーの追加に失敗しました");
     }
 
-    revalidatePath(`/teams/${teamId}`);
-    revalidatePath(`/teams/${teamId}/members`);
+    revalidatePath(`/teams/${data.teamId}`);
+    revalidatePath(`/teams/${data.teamId}/members`);
 }

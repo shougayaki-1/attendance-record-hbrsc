@@ -8,24 +8,27 @@ import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { toast } from "sonner";
-import { Loader2, Mail } from "lucide-react";
+import { Loader2, Eye, EyeOff } from "lucide-react";
+import { useRouter } from "next/navigation";
 
 export default function LoginPage() {
+    const router = useRouter();
     const [isLoading, setIsLoading] = useState(false);
     const [isResetOpen, setIsResetOpen] = useState(false);
+    const [showPassword, setShowPassword] = useState(false);
 
     const handleAuth = async (formData: FormData, type: 'login' | 'signup') => {
         setIsLoading(true);
-        try {
-            const action = type === 'login' ? login : signup;
-            const res = await action(formData);
-            if (res?.error) {
-                toast.error(res.error);
-                setIsLoading(false);
-            }
-        } catch {
-            toast.error("エラーが発生しました");
+        const action = type === 'login' ? login : signup;
+        const res = await action(formData);
+
+        if (res?.error) {
+            toast.error(res.error);
             setIsLoading(false);
+        } else {
+            toast.success(type === 'login' ? "ログインしました" : "登録しました。メールを確認してください。");
+            router.push("/");
+            router.refresh();
         }
     };
 
@@ -52,11 +55,10 @@ export default function LoginPage() {
                 </CardHeader>
                 <CardContent className="space-y-4">
 
-                    {/* Google Login (デザイン変更) */}
                     <form action={loginWithGoogle}>
                         <Button
                             variant="outline"
-                            className="w-full h-12 rounded-xl border-slate-200 font-bold text-slate-600 gap-3 hover:bg-slate-50 bg-white relative transition-all hover:shadow-sm"
+                            className="w-full h-12 rounded-xl border-slate-200 font-bold text-slate-600 gap-3 hover:bg-slate-50 bg-white"
                             type="submit"
                         >
                             <svg className="h-5 w-5" viewBox="0 0 24 24">
@@ -74,49 +76,73 @@ export default function LoginPage() {
                         <div className="relative flex justify-center text-xs uppercase"><span className="bg-white px-2 text-slate-400 font-medium">Or</span></div>
                     </div>
 
-                    <form className="space-y-4" action={(fd) => handleAuth(fd, 'login')}>
-                        <div className="space-y-2">
-                            <Label htmlFor="email">Email</Label>
-                            <Input id="email" name="email" type="email" placeholder="m@example.com" required className="rounded-xl h-11" />
-                        </div>
-                        <div className="space-y-2">
-                            <div className="flex items-center justify-between">
-                                <Label htmlFor="password">Password</Label>
-                                <Dialog open={isResetOpen} onOpenChange={setIsResetOpen}>
-                                    <DialogTrigger asChild>
-                                        <Button variant="link" size="sm" className="px-0 font-normal text-xs text-primary h-auto">忘れた場合</Button>
-                                    </DialogTrigger>
-                                    <DialogContent>
-                                        <DialogHeader>
-                                            <DialogTitle>パスワードの再設定</DialogTitle>
-                                            <DialogDescription>登録済みのメールアドレスを入力してください。<br />リセット用のリンクを送信します。</DialogDescription>
-                                        </DialogHeader>
-                                        <form action={handleReset} className="space-y-4 mt-2">
-                                            <div className="space-y-2">
-                                                <Label>メールアドレス</Label>
-                                                <Input name="email" type="email" required className="rounded-xl" placeholder="m@example.com" />
-                                            </div>
-                                            <DialogFooter>
-                                                <Button type="submit" disabled={isLoading} className="rounded-xl bg-primary font-bold w-full">
-                                                    {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} 送信
-                                                </Button>
-                                            </DialogFooter>
-                                        </form>
-                                    </DialogContent>
-                                </Dialog>
+                    <div className="space-y-4">
+                        <form action={(fd) => handleAuth(fd, 'login')} className="space-y-4">
+                            <div className="space-y-2">
+                                <Label htmlFor="email">Email</Label>
+                                <Input id="email" name="email" type="email" placeholder="m@example.com" required className="rounded-xl h-11" />
                             </div>
-                            <Input id="password" name="password" type="password" required className="rounded-xl h-11" />
-                        </div>
+                            <div className="space-y-2">
+                                <div className="flex items-center justify-between">
+                                    <Label htmlFor="password">Password</Label>
+                                    <Dialog open={isResetOpen} onOpenChange={setIsResetOpen}>
+                                        <DialogTrigger asChild>
+                                            <Button variant="link" size="sm" className="px-0 font-normal text-xs text-primary h-auto">忘れた場合</Button>
+                                        </DialogTrigger>
+                                        <DialogContent>
+                                            <DialogHeader>
+                                                <DialogTitle>パスワードの再設定</DialogTitle>
+                                                <DialogDescription>登録済みのメールアドレスを入力してください。<br />リセット用のリンクを送信します。</DialogDescription>
+                                            </DialogHeader>
+                                            <form action={handleReset} className="space-y-4 mt-2">
+                                                <div className="space-y-2">
+                                                    <Label>メールアドレス</Label>
+                                                    <Input name="email" type="email" required className="rounded-xl" placeholder="m@example.com" />
+                                                </div>
+                                                <DialogFooter>
+                                                    <Button type="submit" disabled={isLoading} className="rounded-xl bg-primary font-bold w-full">
+                                                        {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} 送信
+                                                    </Button>
+                                                </DialogFooter>
+                                            </form>
+                                        </DialogContent>
+                                    </Dialog>
+                                </div>
 
-                        <div className="pt-2 flex flex-col gap-2">
-                            <Button type="submit" className="w-full h-12 rounded-xl bg-primary hover:bg-primary/90 font-bold shadow-md" disabled={isLoading}>
-                                {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} ログイン
-                            </Button>
-                            <Button formAction={(fd) => handleAuth(fd, 'signup')} variant="ghost" className="w-full h-12 rounded-xl text-slate-500 font-bold" disabled={isLoading}>
-                                新規登録はこちら
-                            </Button>
-                        </div>
-                    </form>
+                                <div className="relative">
+                                    <Input
+                                        id="password"
+                                        name="password"
+                                        type={showPassword ? "text" : "password"}
+                                        required
+                                        className="rounded-xl h-11 pr-10"
+                                    />
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="icon"
+                                        className="absolute right-0 top-0 h-full px-3 hover:bg-transparent"
+                                        onClick={() => setShowPassword(!showPassword)}
+                                    >
+                                        {showPassword ? <EyeOff className="h-4 w-4 text-slate-400" /> : <Eye className="h-4 w-4 text-slate-400" />}
+                                    </Button>
+                                </div>
+                            </div>
+
+                            <div className="pt-2 flex flex-col gap-2">
+                                <Button type="submit" className="w-full h-12 rounded-xl bg-primary hover:bg-primary/90 font-bold shadow-md" disabled={isLoading}>
+                                    {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} ログイン
+                                </Button>
+                                <Button onClick={(e) => {
+                                    e.preventDefault();
+                                    const form = e.currentTarget.closest('form');
+                                    if (form) handleAuth(new FormData(form), 'signup');
+                                }} variant="ghost" className="w-full h-12 rounded-xl text-slate-500 font-bold" disabled={isLoading}>
+                                    新規登録はこちら
+                                </Button>
+                            </div>
+                        </form>
+                    </div>
                 </CardContent>
             </Card>
         </div>

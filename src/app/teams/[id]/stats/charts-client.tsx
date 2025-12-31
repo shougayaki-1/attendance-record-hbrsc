@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useMemo } from "react";
-// ... imports
 import {
     BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
     LineChart, Line, PieChart, Pie, Cell
@@ -10,7 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { format } from "date-fns";
 import { getGradeLabel } from "@/lib/grade-logic";
-import { Filter, User } from "lucide-react";
+import { Filter, TrendingUp, Users, PieChart as PieIcon } from "lucide-react";
 
 type Props = {
     category: "school" | "general";
@@ -18,110 +17,160 @@ type Props = {
     members: any[];
 };
 
-const COLORS = ['#2255CC', '#00C49F', '#FFBB28', '#FF8042', '#8884d8'];
+const COLORS = ['#2255CC', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6'];
 
 export function ChartsClient({ category, events, members }: Props) {
     const [filterGrade, setFilterGrade] = useState<string>("all");
     const [filterMemberId, setFilterMemberId] = useState<string>("all");
 
-    // ... (集計ロジックは変更なしのため省略。既存のコードを使用)
-    const memberGrades = useMemo(() => { if (category !== 'school') return []; const grades = new Set(members.map(m => getGradeLabel(m.graduation_year))); return Array.from(grades).filter(Boolean); }, [members, category]);
-    const targetMemberIds = useMemo(() => { let targets = members; if (filterGrade !== "all") { targets = targets.filter(m => getGradeLabel(m.graduation_year) === filterGrade); } if (filterMemberId !== "all") { targets = targets.filter(m => m.id === filterMemberId); } return targets.map(m => m.id); }, [members, filterGrade, filterMemberId]);
-    const { eventTrendData, attendanceData, eventTypeData } = useMemo(() => {
-        const trend = events.map(e => { if (targetMemberIds.length === 0) return { date: format(new Date(e.start_at), "M/d"), rate: 0, name: e.title }; const presentCount = e.attendances.filter((a: any) => targetMemberIds.includes(a.member_id) && a.status === 'present').length; const rate = Math.round((presentCount / targetMemberIds.length) * 100); return { date: format(new Date(e.start_at), "M/d"), rate: rate, name: e.title }; });
-        const memberStats: Record<string, number> = {}; targetMemberIds.forEach(id => memberStats[id] = 0); events.forEach(e => { e.attendances.forEach((a: any) => { if (targetMemberIds.includes(a.member_id) && a.status === 'present') { memberStats[a.member_id] = (memberStats[a.member_id] || 0) + 1; } }); });
-        const ranking = Object.entries(memberStats).map(([id, count]) => { const m = members.find(mem => mem.id === id); return { name: m ? m.name : "不明", count: count }; }).sort((a, b) => b.count - a.count).slice(0, 15);
-        const typeStats: Record<string, number> = {}; events.forEach(e => { const type = e.event_type || "その他"; typeStats[type] = (typeStats[type] || 0) + 1; });
-        const pieData = Object.entries(typeStats).map(([name, value]) => ({ name, value }));
-        return { eventTrendData: trend, attendanceData: ranking, eventTypeData: pieData };
-    }, [events, members, targetMemberIds, category]);
+    // 学年リストの生成
+    const memberGrades = useMemo(() => {
+        if (category !== 'school') return [];
+        const grades = new Set(members.map(m => getGradeLabel(m.graduation_year)));
+        return Array.from(grades).filter(Boolean).sort();
+    }, [members, category]);
 
+    // フィルタリングされたターゲットメンバーID
+    const targetMemberIds = useMemo(() => {
+        let targets = members;
+        if (filterGrade !== "all") {
+            targets = targets.filter(m => getGradeLabel(m.graduation_year) === filterGrade);
+        }
+        if (filterMemberId !== "all") {
+            targets = targets.filter(m => m.id === filterMemberId);
+        }
+        return targets.map(m => m.id);
+    }, [members, filterGrade, filterMemberId]);
+
+    // 集計ロジック
+    const { eventTrendData, attendanceData, eventTypeData } = useMemo(() => {
+        // 1. 出席率推移
+        const trend = events.map(e => {
+            if (targetMemberIds.length === 0) return { date: format(new Date(e.start_at), "M/d"), rate: 0 };
+            const presentCount = e.attendances.filter((a: any) => targetMemberIds.includes(a.member_id) && a.status === 'present').length;
+            const rate = Math.round((presentCount / targetMemberIds.length) * 100);
+            return { date: format(new Date(e.start_at), "M/d"), rate, name: e.title };
+        });
+
+        // 2. 個人別ランキング
+        const memberStats: Record<string, number> = {};
+        targetMemberIds.forEach(id => memberStats[id] = 0);
+        events.forEach(e => {
+            e.attendances.forEach((a: any) => {
+                if (targetMemberIds.includes(a.member_id) && a.status === 'present') {
+                    memberStats[a.member_id] = (memberStats[a.member_id] || 0) + 1;
+                }
+            });
+        });
+        const ranking = Object.entries(memberStats)
+            .map(([id, count]) => ({
+                name: members.find(m => m.id === id)?.name || "不明",
+                count
+            }))
+            .sort((a, b) => b.count - a.count)
+            .slice(0, 10);
+
+        // 3. イベントタイプ内訳
+        const typeStats: Record<string, number> = {};
+        events.forEach(e => {
+            const type = e.event_type || "その他";
+            typeStats[type] = (typeStats[type] || 0) + 1;
+        });
+        const pieData = Object.entries(typeStats).map(([name, value]) => ({ name, value }));
+
+        return { eventTrendData: trend, attendanceData: ranking, eventTypeData: pieData };
+    }, [events, members, targetMemberIds]);
 
     return (
-        <div className="space-y-6 pb-20">
-            {/* フィルターバー: スマホでは縦並び */}
-            <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-soft flex flex-col gap-4">
-                <div className="font-bold text-slate-700 flex items-center gap-2">
-                    <Filter className="h-5 w-5 text-primary" />
-                    分析フィルター
-                </div>
-                <div className="flex flex-col sm:flex-row gap-2 w-full">
-                    {category === 'school' && (
-                        <Select value={filterGrade} onValueChange={val => { setFilterGrade(val); setFilterMemberId("all"); }}>
-                            <SelectTrigger className="w-full sm:w-[140px] rounded-xl border-slate-200"><SelectValue placeholder="全学年" /></SelectTrigger>
+        <div className="space-y-6 pb-24">
+            {/* フィルターセクション */}
+            <Card className="border-0 shadow-soft rounded-2xl bg-white">
+                <CardContent className="p-4 flex flex-col sm:flex-row gap-4 items-center">
+                    <div className="flex items-center gap-2 text-slate-700 font-bold min-w-fit">
+                        <Filter className="h-5 w-5 text-primary" />
+                        <span>表示条件:</span>
+                    </div>
+                    <div className="flex gap-2 w-full overflow-x-auto no-scrollbar">
+                        {category === 'school' && (
+                            <Select value={filterGrade} onValueChange={val => { setFilterGrade(val); setFilterMemberId("all"); }}>
+                                <SelectTrigger className="w-[140px] rounded-xl"><SelectValue placeholder="全学年" /></SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="all">全学年</SelectItem>
+                                    {memberGrades.map(g => <SelectItem key={g as string} value={g as string}>{g as string}</SelectItem>)}
+                                </SelectContent>
+                            </Select>
+                        )}
+                        <Select value={filterMemberId} onValueChange={setFilterMemberId}>
+                            <SelectTrigger className="w-[180px] rounded-xl"><SelectValue placeholder="全員" /></SelectTrigger>
                             <SelectContent>
-                                <SelectItem value="all">全学年</SelectItem>
-                                {memberGrades.map(g => (<SelectItem key={g} value={g}>{g}</SelectItem>))}
+                                <SelectItem value="all">全員を表示</SelectItem>
+                                {members
+                                    .filter(m => filterGrade === "all" || getGradeLabel(m.graduation_year) === filterGrade)
+                                    .map(m => <SelectItem key={m.id} value={m.id}>{m.name}</SelectItem>)}
                             </SelectContent>
                         </Select>
-                    )}
-                    <Select value={filterMemberId} onValueChange={setFilterMemberId}>
-                        <SelectTrigger className="w-full sm:w-[180px] rounded-xl border-slate-200"><SelectValue placeholder="全員" /></SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="all">全員 (ランキング)</SelectItem>
-                            {members
-                                .filter(m => filterGrade === "all" || getGradeLabel(m.graduation_year) === filterGrade)
-                                .map(m => (<SelectItem key={m.id} value={m.id}>{m.name}</SelectItem>))}
-                        </SelectContent>
-                    </Select>
-                </div>
-            </div>
+                    </div>
+                </CardContent>
+            </Card>
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                {/* グラフコンポーネント */}
-                <Card className="col-span-1 lg:col-span-2 shadow-soft border-0 rounded-2xl overflow-hidden">
-                    <CardHeader className="p-4 md:p-6">
-                        <CardTitle className="text-lg text-slate-800">出席率推移</CardTitle>
-                        <CardDescription>直近のイベントごとの出席率 (%)</CardDescription>
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                {/* メインチャート: 推移 */}
+                <Card className="lg:col-span-2 border-0 shadow-soft rounded-2xl overflow-hidden">
+                    <CardHeader>
+                        <CardTitle className="flex items-center gap-2 text-lg">
+                            <TrendingUp className="h-5 w-5 text-blue-500" /> 出席率の推移
+                        </CardTitle>
+                        <CardDescription>直近のイベントごとの出席率（%）</CardDescription>
                     </CardHeader>
-                    {/* スマホで見やすい高さに調整 */}
-                    <CardContent className="h-[250px] md:h-[300px] p-2 md:p-6">
+                    <CardContent className="h-[300px]">
                         <ResponsiveContainer width="100%" height="100%">
                             <LineChart data={eventTrendData}>
-                                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#eee" />
-                                <XAxis dataKey="date" tick={{ fontSize: 10, fill: '#888' }} interval="preserveStartEnd" />
-                                <YAxis unit="%" domain={[0, 100]} tick={{ fontSize: 10, fill: '#888' }} width={30} />
-                                <Tooltip contentStyle={{ borderRadius: '12px', border: 'none', boxShadow: '0 4px 12px rgba(0,0,0,0.1)' }} />
-                                <Line type="monotone" dataKey="rate" stroke="#2255CC" strokeWidth={3} dot={{ r: 3 }} activeDot={{ r: 5 }} />
+                                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                                <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{ fontSize: 12, fill: '#94a3b8' }} dy={10} />
+                                <YAxis domain={[0, 100]} axisLine={false} tickLine={false} tick={{ fontSize: 12, fill: '#94a3b8' }} />
+                                <Tooltip contentStyle={{ borderRadius: '12px', border: 'none', boxShadow: '0 10px 15px -3px rgba(0,0,0,0.1)' }} />
+                                <Line type="monotone" dataKey="rate" stroke="#2255CC" strokeWidth={4} dot={{ r: 4, fill: '#2255CC', strokeWidth: 2, stroke: '#fff' }} activeDot={{ r: 6 }} />
                             </LineChart>
                         </ResponsiveContainer>
                     </CardContent>
                 </Card>
 
-                {filterMemberId === "all" && (
-                    <Card className="shadow-soft border-0 rounded-2xl overflow-hidden">
-                        <CardHeader className="p-4 md:p-6">
-                            <CardTitle className="text-lg text-slate-800">出席数ランキング</CardTitle>
-                        </CardHeader>
-                        <CardContent className="h-[300px] md:h-[350px] p-2 md:p-6">
-                            <ResponsiveContainer width="100%" height="100%">
-                                <BarChart data={attendanceData} layout="vertical" margin={{ left: 0, right: 10 }}>
-                                    <CartesianGrid strokeDasharray="3 3" horizontal={true} vertical={false} stroke="#eee" />
-                                    <XAxis type="number" hide />
-                                    <YAxis dataKey="name" type="category" width={70} tick={{ fontSize: 10 }} />
-                                    <Tooltip cursor={{ fill: '#f8f9fa' }} contentStyle={{ borderRadius: '12px' }} />
-                                    <Bar dataKey="count" fill="#2255CC" radius={[0, 4, 4, 0]} barSize={16} />
-                                </BarChart>
-                            </ResponsiveContainer>
-                        </CardContent>
-                    </Card>
-                )}
-
-                <Card className="shadow-soft border-0 rounded-2xl overflow-hidden">
-                    <CardHeader className="p-4 md:p-6">
-                        <CardTitle className="text-lg text-slate-800">活動内容の内訳</CardTitle>
+                {/* 内訳チャート */}
+                <Card className="border-0 shadow-soft rounded-2xl overflow-hidden">
+                    <CardHeader>
+                        <CardTitle className="flex items-center gap-2 text-lg">
+                            <PieIcon className="h-5 w-5 text-green-500" /> 活動内容
+                        </CardTitle>
                     </CardHeader>
-                    <CardContent className="h-[250px] md:h-[300px] p-2 md:p-6">
+                    <CardContent className="h-[300px]">
                         <ResponsiveContainer width="100%" height="100%">
                             <PieChart>
-                                <Pie data={eventTypeData} cx="50%" cy="50%" innerRadius={50} outerRadius={70} paddingAngle={5} dataKey="value">
-                                    {eventTypeData.map((entry, index) => (
-                                        <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                                    ))}
+                                <Pie data={eventTypeData} cx="50%" cy="50%" innerRadius={60} outerRadius={80} paddingAngle={8} dataKey="value">
+                                    {eventTypeData.map((_, index) => <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />)}
                                 </Pie>
-                                <Tooltip contentStyle={{ borderRadius: '12px' }} />
-                                <Legend layout="vertical" verticalAlign="middle" align="right" wrapperStyle={{ fontSize: '10px' }} />
+                                <Tooltip />
+                                <Legend verticalAlign="bottom" height={36} />
                             </PieChart>
+                        </ResponsiveContainer>
+                    </CardContent>
+                </Card>
+
+                {/* ランキング */}
+                <Card className="lg:col-span-3 border-0 shadow-soft rounded-2xl overflow-hidden">
+                    <CardHeader>
+                        <CardTitle className="flex items-center gap-2 text-lg">
+                            <Users className="h-5 w-5 text-orange-500" /> 出席数ランキング (TOP 10)
+                        </CardTitle>
+                    </CardHeader>
+                    <CardContent className="h-[350px] pb-8">
+                        <ResponsiveContainer width="100%" height="100%">
+                            <BarChart data={attendanceData} layout="vertical" margin={{ left: 20, right: 30 }}>
+                                <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#f1f5f9" />
+                                <XAxis type="number" hide />
+                                <YAxis dataKey="name" type="category" axisLine={false} tickLine={false} tick={{ fontSize: 12, fontWeight: 'bold' }} width={80} />
+                                <Tooltip cursor={{ fill: '#f8fafc' }} />
+                                <Bar dataKey="count" fill="#2255CC" radius={[0, 10, 10, 0]} barSize={20} />
+                            </BarChart>
                         </ResponsiveContainer>
                     </CardContent>
                 </Card>

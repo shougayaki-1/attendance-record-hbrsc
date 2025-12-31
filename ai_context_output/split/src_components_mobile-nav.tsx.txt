@@ -81,19 +81,19 @@ export function MobileNav({ email, permissions, unreadCount, teams, globalData }
                         <span className="text-[10px] font-bold">Menu</span>
                     </SheetTrigger>
                     <SheetContent side="left" className="p-0 w-80">
-                        {/* ★追加: アクセシビリティ対応 */}
                         <SheetHeader className="sr-only">
                             <SheetTitle>ナビゲーションメニュー</SheetTitle>
                             <SheetDescription>サイト内の移動用メニュー</SheetDescription>
                         </SheetHeader>
 
-                        {/* サイドバーコンテンツを再利用 */}
+                        {/* サイドバーコンテンツを再利用: onNavClickで閉じる */}
                         <SidebarContent
                             email={email}
                             permissions={permissions}
                             unreadCount={unreadCount}
                             teams={teams}
                             globalData={globalData}
+                            onNavClick={() => setOpen(false)}
                         />
                     </SheetContent>
                 </Sheet>

@@ -13,7 +13,8 @@ import { CheckCircle2, HelpCircle, MoreVertical, XCircle, MessageSquare } from "
 import { getGradeLabel } from "@/lib/grade-logic";
 import { CoachCheckButton } from "./coach-check-button";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
-import { Role, hasRole } from "@/lib/permissions"; // ★追加
+import { Role, hasRole } from "@/lib/permissions";
+import { toast } from "sonner";
 
 type Member = {
     id: string;
@@ -35,22 +36,19 @@ type Props = {
     eventId: string;
     members: Member[];
     attendances: Attendance[];
-    userRole: Role; // ★変更: isManager -> userRole
+    userRole: Role;
 };
 
 export function AttendanceList({ eventId, members, attendances, userRole }: Props) {
     const [filterStatus, setFilterStatus] = useState("all");
     const [sortOrder, setSortOrder] = useState<"name" | "grade" | "status">("grade");
 
-    // ★権限チェック
-    const canVerify = hasRole(userRole, 'coach');   // Coach以上: チェック可能
-    const canEdit = hasRole(userRole, 'manager');   // Manager以上: 代理入力可能
+    const canVerify = hasRole(userRole, 'coach');
+    const canEdit = hasRole(userRole, 'manager');
 
-    // ステータス取得ヘルパー
     const getStatus = (memberId: string) =>
         attendances.find(a => a.member_id === memberId)?.status || "undecided";
 
-    // フィルタリングとソート処理
     const processedMembers = members
         .filter(member => {
             if (filterStatus === "all") return true;
@@ -77,66 +75,65 @@ export function AttendanceList({ eventId, members, attendances, userRole }: Prop
             case "absent": return <Badge variant="destructive" className="bg-red-100 text-red-700 hover:bg-red-100 border-red-200">欠席</Badge>;
             case "late": return <Badge className="bg-yellow-100 text-yellow-700 hover:bg-yellow-100 border-yellow-200">遅刻</Badge>;
             case "early_leave": return <Badge className="bg-orange-100 text-orange-700 hover:bg-orange-100 border-orange-200">早退</Badge>;
-            default: return <Badge variant="outline" className="text-gray-400">未</Badge>;
+            default: return <Badge variant="outline" className="text-gray-400">未回答</Badge>;
         }
     };
 
     const handleProxyUpdate = async (memberId: string, status: string) => {
-        if (!confirm("出欠ステータスを変更しますか？")) return;
-        await updateAttendance(eventId, memberId, status);
+        try {
+            await updateAttendance(eventId, memberId, status);
+            toast.success("出欠を更新しました（代理）");
+        } catch (e) {
+            toast.error("更新に失敗しました");
+        }
     };
 
     const presentCount = attendances.filter(a => a.status === 'present').length;
 
     return (
-        <div className="space-y-4">
-            {/* ツールバー (ソート・フィルター) */}
-            <div className="flex flex-col sm:flex-row justify-between items-end sm:items-center gap-4 bg-slate-50 p-3 rounded-lg">
+        <div className="space-y-4 text-left">
+            <div className="flex flex-col sm:flex-row justify-between items-end sm:items-center gap-4 bg-slate-50 p-3 rounded-2xl border">
                 <div>
-                    <h3 className="text-lg font-bold">出欠リスト</h3>
-                    <div className="text-xs text-gray-500 font-mono">
-                        出席: <span className="text-lg font-bold text-gray-900">{presentCount}</span> / {members.length}
+                    <h3 className="text-lg font-bold text-slate-800">出欠リスト</h3>
+                    <div className="text-xs text-slate-500 font-mono">
+                        出席: <span className="text-lg font-bold text-primary">{presentCount}</span> / {members.length}
                     </div>
                 </div>
 
                 <div className="flex gap-2 w-full sm:w-auto">
-                    {/* フィルター */}
                     <Select value={filterStatus} onValueChange={setFilterStatus}>
-                        <SelectTrigger className="h-8 text-xs w-[110px] bg-white">
+                        <SelectTrigger className="h-9 text-xs w-[110px] bg-white rounded-xl">
                             <SelectValue placeholder="絞り込み" />
                         </SelectTrigger>
                         <SelectContent>
                             <SelectItem value="all">全員</SelectItem>
                             <SelectItem value="present">出席のみ</SelectItem>
                             <SelectItem value="absent">欠席のみ</SelectItem>
-                            <SelectItem value="undecided">未回答のみ</SelectItem>
+                            <SelectItem value="undecided">未回答</SelectItem>
                         </SelectContent>
                     </Select>
 
-                    {/* ソート */}
                     <Select value={sortOrder} onValueChange={(v: any) => setSortOrder(v)}>
-                        <SelectTrigger className="h-8 text-xs w-[110px] bg-white">
+                        <SelectTrigger className="h-9 text-xs w-[110px] bg-white rounded-xl">
                             <SelectValue placeholder="並び替え" />
                         </SelectTrigger>
                         <SelectContent>
                             <SelectItem value="grade">学年順</SelectItem>
                             <SelectItem value="name">名前順</SelectItem>
-                            <SelectItem value="status">回答順</SelectItem>
                         </SelectContent>
                     </Select>
                 </div>
             </div>
 
-            <div className="rounded-lg border bg-white overflow-hidden shadow-sm">
+            <div className="rounded-2xl border bg-white overflow-hidden shadow-sm">
                 <Table>
-                    <TableHeader className="bg-slate-50">
+                    <TableHeader className="bg-slate-50/50">
                         <TableRow>
-                            <TableHead className="w-[180px] pl-4">名前 / 学年</TableHead>
-                            <TableHead className="text-center w-[80px]">回答</TableHead>
-                            <TableHead className="w-[150px]">備考</TableHead>
-                            {/* ★修正: Coach以上なら確認列を表示 */}
-                            {canVerify && <TableHead className="text-center w-[80px] p-0">確認</TableHead>}
-                            {canEdit && <TableHead className="w-[50px]"></TableHead>}
+                            <TableHead className="pl-4 font-bold">名前</TableHead>
+                            <TableHead className="text-center font-bold">回答</TableHead>
+                            <TableHead className="font-bold hidden md:table-cell">備考</TableHead>
+                            {canVerify && <TableHead className="text-center font-bold">確認</TableHead>}
+                            {canEdit && <TableHead className="w-10"></TableHead>}
                         </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -147,57 +144,51 @@ export function AttendanceList({ eventId, members, attendances, userRole }: Prop
                                 <TableRow key={member.id} className="h-16">
                                     <TableCell className="pl-4">
                                         <div className="flex items-center gap-3">
-                                            <Avatar className="h-9 w-9">
+                                            <Avatar className="h-9 w-9 border">
                                                 <AvatarImage src={member.avatar_url || ""} />
-                                                <AvatarFallback className="bg-slate-100">{member.name[0]}</AvatarFallback>
+                                                <AvatarFallback className="bg-slate-100 text-xs">{member.name[0]}</AvatarFallback>
                                             </Avatar>
-                                            <div className="flex flex-col justify-center">
-                                                <span className="font-bold text-base text-gray-800">{member.name}</span>
-                                                <span className="text-xs text-gray-400">
-                                                    {member.teams.category === 'school'
-                                                        ? getGradeLabel(member.graduation_year)
-                                                        : '一般'}
+                                            <div className="flex flex-col">
+                                                <span className="font-bold text-sm text-slate-700">{member.name}</span>
+                                                <span className="text-[10px] text-slate-400">
+                                                    {member.teams.category === 'school' ? getGradeLabel(member.graduation_year) : '一般'}
                                                 </span>
                                             </div>
                                         </div>
                                     </TableCell>
 
-                                    <TableCell className="text-center p-0">
+                                    <TableCell className="text-center">
                                         {getStatusBadge(attendance?.status || "undecided")}
                                     </TableCell>
 
-                                    <TableCell className="text-xs text-gray-600">
+                                    <TableCell className="text-xs text-slate-500 hidden md:table-cell">
                                         {attendance?.note && (
-                                            <div className="flex items-start gap-1 bg-yellow-50 px-2 py-1 rounded text-yellow-800 border border-yellow-100 max-w-[150px]">
+                                            <div className="flex items-start gap-1 bg-yellow-50 p-2 rounded-lg border border-yellow-100 text-yellow-800 max-w-[200px]">
                                                 <MessageSquare className="h-3 w-3 mt-0.5 flex-shrink-0" />
                                                 <span className="truncate">{attendance.note}</span>
                                             </div>
                                         )}
                                     </TableCell>
 
-                                    {/* ★修正: Coach以上なら確認ボタン表示 */}
                                     {canVerify && (
-                                        <TableCell className="text-center p-0">
-                                            <div className="flex justify-center items-center h-full">
-                                                <CoachCheckButton
-                                                    attendanceId={attendance?.id || ""}
-                                                    initialVerified={attendance?.is_verified || false}
-                                                    disabled={!attendance}
-                                                />
-                                            </div>
+                                        <TableCell className="text-center">
+                                            <CoachCheckButton
+                                                attendanceId={attendance?.id || ""}
+                                                initialVerified={attendance?.is_verified || false}
+                                                disabled={!attendance}
+                                            />
                                         </TableCell>
                                     )}
 
-                                    {/* ★修正: Manager以上なら代理入力メニュー表示 */}
                                     {canEdit && (
-                                        <TableCell className="pr-2 text-right">
+                                        <TableCell className="pr-2">
                                             <DropdownMenu>
                                                 <DropdownMenuTrigger asChild>
-                                                    <Button variant="ghost" size="icon" className="h-10 w-10 text-gray-400">
-                                                        <MoreVertical className="h-5 w-5" />
+                                                    <Button variant="ghost" size="icon" className="h-8 w-8 text-slate-400">
+                                                        <MoreVertical className="h-4 w-4" />
                                                     </Button>
                                                 </DropdownMenuTrigger>
-                                                <DropdownMenuContent align="end">
+                                                <DropdownMenuContent align="end" className="rounded-xl">
                                                     <DropdownMenuItem onClick={() => handleProxyUpdate(member.id, "present")}>
                                                         <CheckCircle2 className="mr-2 h-4 w-4 text-green-600" /> 出席
                                                     </DropdownMenuItem>
@@ -205,7 +196,7 @@ export function AttendanceList({ eventId, members, attendances, userRole }: Prop
                                                         <XCircle className="mr-2 h-4 w-4 text-red-600" /> 欠席
                                                     </DropdownMenuItem>
                                                     <DropdownMenuItem onClick={() => handleProxyUpdate(member.id, "undecided")}>
-                                                        <HelpCircle className="mr-2 h-4 w-4 text-gray-400" /> 未定に戻す
+                                                        <HelpCircle className="mr-2 h-4 w-4 text-slate-400" /> 未回答に戻す
                                                     </DropdownMenuItem>
                                                 </DropdownMenuContent>
                                             </DropdownMenu>

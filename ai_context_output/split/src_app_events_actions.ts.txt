@@ -15,7 +15,6 @@ export async function toggleVerification(attendanceId: string, currentStatus: bo
 
     if (error) throw new Error("更新に失敗しました");
 
-    // ページを更新
     revalidatePath("/events/[id]", "page");
 }
 
@@ -32,7 +31,7 @@ export async function deleteEvent(eventId: string) {
 
     revalidatePath("/events");
     revalidatePath("/");
-    redirect("/events"); // 一覧へ戻る
+    redirect("/events");
 }
 
 // --- イベント編集 ---
@@ -40,14 +39,19 @@ export async function updateEvent(formData: FormData) {
     const supabase = await createClient();
     const eventId = formData.get("id") as string;
 
+    // ★追加: 予約日時の取得
+    const scheduledAt = formData.get("scheduledAt") as string;
+
     const updates = {
         title: formData.get("title") as string,
         event_type: formData.get("eventType") as string,
         location: formData.get("location") as string,
-        location_url: formData.get("locationUrl") as string, // ★この行を追加
+        location_url: formData.get("locationUrl") as string,
         description: formData.get("description") as string,
         start_at: formData.get("startAt") as string,
         end_at: (formData.get("endAt") as string) || null,
+        // ★追加: 更新
+        scheduled_at: scheduledAt || null,
     };
 
     const { error } = await supabase
@@ -59,4 +63,5 @@ export async function updateEvent(formData: FormData) {
 
     revalidatePath(`/events/${eventId}`);
     revalidatePath("/events");
+    revalidatePath("/"); // ダッシュボードも更新
 }

@@ -22,15 +22,13 @@ export function CsvManager({ teamId, members }: Props) {
     const [isImporting, setIsImporting] = useState(false);
     const [inviteResult, setInviteResult] = useState<{ email: string; url: string; names: string[] }[] | null>(null);
 
-    // CSVエクスポート
     const handleExport = () => {
         const data = members.map(m => ({
             名前: m.name,
             生年月日: "",
             保護者メール: "",
-            権限: "general", // エクスポート時は初期値
+            権限: "general",
             _登録済み誕生月: m.birth_month,
-            _登録済み卒業年度: m.graduation_year || "",
             _連携コード: m.claim_code,
             _連携状態: m.family_id ? "連携済" : "未連携"
         }));
@@ -45,12 +43,10 @@ export function CsvManager({ teamId, members }: Props) {
         toast.success("CSVをダウンロードしました");
     };
 
-    // テンプレートDL (カラム追加)
     const handleDownloadTemplate = () => {
         const csv = Papa.unparse([
             { 名前: "佐藤 太郎", 生年月日: "2012-04-02", 保護者メール: "sato@example.com", 権限: "coach" },
             { 名前: "佐藤 花子", 生年月日: "2014-05-05", 保護者メール: "sato@example.com", 権限: "" },
-            { 名前: "", 生年月日: "", 保護者メール: "tanaka@example.com", 権限: "manager" }, // 子供なしスタッフ例
         ]);
         const blob = new Blob([new Uint8Array([0xEF, 0xBB, 0xBF]), csv], { type: "text/csv;charset=utf-8;" });
         const link = document.createElement("a");
@@ -61,7 +57,6 @@ export function CsvManager({ teamId, members }: Props) {
         document.body.removeChild(link);
     };
 
-    // インポート
     const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
         if (!file) return;
@@ -74,37 +69,33 @@ export function CsvManager({ teamId, members }: Props) {
                 try {
                     const rows = results.data;
                     const validRows = rows.map((row: any) => {
-                        // 日本語・英語ヘッダー両対応
                         const name = row["名前"] || row["name"] || "";
                         const birthday = row["生年月日"] || row["birthday"] || "";
                         const email = row["保護者メール"] || row["parentEmail"] || row["email"];
                         const role = row["権限"] || row["role"] || "general";
-
-                        // メールアドレスは必須（招待を送るため）
                         if (!email) return null;
-
-                        // 子供情報がある場合は両方必須 (子供なしスタッフ登録も許容)
-                        if (name && !birthday) return null;
-
                         return { name, birthday, parentEmail: email, role };
                     }).filter((m: any) => m !== null);
 
                     if (validRows.length === 0) {
-                        toast.error("有効なデータが見つかりませんでした (メールアドレス必須)");
+                        toast.error("有効なデータが見つかりませんでした");
                         return;
                     }
 
                     if (confirm(`${validRows.length}行のデータを処理しますか？`)) {
                         const res = await bulkInsertMembers(teamId, validRows, window.location.origin);
+
+                        // res.success の値によって TypeScript が型を絞り込めるようになります
                         if (res.success) {
                             toast.success("処理が完了しました");
-                            if (res.invites && res.invites.length > 0) setInviteResult(res.invites);
+                            if (res.invites && res.invites.length > 0) {
+                                setInviteResult(res.invites);
+                            }
                         } else {
-                            toast.error(res.message || "エラーが発生しました");
+                            toast.error(res.message);
                         }
                     }
                 } catch (e) {
-                    console.error(e);
                     toast.error("予期せぬエラーが発生しました");
                 } finally {
                     setIsImporting(false);
@@ -134,7 +125,7 @@ export function CsvManager({ teamId, members }: Props) {
                     </DropdownMenuContent>
                 </DropdownMenu>
 
-                <Button variant="ghost" onClick={handleExport} disabled={members.length === 0} className="rounded-xl text-slate-400 hover:text-primary" title="メンバーリストをCSV出力">
+                <Button variant="ghost" onClick={handleExport} disabled={members.length === 0} className="rounded-xl text-slate-400 hover:text-primary">
                     <FileDown className="h-5 w-5" />
                 </Button>
 
@@ -146,7 +137,7 @@ export function CsvManager({ teamId, members }: Props) {
                     <DialogHeader>
                         <DialogTitle>登録完了 & 招待リンク</DialogTitle>
                         <DialogDescription>
-                            一括登録が完了しました。以下の招待リンクを対象者に共有してください。
+                            一括登録が完了しました。以下の招待リンクをコピーして共有してください。
                         </DialogDescription>
                     </DialogHeader>
                     <div className="max-h-[60vh] overflow-y-auto space-y-2">

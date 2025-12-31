@@ -3,9 +3,9 @@
 import { createClient } from "@/utils/supabase/server";
 import { revalidatePath } from "next/cache";
 import { calculateGraduationYear } from "@/lib/grade-logic";
-import { memberSchema } from "@/lib/schemas"; // ★追加
+import { memberSchema } from "@/lib/schemas";
 
-export async function addMember(formData: FormData) {
+export async function addMember(formData: FormData): Promise<{ success?: boolean; error?: string }> {
     const supabase = await createClient();
 
     // 学年オフセット処理
@@ -24,7 +24,7 @@ export async function addMember(formData: FormData) {
     });
 
     if (!validatedFields.success) {
-        throw new Error(validatedFields.error.issues[0].message);
+        return { error: validatedFields.error.issues[0].message };
     }
 
     const data = validatedFields.data;
@@ -36,11 +36,7 @@ export async function addMember(formData: FormData) {
     }
 
     // 連携コード生成
-    const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-    let claimCode = "";
-    for (let i = 0; i < 6; i++) {
-        claimCode += chars.charAt(Math.floor(Math.random() * chars.length));
-    }
+    const claimCode = Math.random().toString(36).substring(2, 8).toUpperCase();
 
     const { error } = await supabase.from("members").insert({
         team_id: data.teamId,
@@ -52,9 +48,10 @@ export async function addMember(formData: FormData) {
 
     if (error) {
         console.error("Add Member Error:", error);
-        throw new Error("メンバーの追加に失敗しました");
+        return { error: "メンバーの追加に失敗しました" };
     }
 
     revalidatePath(`/teams/${data.teamId}`);
     revalidatePath(`/teams/${data.teamId}/members`);
+    return { success: true };
 }

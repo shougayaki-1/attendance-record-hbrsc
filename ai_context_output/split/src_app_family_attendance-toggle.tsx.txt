@@ -1,11 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { updateAttendance } from "./actions";
+import { updateAttendance } from "@/actions/family-actions";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Input } from "@/components/ui/input";
-import { CheckCircle2, XCircle } from "lucide-react";
+import { CheckCircle2, XCircle, HelpCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { toast } from "sonner"; // ★追加
 
 type Props = {
     eventId: string;
@@ -20,15 +21,21 @@ export function AttendanceToggle({ eventId, memberId, initialStatus, initialNote
     const [isPending, setIsPending] = useState(false);
 
     async function handleValueChange(value: string) {
-        // valueが空文字の場合は「選択解除」されたので "undecided" に戻す
-        const newStatus = value || "undecided";
+        // 同じ値をタップした場合は解除しない（UXによるが、誤操作防止のためそのままにするか、undecidedにするか）
+        // ここでは「トグル」ではなく「選択」として扱うため、空なら処理しない
+        if (!value) return;
 
-        setStatus(newStatus);
+        // 状態が変わった時のみ処理
+        if (value === status) return;
+
+        setStatus(value);
         setIsPending(true);
         try {
-            await updateAttendance(eventId, memberId, newStatus, note);
+            await updateAttendance(eventId, memberId, value, note);
+            toast.success(value === "present" ? "出席で登録しました" : "欠席で登録しました");
         } catch (error) {
-            setStatus(initialStatus);
+            setStatus(initialStatus); // 元に戻す
+            toast.error("更新に失敗しました");
         } finally {
             setIsPending(false);
         }
@@ -38,6 +45,7 @@ export function AttendanceToggle({ eventId, memberId, initialStatus, initialNote
         if (note === initialNote) return;
         try {
             await updateAttendance(eventId, memberId, status, note);
+            toast.success("備考を保存しました");
         } catch (error) {
             console.error("Note save failed");
         }
@@ -47,33 +55,33 @@ export function AttendanceToggle({ eventId, memberId, initialStatus, initialNote
         <div className="w-full space-y-3">
             <ToggleGroup
                 type="single"
-                value={status === "undecided" ? "" : status} // undecidedなら選択なし状態にする
+                value={status}
                 onValueChange={handleValueChange}
                 disabled={isPending}
-                className="w-full grid grid-cols-2 gap-2"
+                className="w-full grid grid-cols-2 gap-3" // gapを広げる
             >
                 <ToggleGroupItem
                     value="present"
                     className={cn(
-                        "h-10 w-full justify-center gap-2 border transition-all",
-                        "data-[state=on]:bg-green-600 data-[state=on]:text-white data-[state=on]:border-green-600",
-                        "hover:bg-green-50 hover:text-green-700 hover:border-green-200 bg-white"
+                        "h-12 justify-center gap-2 border-2 transition-all rounded-xl", // 高さ確保、角丸
+                        "data-[state=on]:bg-green-600 data-[state=on]:text-white data-[state=on]:border-green-600 data-[state=on]:shadow-md",
+                        "hover:bg-green-50 hover:text-green-700 hover:border-green-200 bg-white border-slate-100"
                     )}
                 >
-                    <CheckCircle2 className="h-4 w-4" />
-                    <span className="font-bold">出席</span>
+                    <CheckCircle2 className="h-5 w-5" />
+                    <span className="font-bold text-base">出席</span>
                 </ToggleGroupItem>
 
                 <ToggleGroupItem
                     value="absent"
                     className={cn(
-                        "h-10 w-full justify-center gap-2 border transition-all",
-                        "data-[state=on]:bg-red-600 data-[state=on]:text-white data-[state=on]:border-red-600",
-                        "hover:bg-red-50 hover:text-red-700 hover:border-red-200 bg-white"
+                        "h-12 justify-center gap-2 border-2 transition-all rounded-xl",
+                        "data-[state=on]:bg-red-500 data-[state=on]:text-white data-[state=on]:border-red-500 data-[state=on]:shadow-md",
+                        "hover:bg-red-50 hover:text-red-700 hover:border-red-200 bg-white border-slate-100"
                     )}
                 >
-                    <XCircle className="h-4 w-4" />
-                    <span className="font-bold">欠席</span>
+                    <XCircle className="h-5 w-5" />
+                    <span className="font-bold text-base">欠席</span>
                 </ToggleGroupItem>
             </ToggleGroup>
 
@@ -82,7 +90,7 @@ export function AttendanceToggle({ eventId, memberId, initialStatus, initialNote
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 onBlur={handleNoteBlur}
-                className="text-sm bg-slate-50 border-slate-200"
+                className="text-sm bg-slate-50 border-slate-200 rounded-xl h-10"
             />
         </div>
     );

@@ -30,13 +30,16 @@ export async function upsertEventTemplate(formData: FormData) {
         ? await supabase.from("event_templates").update(data).eq("id", id)
         : await supabase.from("event_templates").insert(data);
 
-    if (error) throw new Error("保存に失敗しました");
+    if (error) return { error: "保存に失敗しました" };
     revalidatePath(`/teams/${teamId}/settings`);
+    return { success: true };
 }
 
 export async function deleteEventTemplate(id: string) {
     const supabase = await createClient();
-    await supabase.from("event_templates").delete().eq("id", id);
+    const { error } = await supabase.from("event_templates").delete().eq("id", id);
+    if (error) return { error: "削除に失敗しました" };
+    return { success: true };
 }
 
 // --- 場所テンプレート ---
@@ -54,13 +57,16 @@ export async function upsertLocationTemplate(formData: FormData) {
         ? await supabase.from("location_templates").update(data).eq("id", id)
         : await supabase.from("location_templates").insert(data);
 
-    if (error) throw new Error("保存に失敗しました");
+    if (error) return { error: "保存に失敗しました" };
     revalidatePath(`/teams/${teamId}/settings`);
+    return { success: true };
 }
 
 export async function deleteLocationTemplate(id: string) {
     const supabase = await createClient();
-    await supabase.from("location_templates").delete().eq("id", id);
+    const { error } = await supabase.from("location_templates").delete().eq("id", id);
+    if (error) return { error: "削除に失敗しました" };
+    return { success: true };
 }
 
 // --- 定型文テンプレート ---
@@ -78,69 +84,47 @@ export async function upsertDescriptionTemplate(formData: FormData) {
         ? await supabase.from("description_templates").update(data).eq("id", id)
         : await supabase.from("description_templates").insert(data);
 
-    if (error) throw new Error("保存に失敗しました");
+    if (error) return { error: "保存に失敗しました" };
     revalidatePath(`/teams/${teamId}/settings`);
+    return { success: true };
 }
 
 export async function deleteDescriptionTemplate(id: string) {
     const supabase = await createClient();
-    await supabase.from("description_templates").delete().eq("id", id);
+    const { error } = await supabase.from("description_templates").delete().eq("id", id);
+    if (error) return { error: "削除に失敗しました" };
+    return { success: true };
 }
 
-// --- チーム設定 (名称変更、イベント属性、設定、ロゴ) ---
+// --- チーム設定 ---
 export async function updateTeamConfig(formData: FormData) {
     const supabase = await createClient();
     const teamId = formData.get("teamId") as string;
-
-    // チーム名の取得
     const name = formData.get("name") as string;
-
     const typesText = formData.get("event_type_config") as string;
     const types = typesText.split("\n").map(t => t.trim()).filter(Boolean);
-
-    const defaultTemplateIdRaw = formData.get("default_event_template_id") as string;
-    const defaultTemplateId = (defaultTemplateIdRaw && defaultTemplateIdRaw !== "none")
-        ? defaultTemplateIdRaw
-        : null;
-
-    // 学年設定
-    const gradeConfigJson = formData.get("grade_config") as string;
-    const gradeConfig = gradeConfigJson ? JSON.parse(gradeConfigJson) : null;
-
-    // 年度開始月
-    const fiscalMonth = parseInt(formData.get("fiscal_year_start_month") as string) || 4;
-
-    // 基準年齢
-    const baseAge = parseInt(formData.get("base_graduation_age") as string) || 12;
-
-    // ロゴURL
     const logoUrl = formData.get("logo_url") as string;
 
-    const { data, error } = await supabase
+    const { error } = await supabase
         .from("teams")
         .update({
-            name: name, // ★追加: 名前を更新
+            name: name,
             event_type_config: types,
-            default_event_template_id: defaultTemplateId,
-            grade_config: gradeConfig,
-            fiscal_year_start_month: fiscalMonth,
-            base_graduation_age: baseAge,
             logo_url: logoUrl || null
         })
-        .eq("id", teamId)
-        .select();
+        .eq("id", teamId);
 
     if (error) {
         console.error("Config Update Error:", error);
-        throw new Error("設定の保存に失敗しました");
+        return { error: "設定の保存に失敗しました" };
     }
 
     revalidatePath(`/teams/${teamId}/settings`);
-    // 名前が変わるのでヘッダーなども更新するため全体をリバリデート
     revalidatePath(`/teams/${teamId}`, 'layout');
+    return { success: true };
 }
 
-// --- お知らせテンプレート (追加) ---
+// --- お知らせテンプレート ---
 export async function upsertAnnouncementTemplate(formData: FormData) {
     const supabase = await createClient();
     const id = formData.get("id") as string;
@@ -155,11 +139,14 @@ export async function upsertAnnouncementTemplate(formData: FormData) {
         ? await supabase.from("announcement_templates").update(data).eq("id", id)
         : await supabase.from("announcement_templates").insert(data);
 
-    if (error) throw new Error("保存に失敗しました");
+    if (error) return { error: "保存に失敗しました" };
     revalidatePath(`/teams/${teamId}/settings`);
+    return { success: true };
 }
 
 export async function deleteAnnouncementTemplate(id: string) {
     const supabase = await createClient();
-    await supabase.from("announcement_templates").delete().eq("id", id);
+    const { error } = await supabase.from("announcement_templates").delete().eq("id", id);
+    if (error) return { error: "削除に失敗しました" };
+    return { success: true };
 }
