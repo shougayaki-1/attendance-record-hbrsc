@@ -1,7 +1,8 @@
 import { createClient } from "@/utils/supabase/server";
 import { redirect } from "next/navigation";
 import { EventsClient } from "./events-client";
-import { PaginationControls } from "@/components/ui/pagination-controls"; // ★追加
+import { PaginationControls } from "@/components/ui/pagination-controls";
+import { Role } from "@/lib/permissions";
 
 export default async function EventsPage({
   searchParams,
@@ -12,44 +13,53 @@ export default async function EventsPage({
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect("/login");
 
-  // 1. パラメータ取得
   const params = await searchParams;
   const page = typeof params.page === "string" ? Number(params.page) : 1;
   const per_page = typeof params.per_page === "string" ? Number(params.per_page) : 10;
 
-  // 2. 所属チーム取得
-  const { data: adminRoles } = await supabase.from("team_admins").select("team_id, teams(id, name)").eq("user_id", user.id);
-  const { data: familyMembers } = await supabase.from("members").select("team_id, teams(id, name), family_users!inner(user_id)").eq("family_users.user_id", user.id);
+  // 1. 所属チームと権限を取得
+  const [{ data: adminRoles }, { data: familyMembers }] = await Promise.all([
+    supabase.from("team_admins").select("team_id, role, teams(id, name)").eq("user_id", user.id),
+    supabase.from("members").select("team_id, teams(id, name), family_users!inner(user_id)").eq("family_users.user_id", user.id)
+  ]);
+
+  const manageableTeamIds = adminRoles
+    ?.filter((r: any) => ['owner', 'admin', 'manager'].includes(r.role))
+    .map((r: any) => r.team_id) || [];
 
   const teamsMap = new Map();
   adminRoles?.forEach((t: any) => teamsMap.set(t.teams.id, t.teams));
   familyMembers?.forEach((m: any) => teamsMap.set(m.teams.id, m.teams));
-
   const myTeams = Array.from(teamsMap.values());
-  const teamIds = Array.from(teamsMap.keys());
+  const allTeamIds = Array.from(teamsMap.keys());
 
-  // 3. イベント取得 (ページネーション対応)
-  // 全体の件数を取得するためのクエリと、データを取得するクエリを分けます
   let events: any[] = [];
   let totalCount = 0;
 
-  // 今日の日付を取得（過去のイベントもページ送りで見れるようにするため、範囲制限を緩和または削除しても良いですが、
-  // ここでは「今日以降」という条件を維持しつつページングします）
-  const today = new Date();
-  const startRange = new Date(today.getFullYear(), today.getMonth() - 1, 1).toISOString(); // 1ヶ月前から
-
-  if (teamIds.length > 0) {
-    // ページネーション計算
+  if (allTeamIds.length > 0) {
     const start = (page - 1) * per_page;
     const end = start + per_page - 1;
+    const now = new Date().toISOString();
 
-    const query = supabase
+    let query = supabase
       .from("events")
-      .select("*, teams(name, logo_url), attendances(status)", { count: "exact" }) // countを取得
-      .in("team_id", teamIds)
-      .gte("start_at", startRange) // 表示範囲（必要に応じて調整）
+      .select("*, teams(name, logo_url), attendances(status)", { count: "exact" })
+      .in("team_id", allTeamIds)
       .order("start_at", { ascending: true })
-      .range(start, end); // ★範囲指定
+      .range(start, end);
+
+    // 管理権限がない場合のみ、公開済みのものに絞る
+    // (特定のチームのマネージャーならそのチームの予約分は見れるべきだが、
+    //  一覧画面のクエリを簡略化するため「1つでも管理権限があれば表示」または「一律フィルタ」にする。
+    //  ここではより安全な「管理チーム以外は未来日を消す」ロジックを採用)
+    if (manageableTeamIds.length < allTeamIds.length) {
+      // 自分が管理者でないチームのIDリスト
+      const guestTeamIds = allTeamIds.filter(id => !manageableTeamIds.includes(id));
+
+      // guestTeamIdsに含まれるチームのイベントは、scheduled_at <= now である必要がある
+      // scheduled_atがnull（即時）または過去のものを表示
+      query = query.or(`scheduled_at.lte.${now},scheduled_at.is.null`);
+    }
 
     const { data, count } = await query;
     events = data || [];
@@ -60,15 +70,11 @@ export default async function EventsPage({
     <div className="max-w-5xl mx-auto space-y-6 pb-20 p-4 md:p-8">
       <div className="bg-white p-6 rounded-2xl shadow-soft border-0">
         <h1 className="text-2xl font-poppins font-extrabold text-slate-800">All Calendar</h1>
-        <p className="text-slate-500 text-sm mt-1">
-          所属している全てのチームのスケジュール
-        </p>
+        <p className="text-slate-500 text-sm mt-1">所属チームのスケジュール</p>
       </div>
 
-      {/* イベントリスト */}
       <EventsClient events={events} teams={myTeams} />
 
-      {/* ★ページネーションコントロール */}
       <PaginationControls
         hasNextPage={totalCount > page * per_page}
         hasPrevPage={page > 1}

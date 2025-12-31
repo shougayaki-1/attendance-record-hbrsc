@@ -2,227 +2,180 @@ import { createClient } from "@/utils/supabase/server";
 import { notFound, redirect } from "next/navigation";
 import { format } from "date-fns";
 import { ja } from "date-fns/locale";
-import { MapPin, Clock, AlignLeft, Shield, Trash2, Edit, Smile, CalendarClock, AlertCircle } from "lucide-react";
+import { MapPin, Clock, AlignLeft, Trash2, CalendarClock, Smile } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { AttendanceList } from "./attendance-list";
-import { deleteEvent } from "../actions";
+import { deleteEvent } from "@/actions/event-actions";
 import { EditEventDialog } from "./edit-event-dialog";
 import { AddToCalendarButton } from "@/components/add-to-calendar";
 import { LinkifiedText } from "@/components/linkified-text";
 import { AttendanceToggle } from "@/app/family/attendance-toggle";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
-import { Role } from "@/lib/permissions"; // ★追加
+import { Role } from "@/lib/permissions";
 
-export default async function EventDetailPage({
-    params,
-}: {
-    params: Promise<{ id: string }>;
-}) {
+export default async function EventDetailPage({ params }: { params: Promise<{ id: string }> }) {
     const { id } = await params;
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) redirect("/login");
 
-    // イベント取得 (teams.owner_id も取得して権限判定に使う)
     const { data: event } = await supabase
         .from("events")
-        .select("*, teams(id, name, category, event_type_config, owner_id)") // ★owner_id追加
+        .select("*, teams(*)")
         .eq("id", id)
         .single();
 
     if (!event) notFound();
 
-    // ★修正: 権限（Role）の正確な判定ロジック
-    let userRole: Role = 'general';
     const teamData = event.teams as any;
+    const fMonth = teamData.fiscal_year_start_month || 4;
+    const fDay = teamData.fiscal_year_start_day || 1;
 
+    let userRole: Role = 'general';
     if (teamData.owner_id === user.id) {
         userRole = 'owner';
     } else {
-        const { data: admin } = await supabase
-            .from("team_admins")
-            .select("role")
-            .eq("team_id", event.team_id)
-            .eq("user_id", user.id)
-            .single();
-
-        if (admin) {
-            userRole = admin.role as Role;
-        }
+        const { data: admin } = await supabase.from("team_admins").select("role").eq("team_id", event.team_id).eq("user_id", user.id).single();
+        if (admin) userRole = admin.role as Role;
     }
 
-    // 編集・削除ボタン表示用の簡易フラグ (Manager以上)
     const canManageEvent = ['owner', 'admin', 'manager'].includes(userRole);
+    const isScheduled = event.scheduled_at && new Date(event.scheduled_at) > new Date();
+    if (isScheduled && !canManageEvent) notFound();
 
-    // 予約投稿のアクセス制御
-    const now = new Date();
-    const scheduledDate = event.scheduled_at ? new Date(event.scheduled_at) : new Date(event.created_at);
-    const isScheduled = scheduledDate > now;
+    // テンプレート類とメンバーデータの取得
+    const [lt, dt, rawMembers, attendances, familyUser] = await Promise.all([
+        supabase.from("location_templates").select("*").eq("team_id", event.team_id),
+        supabase.from("description_templates").select("*").eq("team_id", event.team_id),
+        supabase.from("members").select("id, name, graduation_year, avatar_url, status, family_id, teams(category)").eq("team_id", event.team_id).order("graduation_year", { ascending: true }).order("name", { ascending: true }),
+        supabase.from("attendances").select("*").eq("event_id", id),
+        supabase.from("family_users").select("family_id").eq("user_id", user.id).single()
+    ]);
 
-    // 管理者(Manager以上)でなく、かつ予約時間前の場合は 404
-    if (isScheduled && !canManageEvent) {
-        notFound();
-    }
-
-    // テンプレート取得 (Manager以上の場合のみ)
-    let locTemplates: any[] = [];
-    let descTemplates: any[] = [];
-    if (canManageEvent) {
-        const [lt, dt] = await Promise.all([
-            supabase.from("location_templates").select("*").eq("team_id", event.team_id),
-            supabase.from("description_templates").select("*").eq("team_id", event.team_id),
-        ]);
-        locTemplates = lt.data || [];
-        descTemplates = dt.data || [];
-    }
-
-    const { data: rawMembers } = await supabase
-        .from("members")
-        .select("id, name, graduation_year, avatar_url, teams(category)")
+    // スタッフ（Coach以上）のFamily IDリストを取得
+    const { data: staffUsers } = await supabase
+        .from("team_admins")
+        .select("user_id")
         .eq("team_id", event.team_id)
-        .order("graduation_year", { ascending: false })
-        .order("name", { ascending: true });
+        .in("role", ["owner", "admin", "manager", "coach"]);
 
-    const members = (rawMembers || []).map((m: any) => ({
-        id: m.id,
-        name: m.name,
-        graduation_year: m.graduation_year,
-        avatar_url: m.avatar_url,
+    const staffUserIds = staffUsers?.map(s => s.user_id) || [];
+    if (teamData.owner_id) staffUserIds.push(teamData.owner_id);
+
+    let staffFamilyIds: string[] = [];
+    if (staffUserIds.length > 0) {
+        const { data: staffFamilies } = await supabase
+            .from("family_users")
+            .select("family_id")
+            .in("user_id", staffUserIds);
+        staffFamilyIds = staffFamilies?.map(f => f.family_id) || [];
+    }
+
+    const attendedMemberIds = new Set(attendances.data?.map(a => a.member_id));
+
+    // メンバーフィルタリング
+    let members = (rawMembers.data || []).filter((m: any) => {
+        const isActiveOrAttended = m.status === 'active' || attendedMemberIds.has(m.id);
+        if (!isActiveOrAttended) return false;
+
+        if (event.target_grad_years && event.target_grad_years.length > 0) {
+            // スタッフ（またはその家族）なら、学年指定に関わらず常に表示する
+            if (m.family_id && staffFamilyIds.includes(m.family_id)) return true;
+
+            if (!m.graduation_year) return false;
+            if (!event.target_grad_years.includes(m.graduation_year)) return false;
+        }
+        return true;
+    });
+
+    members = members.map((m: any) => ({
+        ...m,
         teams: Array.isArray(m.teams) ? m.teams[0] : m.teams
     }));
 
-    const { data: attendances } = await supabase
-        .from("attendances")
-        .select("*")
-        .eq("event_id", id);
-
-    const { data: familyUser } = await supabase
-        .from("family_users")
-        .select("family_id")
-        .eq("user_id", user.id)
-        .single();
-
     let myChildren: any[] = [];
-    if (familyUser) {
-        const { data: children } = await supabase
-            .from("members")
-            .select("id, name, avatar_url")
-            .eq("family_id", familyUser.family_id)
-            .eq("team_id", event.team_id);
-        myChildren = children || [];
+    if (familyUser.data) {
+        const { data: children } = await supabase.from("members").select("id, name, avatar_url, graduation_year, family_id").eq("family_id", familyUser.data.family_id).eq("team_id", event.team_id);
+
+        myChildren = (children || []).filter(child => {
+            if (event.target_grad_years && event.target_grad_years.length > 0) {
+                if (child.family_id && staffFamilyIds.includes(child.family_id)) return true;
+                if (!child.graduation_year) return false;
+                if (!event.target_grad_years.includes(child.graduation_year)) return false;
+            }
+            return true;
+        });
     }
 
     return (
-        <div className="max-w-3xl mx-auto space-y-8 pb-20 p-4 md:p-8">
-
-            <Card className="border-0 shadow-soft rounded-2xl overflow-hidden">
-                <CardContent className="p-6 space-y-6">
-                    <div className="flex justify-between items-start">
-                        <div>
-                            <div className="flex items-center gap-2 mb-2">
-                                <Badge variant="outline" className="bg-slate-50 border-slate-200">{teamData.name}</Badge>
-                                {isScheduled && (
-                                    <Badge variant="outline" className="text-orange-600 border-orange-200 bg-orange-50 gap-1">
-                                        <CalendarClock className="h-3 w-3" />
-                                        {format(scheduledDate, "M/d HH:mm")} 公開予定
-                                    </Badge>
+        <div className="max-w-3xl mx-auto space-y-8 pb-24 p-4 md:p-8 text-left">
+            <Card className="border-0 shadow-soft rounded-[2rem] overflow-hidden bg-white">
+                <CardContent className="p-6 md:p-8 space-y-6">
+                    <div className="flex justify-between items-start gap-4">
+                        <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2 mb-3">
+                                <Badge variant="outline" className="bg-primary/5 text-primary border-primary/10 font-bold">{teamData.name}</Badge>
+                                {isScheduled && <Badge variant="outline" className="text-orange-600 border-orange-200 bg-orange-50 font-bold">予約中</Badge>}
+                                {event.target_grad_years && event.target_grad_years.length > 0 && (
+                                    <Badge variant="secondary" className="text-[10px]">対象限定</Badge>
                                 )}
                             </div>
-                            <h1 className="text-2xl font-bold text-slate-800">{event.title}</h1>
+                            <h1 className="text-2xl md:text-3xl font-extrabold text-slate-800 leading-tight">{event.title}</h1>
                         </div>
-
-                        <div className="flex gap-2 items-start">
+                        <div className="flex gap-2 shrink-0">
                             <AddToCalendarButton event={event} />
-                            {/* ★修正: canManageEvent で判定 */}
                             {canManageEvent && (
-                                <>
-                                    <form action={async () => {
-                                        "use server";
-                                        await deleteEvent(id);
-                                    }}>
-                                        <Button variant="ghost" size="icon" className="text-red-500 hover:text-red-600 hover:bg-red-50 rounded-xl">
-                                            <Trash2 className="h-5 w-5" />
-                                        </Button>
-                                    </form>
-                                    <EditEventDialog
-                                        event={event}
-                                        teamConfig={teamData.event_type_config}
-                                        locationTemplates={locTemplates}
-                                        descriptionTemplates={descTemplates}
-                                    />
-                                </>
+                                <EditEventDialog
+                                    event={event}
+                                    teamConfig={teamData.event_type_config}
+                                    locationTemplates={lt.data || []}
+                                    descriptionTemplates={dt.data || []}
+                                    team={teamData} // ★修正: teamDataを渡す
+                                />
                             )}
                         </div>
                     </div>
 
-                    <div className="space-y-4 text-sm">
-                        <div className="flex items-center gap-3">
-                            <div className="p-2 bg-blue-50 rounded-lg text-blue-600"><Clock className="h-5 w-5" /></div>
+                    <div className="grid gap-4 text-sm md:text-base border-t pt-6">
+                        <div className="flex items-center gap-4">
+                            <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center text-blue-600 shrink-0"><Clock className="w-5 h-5" /></div>
                             <div>
-                                <span className="font-bold text-base mr-2 text-slate-800">
-                                    {format(new Date(event.start_at), "M月d日 (E)", { locale: ja })}
-                                </span>
-                                <span className="text-slate-500">
-                                    {format(new Date(event.start_at), "HH:mm")}
-                                    {event.end_at && ` 〜 ${format(new Date(event.end_at), "HH:mm")}`}
-                                </span>
+                                <p className="font-bold text-slate-800">{format(new Date(event.start_at), "yyyy年M月d日 (E)", { locale: ja })}</p>
+                                <p className="text-slate-500 font-medium">{format(new Date(event.start_at), "HH:mm")} {event.end_at && `〜 ${format(new Date(event.end_at), "HH:mm")}`}</p>
                             </div>
                         </div>
 
                         {event.location && (
-                            <div className="flex items-center gap-3">
-                                <div className="p-2 bg-orange-50 rounded-lg text-orange-600"><MapPin className="h-5 w-5" /></div>
-                                <div className="flex items-center gap-2">
-                                    <span className="text-slate-700">{event.location}</span>
-                                    {event.location_url && (
-                                        <a href={event.location_url} target="_blank" rel="noopener noreferrer" className="text-primary underline text-xs">
-                                            地図を開く
-                                        </a>
-                                    )}
-                                </div>
-                            </div>
-                        )}
-
-                        {event.description && (
-                            <div className="flex items-start gap-3">
-                                <div className="p-2 bg-slate-50 rounded-lg text-slate-500"><AlignLeft className="h-5 w-5" /></div>
-                                <div className="text-slate-700 flex-1 pt-1.5">
-                                    <LinkifiedText content={event.description} />
+                            <div className="flex items-center gap-4">
+                                <div className="w-10 h-10 rounded-xl bg-orange-50 flex items-center justify-center text-orange-600 shrink-0"><MapPin className="w-5 h-5" /></div>
+                                <div className="flex-1">
+                                    <p className="font-bold text-slate-800">{event.location}</p>
+                                    {event.location_url && <a href={event.location_url} target="_blank" className="text-xs text-primary font-bold hover:underline">地図を見る</a>}
                                 </div>
                             </div>
                         )}
                     </div>
+
+                    {event.description && (
+                        <div className="bg-slate-50 p-6 rounded-3xl border border-slate-100">
+                            <LinkifiedText content={event.description} />
+                        </div>
+                    )}
                 </CardContent>
             </Card>
 
             {myChildren.length > 0 && (
-                <Card className="border-primary/20 bg-primary/5 rounded-2xl shadow-none">
-                    <CardHeader className="pb-3">
-                        <CardTitle className="text-lg flex items-center gap-2 text-primary">
-                            <Smile className="h-5 w-5" />
-                            出欠を回答する
-                        </CardTitle>
-                    </CardHeader>
-                    <CardContent className="space-y-4">
+                <Card className="border-primary/20 bg-primary/5 rounded-[2rem] shadow-none">
+                    <CardHeader className="pb-2 px-6 pt-6"><CardTitle className="text-lg flex items-center gap-2 text-primary font-bold"><Smile className="w-5 h-5" /> 出欠を回答する</CardTitle></CardHeader>
+                    <CardContent className="space-y-4 p-6">
                         {myChildren.map(child => {
-                            const myAtt = attendances?.find(a => a.member_id === child.id);
+                            const att = attendances.data?.find(a => a.member_id === child.id);
                             return (
                                 <div key={child.id} className="space-y-2">
-                                    <div className="flex items-center gap-2 font-bold text-sm text-slate-700">
-                                        <Avatar className="h-6 w-6">
-                                            <AvatarImage src={child.avatar_url || ""} />
-                                            <AvatarFallback className="bg-white">{child.name[0]}</AvatarFallback>
-                                        </Avatar>
-                                        {child.name}
-                                    </div>
-                                    <AttendanceToggle
-                                        eventId={id}
-                                        memberId={child.id}
-                                        initialStatus={myAtt?.status || "undecided"}
-                                        initialNote={myAtt?.note || ""}
-                                    />
+                                    <div className="flex items-center gap-2 px-1 font-bold text-slate-600 text-sm"><Avatar className="w-5 h-5"><AvatarImage src={child.avatar_url || ""} /><AvatarFallback>{child.name[0]}</AvatarFallback></Avatar>{child.name}</div>
+                                    <AttendanceToggle eventId={id} memberId={child.id} initialStatus={att?.status || "undecided"} initialNote={att?.note || ""} />
                                 </div>
                             );
                         })}
@@ -232,12 +185,12 @@ export default async function EventDetailPage({
 
             <AttendanceList
                 eventId={id}
-                members={members}
-                attendances={attendances || []}
-                // ★修正: userRoleを渡す (isManagerは削除)
+                members={members as any} // 型定義の不整合回避用
+                attendances={attendances.data || []}
                 userRole={userRole}
+                fMonth={fMonth}
+                fDay={fDay}
             />
-
         </div>
     );
 }

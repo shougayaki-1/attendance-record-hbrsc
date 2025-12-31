@@ -1,7 +1,7 @@
 import { createClient } from "@/utils/supabase/server";
 import { redirect } from "next/navigation";
 import { InformationClient } from "./information-client";
-import { PaginationControls } from "@/components/ui/pagination-controls"; // ★追加
+import { PaginationControls } from "@/components/ui/pagination-controls";
 
 export default async function InformationListPage({
     searchParams,
@@ -12,37 +12,46 @@ export default async function InformationListPage({
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) redirect("/login");
 
-    // 1. パラメータ取得
     const params = await searchParams;
     const page = typeof params.page === "string" ? Number(params.page) : 1;
     const per_page = typeof params.per_page === "string" ? Number(params.per_page) : 10;
 
-    // 2. 所属チーム取得
-    const { data: adminRoles } = await supabase.from("team_admins").select("team_id, teams(id, name)").eq("user_id", user.id);
-    const { data: familyMembers } = await supabase.from("members").select("team_id, teams(id, name), family_users!inner(user_id)").eq("family_users.user_id", user.id);
+    const [{ data: adminRoles }, { data: familyMembers }] = await Promise.all([
+        supabase.from("team_admins").select("team_id, role, teams(id, name)").eq("user_id", user.id),
+        supabase.from("members").select("team_id, teams(id, name), family_users!inner(user_id)").eq("family_users.user_id", user.id)
+    ]);
+
+    const manageableTeamIds = adminRoles
+        ?.filter((r: any) => ['owner', 'admin', 'manager'].includes(r.role))
+        .map((r: any) => r.team_id) || [];
 
     const teamsMap = new Map();
     adminRoles?.forEach((t: any) => teamsMap.set(t.teams.id, t.teams));
     familyMembers?.forEach((m: any) => teamsMap.set(m.teams.id, m.teams));
-
     const myTeams = Array.from(teamsMap.values());
-    const teamIds = Array.from(teamsMap.keys());
+    const allTeamIds = Array.from(teamsMap.keys());
 
-    // 3. お知らせ取得 (ページネーション)
     let announcements: any[] = [];
     let totalCount = 0;
 
-    if (teamIds.length > 0) {
+    if (allTeamIds.length > 0) {
         const start = (page - 1) * per_page;
         const end = start + per_page - 1;
+        const now = new Date().toISOString();
 
-        const { data, count } = await supabase
+        let query = supabase
             .from("announcements")
             .select("*, teams(name, logo_url), announcement_reads(user_id)", { count: "exact" })
-            .in("team_id", teamIds)
+            .in("team_id", allTeamIds)
             .order("created_at", { ascending: false })
-            .range(start, end); // ★範囲指定
+            .range(start, end);
 
+        // 予約投稿のフィルタリング（管理者以外）
+        if (manageableTeamIds.length < allTeamIds.length) {
+            query = query.or(`scheduled_at.lte.${now},scheduled_at.is.null`);
+        }
+
+        const { data, count } = await query;
         announcements = data || [];
         totalCount = count || 0;
     }
@@ -60,7 +69,6 @@ export default async function InformationListPage({
                 currentUserId={user.id}
             />
 
-            {/* ★ページネーション */}
             <PaginationControls
                 hasNextPage={totalCount > page * per_page}
                 hasPrevPage={page > 1}

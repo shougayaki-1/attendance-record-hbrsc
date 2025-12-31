@@ -15,6 +15,7 @@ import {
 import { signOut } from "@/actions/auth-actions";
 import { GlobalCreateEventDialog } from "./global-create-event-dialog";
 import { GlobalCreateInfoDialog } from "./global-create-info-dialog";
+import { PushNotificationManager } from "./push-notification-manager";
 
 type UserPermissions = {
     isFamily: boolean;
@@ -126,6 +127,9 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                             {permissions.isFamily && (
                                 <NavItem href="/family/settings" icon={Settings} label="Family Settings" isActive={isActive("/family/settings")} onClick={onNavClick} />
                             )}
+                        </div>
+                        <div className="mt-4 px-2">
+                            <PushNotificationManager />
                         </div>
                     </div>
 

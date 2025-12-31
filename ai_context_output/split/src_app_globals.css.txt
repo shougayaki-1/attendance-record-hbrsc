@@ -4,49 +4,65 @@
 
 @layer base {
   :root {
-    --background: 0 0% 97%;
+    --background: 0 0% 98%;
     --foreground: 222.2 84% 4.9%;
+
     --card: 0 0% 100%;
     --card-foreground: 222.2 84% 4.9%;
+
     --popover: 0 0% 100%;
     --popover-foreground: 222.2 84% 4.9%;
-    --primary: 222 71% 47%;
+
+    --primary: 226 70% 45%;
     --primary-foreground: 210 40% 98%;
-    --primary-light: 226 100% 97%;
+
     --secondary: 210 40% 96.1%;
     --secondary-foreground: 222.2 47.4% 11.2%;
+
     --muted: 210 40% 96.1%;
     --muted-foreground: 215.4 16.3% 46.9%;
+
     --accent: 210 40% 96.1%;
     --accent-foreground: 222.2 47.4% 11.2%;
+
     --destructive: 0 84.2% 60.2%;
     --destructive-foreground: 210 40% 98%;
+
     --border: 214.3 31.8% 91.4%;
     --input: 214.3 31.8% 91.4%;
-    --ring: 222 71% 47%;
+    --ring: 226 70% 45%;
+
     --radius: 0.75rem;
   }
 
   .dark {
     --background: 222.2 84% 4.9%;
     --foreground: 210 40% 98%;
-    --card: 222.2 84% 4.9%;
+
+    --card: 222.2 84% 8%;
     --card-foreground: 210 40% 98%;
+
     --popover: 222.2 84% 4.9%;
     --popover-foreground: 210 40% 98%;
-    --primary: 210 40% 98%;
+
+    --primary: 217.2 91.2% 59.8%;
     --primary-foreground: 222.2 47.4% 11.2%;
+
     --secondary: 217.2 32.6% 17.5%;
     --secondary-foreground: 210 40% 98%;
+
     --muted: 217.2 32.6% 17.5%;
     --muted-foreground: 215 20.2% 65.1%;
+
     --accent: 217.2 32.6% 17.5%;
     --accent-foreground: 210 40% 98%;
+
     --destructive: 0 62.8% 30.6%;
     --destructive-foreground: 210 40% 98%;
+
     --border: 217.2 32.6% 17.5%;
     --input: 217.2 32.6% 17.5%;
-    --ring: 212.7 26.8% 83.9%;
+    --ring: 224.3 76.3% 48%;
   }
 }
 
@@ -62,13 +78,24 @@
     @apply bg-background text-foreground antialiased;
   }
 
+  /* 見出し用フォント */
   h1,
   h2,
   h3,
   h4,
   h5,
   h6 {
-    @apply font-display;
+    font-family: var(--font-poppins), sans-serif;
+  }
+
+  /* 本文用フォント */
+  body,
+  p,
+  span,
+  div,
+  input,
+  button {
+    font-family: var(--font-inter), var(--font-noto-sans-jp), sans-serif;
   }
 }
 
@@ -81,10 +108,12 @@
     font-family: var(--font-inter), var(--font-noto-sans-jp), sans-serif;
   }
 
+  /* 柔らかい影（Material Designライク） */
   .shadow-soft {
     box-shadow: 0 4px 20px rgba(0, 0, 0, 0.05);
   }
 
+  /* スクロールバー非表示 */
   .no-scrollbar::-webkit-scrollbar {
     display: none;
   }
@@ -94,20 +123,25 @@
     scrollbar-width: none;
   }
 
-  .bg-surface {
-    background-color: #ffffff;
-  }
-
-  .text-text-main {
-    color: #2C3E50;
-  }
-
-  .text-text-sub {
-    color: #636E72;
-  }
-
+  /* アクセントカラー背景（薄い青） */
   .bg-primary-light {
     background-color: #EEF2FF;
+  }
+
+  .dark .bg-primary-light {
+    background-color: rgba(30, 58, 138, 0.2);
+  }
+
+  /* スマホでのタップハイライトを消す（ネイティブアプリ感） */
+  * {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* iOSでの入力欄ズーム防止（フォントサイズを16px以上に強制） */
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
   }
 
   /* Selectコンポーネントなどが背面に隠れないようにする */

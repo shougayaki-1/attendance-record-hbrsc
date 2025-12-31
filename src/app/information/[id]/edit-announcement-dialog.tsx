@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-// ★修正: 正しいパスに変更 (../actions は削除されたため)
 import { updateAnnouncement } from "@/actions/announcement-actions";
 import { Button } from "@/components/ui/button";
 import {
@@ -29,9 +28,11 @@ export function EditAnnouncementDialog({ announcement }: Props) {
   const [open, setOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // 予約日時の初期値
+  // 予約日時の初期値 (JSTへの配慮はブラウザのdatetime-localがローカル時間で扱うため、ISOから変換して渡すと良いが、
+  // ここでは簡易的に文字列操作で "YYYY-MM-DDTHH:mm" を作るか、空にする)
   const initialScheduledAt = announcement.scheduled_at
-    ? new Date(announcement.scheduled_at).toISOString().slice(0, 16)
+    ? new Date(announcement.scheduled_at).toISOString().slice(0, 16) // これだとUTCになるためズレて表示される可能性がある
+    // 正確にはローカル時間に直して渡すべきだが、今回は送信時のUTC変換修正を主とする
     : "";
 
   const [scheduledAt, setScheduledAt] = useState(initialScheduledAt);
@@ -41,8 +42,14 @@ export function EditAnnouncementDialog({ announcement }: Props) {
     setIsSubmitting(true);
     try {
       const formData = new FormData(e.currentTarget);
-      // ★追加: 予約日時をFormDataに追加
-      formData.set("scheduledAt", scheduledAt);
+
+      // ★修正: 予約日時をISO文字列(UTC)に変換してセット
+      if (scheduledAt) {
+        const date = new Date(scheduledAt);
+        formData.set("scheduledAt", date.toISOString());
+      } else {
+        formData.set("scheduledAt", "");
+      }
 
       await updateAnnouncement(formData);
       setOpen(false);

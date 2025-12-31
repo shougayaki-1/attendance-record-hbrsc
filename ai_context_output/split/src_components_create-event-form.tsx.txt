@@ -1,277 +1,212 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { createEvent } from "@/actions/event-actions";
+import { createEvent, createRecurringEvents } from "@/actions/event-actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Calendar } from "@/components/ui/calendar";
-import { Card, CardContent, CardFooter } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { format, nextDay, Day } from "date-fns";
+import { Switch } from "@/components/ui/switch";
+import { format } from "date-fns";
 import { ja } from "date-fns/locale";
-import { CalendarIcon, Loader2, MapPin, Copy, Plus, CalendarClock } from "lucide-react";
+import { CalendarIcon, Loader2, Plus, CalendarClock, Repeat } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { DEFAULT_GRADE_CONFIG, GradeConfig } from "@/lib/grade-logic";
-import { MarkdownEditor } from "@/components/markdown-editor";
+import { DEFAULT_GRADE_CONFIG } from "@/lib/grade-logic";
 import { toast } from "sonner";
+import { useRouter } from "next/navigation";
 
-type TeamType = { id: string; name: string; category: "school" | "general"; event_type_config?: string[]; default_event_template_id?: string | null; grade_config?: GradeConfig[]; };
-type EventTemplateType = { id: string; name: string; title: string; event_type?: string; start_time: string | null; end_time?: string | null; location: string | null; description: string | null; target_weekday?: number | null; team_id: string; };
-type LocationTemplateType = { id: string; name: string; url: string | null; team_id: string; };
-type DescTemplateType = { id: string; title: string; content: string; team_id: string; };
-type Props = { teams: TeamType[]; eventTemplates: EventTemplateType[]; locationTemplates: LocationTemplateType[]; descTemplates: DescTemplateType[]; };
-
-export function CreateEventForm({ teams, eventTemplates, locationTemplates, descTemplates }: Props) {
+export function CreateEventForm({ teams, eventTemplates, locationTemplates, descTemplates }: any) {
+    const router = useRouter();
+    const [isRecurring, setIsRecurring] = useState(false);
     const [selectedTeamId, setSelectedTeamId] = useState<string>(teams[0]?.id || "");
     const [date, setDate] = useState<Date | undefined>(new Date());
     const [isSubmitting, setIsSubmitting] = useState(false);
-    const [selectedTemplateId, setSelectedTemplateId] = useState<string>("");
 
-    const currentTeam = teams.find(t => t.id === selectedTeamId);
+    const currentTeam = teams.find((t: any) => t.id === selectedTeamId);
     const eventTypes = currentTeam?.event_type_config || ['練習', '試合', 'その他'];
     const gradeOptions = currentTeam?.grade_config || DEFAULT_GRADE_CONFIG;
-
-    const myEventTemplates = eventTemplates.filter(t => t.team_id === selectedTeamId);
-    const myLocTemplates = locationTemplates.filter(t => t.team_id === selectedTeamId);
-    const myDescTemplates = descTemplates.filter(t => t.team_id === selectedTeamId);
+    const myLocTemplates = locationTemplates.filter((t: any) => t.team_id === selectedTeamId);
 
     const [formData, setFormData] = useState({
-        title: "", eventType: eventTypes[0], startTime: "09:00", endTime: "", location: "", locationUrl: "", description: "", scheduledAt: ""
+        title: "", eventType: eventTypes[0], startTime: "09:00", endTime: "", location: "", locationUrl: "", description: ""
     });
 
-    const [isTitleManuallyEdited, setIsTitleManuallyEdited] = useState(false);
-
-    const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-        setFormData({ ...formData, [e.target.name]: e.target.value });
-    };
-
     useEffect(() => {
-        if (!currentTeam) return;
-        const defaultTplId = currentTeam.default_event_template_id;
-        if (defaultTplId) {
-            const tpl = eventTemplates.find(t => t.id === defaultTplId);
-            if (tpl) {
-                setSelectedTemplateId(tpl.id);
-                if (tpl.target_weekday !== null && tpl.target_weekday !== undefined) {
-                    setDate(nextDay(new Date(), tpl.target_weekday as Day));
-                }
-                setFormData(prev => ({
-                    ...prev,
-                    title: tpl.title,
-                    eventType: tpl.event_type || (currentTeam.event_type_config?.[0] || '練習'),
-                    startTime: tpl.start_time?.slice(0, 5) || "09:00",
-                    endTime: tpl.end_time?.slice(0, 5) || "",
-                    location: tpl.location || "",
-                    locationUrl: "",
-                    description: tpl.description || ""
-                }));
-                setIsTitleManuallyEdited(false);
+        if (!date || isRecurring) return;
+        setFormData(prev => ({ ...prev, title: `${format(date, "M/d", { locale: ja })} ${formData.eventType}` }));
+    }, [date, formData.eventType, isRecurring]);
+
+    const handleAction = async (fd: FormData) => {
+        setIsSubmitting(true);
+        if (isRecurring) {
+            const res = await createRecurringEvents(fd);
+            if (res.error) {
+                toast.error(res.error);
+                setIsSubmitting(false);
+            } else {
+                toast.success(`${res.count}件の予定を作成しました`);
+                router.push("/events");
+                router.refresh();
             }
         } else {
-            setSelectedTemplateId("");
-            setFormData(prev => ({ ...prev, eventType: currentTeam.event_type_config?.[0] || '練習' }));
-            setIsTitleManuallyEdited(false);
-        }
-    }, [selectedTeamId, currentTeam, eventTemplates]);
-
-    useEffect(() => {
-        if (!date || isTitleManuallyEdited) return;
-        setFormData(prev => ({ ...prev, title: `${format(date, "M/d", { locale: ja })} ${formData.eventType}` }));
-    }, [date, formData.eventType, isTitleManuallyEdited]);
-
-    const handleTemplateSelect = (tplId: string) => {
-        setSelectedTemplateId(tplId);
-        const tpl = myEventTemplates.find(t => t.id === tplId);
-        if (!tpl) return;
-        if (tpl.target_weekday !== null && tpl.target_weekday !== undefined) {
-            setDate(nextDay(new Date(), tpl.target_weekday as Day));
-        }
-        setFormData({
-            title: tpl.title,
-            eventType: tpl.event_type || eventTypes[0],
-            startTime: tpl.start_time?.slice(0, 5) || "09:00",
-            endTime: tpl.end_time?.slice(0, 5) || "",
-            location: tpl.location || "",
-            locationUrl: "",
-            description: tpl.description || "",
-            scheduledAt: ""
-        });
-        setIsTitleManuallyEdited(false);
-    };
-
-    const handleLocationSelect = (locId: string) => {
-        const loc = myLocTemplates.find(l => l.id === locId);
-        if (loc) {
-            setFormData(prev => ({ ...prev, location: loc.name, locationUrl: loc.url || "" }));
-        }
-    };
-
-    const handleInsertDesc = (content: string) => {
-        setFormData(prev => ({ ...prev, description: prev.description ? `${prev.description}\n${content}` : content }));
-    };
-
-    const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
-        e.preventDefault();
-        setIsSubmitting(true);
-        try {
-            const submitData = new FormData();
-            submitData.set("teamId", selectedTeamId);
-            submitData.set("title", formData.title);
-            submitData.set("eventType", formData.eventType);
-            submitData.set("location", formData.location);
-            submitData.set("locationUrl", formData.locationUrl);
-            submitData.set("description", formData.description);
-            // ★追加: 予約日時
-            if (formData.scheduledAt) submitData.set("scheduledAt", formData.scheduledAt);
-
-            if (date) {
-                const startDateTime = new Date(date);
-                const [sh, sm] = formData.startTime.split(":").map(Number);
-                startDateTime.setHours(sh, sm);
-                submitData.set("startAt", startDateTime.toISOString());
-                if (formData.endTime) {
-                    const endDateTime = new Date(date);
-                    const [eh, em] = formData.endTime.split(":").map(Number);
-                    endDateTime.setHours(eh, em);
-                    submitData.set("endAt", endDateTime.toISOString());
-                }
+            fd.set("startAt", date?.toISOString() || "");
+            const res = await createEvent(fd);
+            if (res.error) {
+                toast.error(res.error);
+                setIsSubmitting(false);
+            } else {
+                toast.success("作成しました");
+                router.push(`/events/${res.id}`);
+                router.refresh();
             }
-            const formEl = e.currentTarget;
-            const grades = formEl.querySelectorAll('input[name="gradeOffsets"]:checked');
-            grades.forEach((g: any) => submitData.append("gradeOffsets", g.value));
-
-            await createEvent(submitData);
-            toast.success("イベントを作成しました");
-        } catch (e: any) {
-            if (e.message === "NEXT_REDIRECT" || e.digest?.startsWith("NEXT_REDIRECT")) return;
-            toast.error("作成に失敗しました");
-            setIsSubmitting(false);
         }
     };
+
+    const weekDays = [
+        { label: "日", value: 0 }, { label: "月", value: 1 }, { label: "火", value: 2 },
+        { label: "水", value: 3 }, { label: "木", value: 4 }, { label: "金", value: 5 }, { label: "土", value: 6 }
+    ];
 
     return (
-        <form onSubmit={handleSubmit}>
-            <Card className="border-0 shadow-none">
-                <CardContent className="space-y-6 p-0">
+        <form action={handleAction} className="space-y-6 text-left">
+            <input type="hidden" name="teamId" value={selectedTeamId} />
+
+            <div className="flex items-center justify-between bg-blue-50/50 p-4 rounded-2xl border border-blue-100">
+                <div className="flex items-center gap-2">
+                    <Repeat className={cn("h-5 w-5", isRecurring ? "text-primary" : "text-slate-400")} />
+                    <Label className="font-bold cursor-pointer" htmlFor="recurring-mode">繰り返し予定を一括作成</Label>
+                </div>
+                <Switch id="recurring-mode" checked={isRecurring} onCheckedChange={setIsRecurring} />
+            </div>
+
+            <div className="space-y-2">
+                <Label>配信チーム</Label>
+                <Select value={selectedTeamId} onValueChange={setSelectedTeamId}>
+                    <SelectTrigger className="rounded-xl h-11"><SelectValue /></SelectTrigger>
+                    <SelectContent>{teams.map((t: any) => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}</SelectContent>
+                </Select>
+            </div>
+
+            {isRecurring ? (
+                <div className="bg-slate-50 p-4 rounded-2xl border space-y-4 shadow-inner">
+                    <div className="grid grid-cols-2 gap-4">
+                        <div className="space-y-1">
+                            <Label className="text-xs font-bold text-slate-500">開始日</Label>
+                            <Input type="date" name="repeatStartDate" defaultValue={format(new Date(), "yyyy-MM-dd")} className="rounded-xl h-11 bg-white" required />
+                        </div>
+                        <div className="space-y-1">
+                            <Label className="text-xs font-bold text-slate-500">終了日</Label>
+                            <Input type="date" name="repeatEndDate" className="rounded-xl h-11 bg-white" required />
+                        </div>
+                    </div>
                     <div className="space-y-2">
-                        <Label>チーム</Label>
-                        <Select value={selectedTeamId} onValueChange={setSelectedTeamId}>
-                            <SelectTrigger className="rounded-xl h-10"><SelectValue /></SelectTrigger>
-                            <SelectContent>{teams.map(t => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}</SelectContent>
+                        <Label className="text-xs font-bold text-slate-500">対象の曜日</Label>
+                        <div className="flex justify-between bg-white p-3 rounded-xl border">
+                            {weekDays.map(day => (
+                                <div key={day.value} className="flex flex-col items-center gap-1.5">
+                                    <Label htmlFor={`day-${day.value}`} className="text-[10px] font-bold text-slate-400">{day.label}</Label>
+                                    <Checkbox name="repeatDays" value={day.value.toString()} id={`day-${day.value}`} />
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                </div>
+            ) : (
+                <div className="space-y-2">
+                    <Label>日付</Label>
+                    <Popover>
+                        <PopoverTrigger asChild>
+                            <Button variant="outline" className="w-full justify-start rounded-xl h-11 bg-white border-slate-200">
+                                <CalendarIcon className="mr-2 h-4 w-4 text-primary" />
+                                {date ? format(date, "yyyy/MM/dd (E)", { locale: ja }) : "日付を選択"}
+                            </Button>
+                        </PopoverTrigger>
+                        <PopoverContent className="w-auto p-0"><Calendar mode="single" selected={date} onSelect={setDate} initialFocus /></PopoverContent>
+                    </Popover>
+                </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-2">
+                    <Label>開始時間</Label>
+                    <Input type="time" name="startTime" value={formData.startTime} onChange={(e) => setFormData({ ...formData, startTime: e.target.value })} required className="rounded-xl h-11" />
+                </div>
+                <div className="space-y-2">
+                    <Label>終了時間 (任意)</Label>
+                    <Input type="time" name="endTime" value={formData.endTime} onChange={(e) => setFormData({ ...formData, endTime: e.target.value })} className="rounded-xl h-11" />
+                </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-2">
+                    <Label>属性</Label>
+                    <Select value={formData.eventType} onValueChange={(v) => setFormData({ ...formData, eventType: v })}>
+                        <SelectTrigger className="rounded-xl h-11"><SelectValue /></SelectTrigger>
+                        <SelectContent>{eventTypes.map((t: string) => <SelectItem key={t} value={t}>{t}</SelectItem>)}</SelectContent>
+                    </Select>
+                </div>
+                <div className="space-y-2">
+                    <Label>タイトル</Label>
+                    <Input name="title" value={formData.title} onChange={(e) => setFormData({ ...formData, title: e.target.value })} required className="rounded-xl h-11 font-bold" />
+                </div>
+            </div>
+
+            <div className="space-y-2">
+                <Label>場所</Label>
+                <div className="flex gap-2">
+                    <Input placeholder="グラウンド名など" name="location" value={formData.location} onChange={(e) => setFormData({ ...formData, location: e.target.value })} className="rounded-xl h-11 flex-1" />
+                    {myLocTemplates.length > 0 && (
+                        <Select onValueChange={(id) => {
+                            const loc = myLocTemplates.find((l: any) => l.id === id);
+                            if (loc) setFormData(prev => ({ ...prev, location: loc.name, locationUrl: loc.url || "" }));
+                        }}>
+                            <SelectTrigger className="w-[100px] h-11 rounded-xl text-[10px]"><SelectValue placeholder="登録済" /></SelectTrigger>
+                            <SelectContent>{myLocTemplates.map((l: any) => <SelectItem key={l.id} value={l.id}>{l.name}</SelectItem>)}</SelectContent>
                         </Select>
-                    </div>
-
-                    {myEventTemplates.length > 0 && (
-                        <div className="bg-slate-50 p-3 rounded-xl border border-dashed border-slate-300 flex items-center gap-2">
-                            <Copy className="h-4 w-4 text-primary" />
-                            <Select value={selectedTemplateId} onValueChange={handleTemplateSelect}>
-                                <SelectTrigger className="bg-white h-8 text-xs w-[250px] border-slate-200">
-                                    <SelectValue placeholder="テンプレートから読み込む" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {myEventTemplates.map(t => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}
-                                </SelectContent>
-                            </Select>
-                        </div>
                     )}
+                </div>
+            </div>
 
-                    <div className="space-y-4">
-                        <div className="space-y-2">
-                            <Label>日付</Label>
-                            <Popover>
-                                <PopoverTrigger asChild>
-                                    <Button variant="outline" className={cn("w-full justify-start text-left font-normal rounded-xl h-10", !date && "text-muted-foreground")}>
-                                        <CalendarIcon className="mr-2 h-4 w-4" />
-                                        {date ? format(date, "yyyy/MM/dd (E)", { locale: ja }) : "日付を選択"}
-                                    </Button>
-                                </PopoverTrigger>
-                                <PopoverContent className="w-auto p-0"><Calendar mode="single" selected={date} onSelect={setDate} initialFocus /></PopoverContent>
-                            </Popover>
+            <div className="space-y-2">
+                <Label>詳細・持ち物</Label>
+                <textarea
+                    name="description"
+                    value={formData.description}
+                    onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+                    className="w-full min-h-[100px] rounded-xl border border-input bg-transparent px-3 py-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    placeholder="雨天時：7時に判断します など"
+                />
+            </div>
+
+            {!isRecurring && (
+                <div className="bg-slate-100 p-4 rounded-2xl border border-slate-200 space-y-2">
+                    <Label className="flex items-center gap-2 text-sm font-bold text-slate-700">
+                        <CalendarClock className="h-4 w-4 text-primary" /> 予約投稿 (任意)
+                    </Label>
+                    <Input type="datetime-local" name="scheduledAt" className="rounded-xl h-11 bg-white" />
+                    <p className="text-[10px] text-slate-400">指定した日時になるまで一般メンバーには表示されません。</p>
+                </div>
+            )}
+
+            <div className="space-y-2">
+                <Label>対象学年（未選択なら全員）</Label>
+                <div className="grid grid-cols-3 gap-2 p-3 bg-slate-50 rounded-2xl border">
+                    {gradeOptions.map((opt: any) => (
+                        <div key={opt.offset} className="flex items-center gap-2">
+                            <Checkbox name="gradeOffsets" value={opt.offset.toString()} id={`g-${opt.offset}`} className="rounded-md" />
+                            <Label htmlFor={`g-${opt.offset}`} className="text-xs font-medium cursor-pointer">{opt.label}</Label>
                         </div>
-                        <div className="flex gap-4">
-                            <div className="space-y-2 flex-1">
-                                <Label>開始</Label>
-                                <Input type="time" value={formData.startTime} onChange={handleInputChange} name="startTime" required className="rounded-xl h-10" />
-                            </div>
-                            <div className="space-y-2 flex-1">
-                                <Label>終了 (任意)</Label>
-                                <Input type="time" value={formData.endTime} onChange={handleInputChange} name="endTime" className="rounded-xl h-10" />
-                            </div>
-                        </div>
-                    </div>
+                    ))}
+                </div>
+            </div>
 
-                    <div className="space-y-2">
-                        <Label>属性</Label>
-                        <Select value={formData.eventType} onValueChange={v => setFormData({ ...formData, eventType: v })}>
-                            <SelectTrigger className="rounded-xl h-10"><SelectValue /></SelectTrigger>
-                            <SelectContent>{eventTypes.map((t) => (<SelectItem key={t} value={t}>{t}</SelectItem>))}</SelectContent>
-                        </Select>
-                    </div>
-
-                    <div className="space-y-2">
-                        <Label>タイトル</Label>
-                        <Input name="title" value={formData.title} onChange={e => { setFormData({ ...formData, title: e.target.value }); setIsTitleManuallyEdited(true); }} required className="rounded-xl h-10 font-bold" />
-                    </div>
-
-                    <div className="space-y-2">
-                        <div className="flex justify-between">
-                            <Label>場所</Label>
-                            {myLocTemplates.length > 0 && (
-                                <Select onValueChange={handleLocationSelect}>
-                                    <SelectTrigger className="h-6 text-[10px] w-[120px] rounded-lg"><SelectValue placeholder="場所を選択" /></SelectTrigger>
-                                    <SelectContent>{myLocTemplates.map(l => <SelectItem key={l.id} value={l.id}>{l.name}</SelectItem>)}</SelectContent>
-                                </Select>
-                            )}
-                        </div>
-                        <Input placeholder="場所名" name="location" value={formData.location} onChange={handleInputChange} className="rounded-xl h-10" />
-                        <div className="relative pt-1">
-                            <MapPin className="absolute left-2 top-3.5 h-4 w-4 text-gray-400" />
-                            <Input className="pl-8 rounded-xl h-10" placeholder="Google Maps URL (任意)" name="locationUrl" value={formData.locationUrl} onChange={handleInputChange} />
-                        </div>
-                    </div>
-
-                    <div className="space-y-2">
-                        <Label>詳細</Label>
-                        <MarkdownEditor name="description" value={formData.description} onChange={handleInputChange} className="min-h-[150px] rounded-xl" placeholder="持ち物: お弁当など..." />
-                        {myDescTemplates.length > 0 && (
-                            <div className="flex flex-wrap gap-2 pt-2">
-                                {myDescTemplates.map(d => (
-                                    <Button key={d.id} type="button" variant="outline" size="sm" className="h-6 text-xs rounded-lg" onClick={() => handleInsertDesc(d.content)}><Plus className="h-3 w-3 mr-1" /> {d.title}</Button>
-                                ))}
-                            </div>
-                        )}
-                    </div>
-
-                    {/* ★追加: 予約投稿 */}
-                    <div className="space-y-2 pt-2 border-t">
-                        <Label className="flex items-center gap-2 text-slate-700"><CalendarClock className="h-4 w-4" /> 予約投稿 (任意)</Label>
-                        <Input type="datetime-local" name="scheduledAt" className="rounded-xl h-10 w-full sm:w-auto" value={formData.scheduledAt} onChange={e => setFormData({ ...formData, scheduledAt: e.target.value })} />
-                        <p className="text-[10px] text-slate-400">設定しない場合は即時公開されます。</p>
-                    </div>
-
-                    {currentTeam?.category === "school" && (
-                        <div className="space-y-2 pt-2 border-t">
-                            <Label>対象学年 (未選択＝全員)</Label>
-                            <div className="grid grid-cols-3 gap-2 border p-3 rounded-xl text-sm bg-slate-50">
-                                {gradeOptions.map((opt) => (
-                                    <div key={opt.offset} className="flex items-center space-x-2">
-                                        <Checkbox id={`g-${opt.offset}`} name="gradeOffsets" value={opt.offset.toString()} />
-                                        <Label htmlFor={`g-${opt.offset}`} className="font-normal cursor-pointer">{opt.label}</Label>
-                                    </div>
-                                ))}
-                            </div>
-                        </div>
-                    )}
-                </CardContent>
-                <CardFooter className="justify-end p-0 pt-4">
-                    <Button type="submit" disabled={isSubmitting} className="w-full h-12 rounded-xl bg-primary hover:bg-primary/90 font-bold text-base shadow-soft">
-                        {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} イベントを作成
-                    </Button>
-                </CardFooter>
-            </Card>
+            <Button type="submit" disabled={isSubmitting} className="w-full h-14 rounded-2xl bg-primary hover:bg-primary/90 font-bold text-lg shadow-lg transition-all active:scale-[0.98]">
+                {isSubmitting ? <Loader2 className="animate-spin mr-2 h-5 w-5" /> : <Plus className="mr-2 h-5 w-5" />}
+                {isRecurring ? "一括作成を開始する" : "イベントを作成する"}
+            </Button>
         </form>
     );
 }

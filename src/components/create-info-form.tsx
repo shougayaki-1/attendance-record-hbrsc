@@ -23,7 +23,7 @@ export function CreateInfoForm({ teams, defaultTeamId, announcementTemplates = [
 
     const [title, setTitle] = useState("");
     const [content, setContent] = useState("");
-    const [scheduledAt, setScheduledAt] = useState(""); // YYYY-MM-DDTHH:mm
+    const [scheduledAt, setScheduledAt] = useState(""); // 入力値 (YYYY-MM-DDTHH:mm)
 
     const initialTeamId = defaultTeamId && teams.some(t => t.id === defaultTeamId)
         ? defaultTeamId
@@ -42,17 +42,27 @@ export function CreateInfoForm({ teams, defaultTeamId, announcementTemplates = [
         setIsSubmitting(true);
         try {
             const formData = new FormData(e.currentTarget);
-            // ★重要: Stateの値を明示的に追加
-            if (scheduledAt) formData.set("scheduledAt", scheduledAt);
+
+            // ★修正: 予約日時をISO文字列(UTC)に変換してセット
+            if (scheduledAt) {
+                const date = new Date(scheduledAt);
+                formData.set("scheduledAt", date.toISOString());
+            }
+
+            // Stateの値も明示的にセット
             if (title) formData.set("title", title);
             if (content) formData.set("content", content);
 
-            await createAnnouncement(formData);
+            const res = await createAnnouncement(formData);
 
-            toast.success(scheduledAt ? "予約投稿を保存しました" : "お知らせを配信しました");
-            setTitle("");
-            setContent("");
-            setScheduledAt("");
+            if (res.error) {
+                toast.error(res.error);
+            } else {
+                toast.success(scheduledAt ? "予約投稿を保存しました" : "お知らせを配信しました");
+                setTitle("");
+                setContent("");
+                setScheduledAt("");
+            }
         } catch {
             toast.error("エラーが発生しました");
         } finally {

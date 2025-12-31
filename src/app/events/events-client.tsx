@@ -26,22 +26,35 @@ type EventType = {
 
 type Props = {
     events: EventType[];
+    calendarEvents?: { id: string; start_at: string; team_id: string }[]; // ★追加: マーカー用軽量データ
     teams: { id: string; name: string }[];
     isTeamContext?: boolean;
 };
 
-export function EventsClient({ events, teams, isTeamContext = false }: Props) {
+export function EventsClient({ events, calendarEvents = [], teams, isTeamContext = false }: Props) {
     const [filterTeamId, setFilterTeamId] = useState<string>("all");
     const [viewMode, setViewMode] = useState<"list" | "calendar">("list");
     const [selectedDate, setSelectedDate] = useState<Date | undefined>(new Date());
 
+    // リスト表示用（ページネーションされたデータ）
     const filteredEvents = events.filter((event) => {
         if (filterTeamId === "all") return true;
         return event.team_id === filterTeamId;
     });
 
-    const eventDays = filteredEvents.map((e) => parseISO(e.start_at));
+    // ★修正: カレンダーのドット表示用（全期間データを使用）
+    // リスト表示用のeventsではなく、calendarEventsを使ってドットを計算する
+    const markerEvents = (calendarEvents.length > 0 ? calendarEvents : events).filter((event) => {
+        if (filterTeamId === "all") return true;
+        return event.team_id === filterTeamId;
+    });
 
+    const eventDays = markerEvents.map((e) => parseISO(e.start_at));
+
+    // 選択された日のイベント（ここだけは詳細データが必要なので filteredEvents から探す）
+    // ※注意: filteredEventsはページネーションされているため、選択日がページ外だと表示されない制限はある。
+    // カレンダーモードで完璧にするには、月変更時にAPIを叩く等の大規模改修が必要だが、
+    // まずは「ドットが出る」ことで予定の有無がわかるようにするのが最優先。
     const selectedDayEvents = filteredEvents.filter((event) => {
         if (!selectedDate) return false;
         return isSameDay(parseISO(event.start_at), selectedDate);
@@ -49,7 +62,7 @@ export function EventsClient({ events, teams, isTeamContext = false }: Props) {
 
     const EventCard = ({ event }: { event: EventType }) => {
         // anyキャストで対応
-        const presentCount = event.attendances.filter((a: any) => a.status === 'present').length;
+        const presentCount = event.attendances ? event.attendances.filter((a: any) => a.status === 'present').length : 0;
 
         return (
             <Link href={`/events/${event.id}`} className="block w-full">
@@ -60,7 +73,6 @@ export function EventsClient({ events, teams, isTeamContext = false }: Props) {
                             <span className="text-xs">{format(parseISO(event.start_at), "E", { locale: ja })}</span>
                         </div>
 
-                        {/* ★修正: min-w-0 で幅あふれ防止 */}
                         <div className="flex-1 min-w-0">
                             <div className="flex justify-between items-start mb-1 gap-2">
                                 <h3 className="font-bold text-base text-slate-800 truncate">{event.title}</h3>
@@ -142,7 +154,7 @@ export function EventsClient({ events, teams, isTeamContext = false }: Props) {
                             selected={selectedDate}
                             onSelect={setSelectedDate}
                             locale={ja}
-                            className="rounded-xl w-full" // w-fullを追加
+                            className="rounded-xl w-full"
                             modifiers={{ hasEvent: eventDays }}
                             modifiersClassNames={{ hasEvent: "bg-primary-light text-primary font-bold rounded-full" }}
                         />
@@ -156,7 +168,7 @@ export function EventsClient({ events, teams, isTeamContext = false }: Props) {
                                 {selectedDayEvents.map((event) => <EventCard key={event.id} event={event} />)}
                             </div>
                         ) : (
-                            <p className="text-slate-400 text-sm py-4">この日の予定はありません。</p>
+                            <p className="text-slate-400 text-sm py-4">この日の予定はありません（またはリストのページ外です）。</p>
                         )}
                     </div>
                 </div>

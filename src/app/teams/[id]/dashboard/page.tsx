@@ -7,116 +7,95 @@ import { AddMemberDialog } from "@/components/add-member-dialog";
 import { getGradeLabel, DEFAULT_GRADE_CONFIG } from "@/lib/grade-logic";
 import { format } from "date-fns";
 import { ja } from "date-fns/locale";
-import { Role, hasRole } from "@/lib/permissions"; // ★追加
+import { Role, hasRole } from "@/lib/permissions";
+import { CalendarDays, Users as UsersIcon } from "lucide-react";
+
+// ヘルパー: Server SideでのJST変換表示用
+const formatJst = (dateStr: string, formatStr: string) => {
+    const date = new Date(dateStr);
+    const jstDate = new Date(date.getTime() + 9 * 60 * 60 * 1000);
+    return format(jstDate, formatStr, { locale: ja });
+};
 
 export default async function TeamDashboardPage({ params }: { params: Promise<{ id: string }> }) {
     const { id } = await params;
     const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser(); // ユーザー取得
+    const { data: { user } } = await supabase.auth.getUser();
 
     const [teamRes, membersRes, eventsRes, adminRes] = await Promise.all([
         supabase.from("teams").select("*").eq("id", id).single(),
-        supabase.from("members").select("*").eq("team_id", id).order("created_at", { ascending: true }),
-        supabase.from("events").select("*, attendances(status)").eq("team_id", id).gte("start_at", new Date().toISOString()).order("start_at", { ascending: true }),
+        supabase.from("members").select("*").eq("team_id", id).eq("status", "active").order("graduation_year", { ascending: true }).order("name", { ascending: true }),
+        supabase.from("events").select("*, attendances(status)").eq("team_id", id).gte("start_at", new Date().toISOString()).order("start_at", { ascending: true }).limit(10),
         supabase.from("team_admins").select("role").eq("team_id", id).eq("user_id", user?.id).single()
     ]);
 
     const team = teamRes.data;
-    if (teamRes.error || !team) notFound();
+    if (!team) notFound();
 
-    // ★権限判定
     let role: Role = 'general';
     if (team.owner_id === user?.id) role = 'owner';
     else if (adminRes.data) role = adminRes.data.role as Role;
 
-    const members = membersRes.data;
+    const members = membersRes.data || [];
     const gradeConfig = team.grade_config || DEFAULT_GRADE_CONFIG;
+    const fMonth = team.fiscal_year_start_month || 4;
+    const fDay = team.fiscal_year_start_day || 1;
 
-    // ★予約投稿フィルタリング (Manager以上なら全部見える)
     const now = new Date();
-    const events = (eventsRes.data || []).filter((e: any) => {
-        if (hasRole(role, 'manager')) return true;
-        const scheduledDate = e.scheduled_at ? new Date(e.scheduled_at) : new Date(e.created_at);
-        return scheduledDate <= now;
-    });
+    // フィルタリングなしでそのまま使用（RLS適用済み）
+    const events = eventsRes.data || [];
 
     return (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pb-20">
-
-            {/* メンバーリスト */}
-            <Card className="md:col-span-1 h-fit shadow-soft border-0 rounded-2xl overflow-hidden w-full">
-                <CardHeader className="flex flex-row items-center justify-between pb-2 border-b border-slate-100 px-4 pt-4">
-                    <CardTitle className="text-lg font-bold text-slate-800">Members</CardTitle>
-                    {/* ★Admin以上のみ追加可能 */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 pb-24 text-left">
+            <Card className="lg:col-span-1 border-0 shadow-soft rounded-3xl overflow-hidden bg-white h-fit">
+                <CardHeader className="flex flex-row items-center justify-between border-b bg-slate-50/50 px-5 py-4">
+                    <CardTitle className="text-lg font-bold flex items-center gap-2"><UsersIcon className="h-5 w-5 text-primary" /> Members</CardTitle>
                     {hasRole(role, 'admin') && <AddMemberDialog teamId={team.id} category={team.category} />}
                 </CardHeader>
-                <CardContent className="p-4 pt-4 max-h-[400px] overflow-y-auto">
-                    {/* ... (メンバーリスト表示部分は変更なし) ... */}
-                    {members && members.length > 0 ? (
-                        <ul className="space-y-3">
+                <CardContent className="p-0 max-h-[500px] overflow-y-auto">
+                    {members.length > 0 ? (
+                        <ul className="divide-y">
                             {members.map((member) => (
-                                <li key={member.id} className="p-3 bg-white border border-slate-100 rounded-xl shadow-sm flex justify-between items-center gap-3 w-full">
-                                    <div className="flex items-center gap-3 overflow-hidden min-w-0 flex-1">
-                                        <Avatar className="h-10 w-10 border border-slate-100 flex-shrink-0">
-                                            <AvatarImage src={member.avatar_url || ""} className="object-cover" />
-                                            <AvatarFallback className="bg-primary/10 text-primary text-xs font-bold">{member.name.slice(0, 1)}</AvatarFallback>
-                                        </Avatar>
-                                        <div className="min-w-0 flex-1">
+                                <li key={member.id} className="p-4 flex justify-between items-center hover:bg-slate-50 transition-colors">
+                                    <div className="flex items-center gap-3">
+                                        <Avatar className="h-10 w-10 border shadow-sm"><AvatarImage src={member.avatar_url || ""} /><AvatarFallback className="text-xs bg-primary/5 text-primary font-bold">{member.name[0]}</AvatarFallback></Avatar>
+                                        <div className="min-w-0">
                                             <div className="font-bold text-sm text-slate-800 truncate">{member.name}</div>
-                                            <div className="text-xs text-slate-500 truncate">
-                                                {team.category === 'school' ? getGradeLabel(member.graduation_year, gradeConfig) : "一般"}
-                                                ・{member.birth_month}月
-                                            </div>
+                                            <div className="text-[10px] text-slate-400 font-medium">{team.category === 'school' ? getGradeLabel(member.graduation_year, gradeConfig, fMonth, fDay) : "一般"}</div>
                                         </div>
                                     </div>
-                                    <div className="text-right flex-shrink-0 ml-2">
-                                        {member.family_id ? (
-                                            <Badge variant="secondary" className="text-[10px] bg-green-50 text-green-600 border-none whitespace-nowrap">連携済</Badge>
-                                        ) : (
-                                            <div className="flex flex-col items-end">
-                                                <span className="text-[9px] text-slate-400">CODE</span>
-                                                <code className="text-sm font-bold text-primary">{member.claim_code}</code>
-                                            </div>
-                                        )}
-                                    </div>
+                                    {!member.family_id && <Badge variant="outline" className="text-[10px] font-mono text-primary border-primary/20 bg-primary/5">{member.claim_code}</Badge>}
                                 </li>
                             ))}
                         </ul>
                     ) : (
-                        <div className="text-center py-8 text-slate-400 text-sm">
-                            まだメンバーがいません。
-                        </div>
+                        <div className="p-10 text-center text-slate-400 text-sm">メンバーはいません。</div>
                     )}
                 </CardContent>
             </Card>
 
-            {/* イベントリスト */}
-            <Card className="md:col-span-2 shadow-soft border-0 rounded-2xl overflow-hidden w-full">
-                <CardHeader className="pb-2 border-b border-slate-100 px-4 pt-4">
-                    <CardTitle className="text-lg font-bold text-slate-800">Upcoming Events</CardTitle>
+            <Card className="lg:col-span-2 border-0 shadow-soft rounded-3xl overflow-hidden bg-white">
+                <CardHeader className="border-b bg-slate-50/50 px-5 py-4">
+                    <CardTitle className="text-lg font-bold flex items-center gap-2"><CalendarDays className="h-5 w-5 text-primary" /> Upcoming Events</CardTitle>
                 </CardHeader>
-                <CardContent className="p-4 pt-4">
-                    {events && events.length > 0 ? (
+                <CardContent className="p-4 md:p-6">
+                    {events.length > 0 ? (
                         <div className="space-y-4">
                             {events.map((event) => (
-                                <div key={event.id} className="flex flex-col sm:flex-row gap-4 p-4 border border-slate-100 rounded-xl bg-white shadow-sm hover:shadow-md transition-shadow w-full">
-                                    <div className="flex-shrink-0 flex sm:flex-col items-center sm:justify-center justify-between bg-primary/5 p-3 rounded-xl min-w-[80px] border border-primary/10">
-                                        <div className="flex items-center gap-2 sm:flex-col sm:gap-0">
-                                            <div className="text-sm font-bold text-primary">{format(new Date(event.start_at), "M/d", { locale: ja })}</div>
-                                            <div className="text-xs text-primary/70 font-bold">{format(new Date(event.start_at), "E", { locale: ja })}</div>
-                                        </div>
-                                        <div className="mt-0 sm:mt-1 text-sm font-bold text-slate-800">{format(new Date(event.start_at), "HH:mm")}</div>
+                                <div key={event.id} className="flex gap-4 p-4 border rounded-2xl bg-white hover:border-primary/30 transition-all shadow-sm">
+                                    <div className="w-14 h-14 bg-primary-light rounded-xl flex flex-col items-center justify-center text-primary flex-shrink-0 border border-blue-100">
+                                        {/* ★修正: JST変換 */}
+                                        <span className="text-sm font-bold leading-none">{formatJst(event.start_at, "M/d")}</span>
+                                        <span className="text-[10px] font-bold opacity-70">{formatJst(event.start_at, "E")}</span>
                                     </div>
-
-                                    <div className="flex-grow flex flex-col justify-center min-w-0">
+                                    <div className="flex-1 min-w-0 flex flex-col justify-center">
                                         <div className="flex items-center gap-2 mb-1">
-                                            <h3 className="font-bold text-lg text-slate-800 truncate">{event.title}</h3>
-                                            {/* ★予約中バッジ (Manager以上) */}
-                                            {hasRole(role, 'manager') && new Date(event.scheduled_at) > now && (
-                                                <Badge variant="outline" className="text-[10px] text-slate-500 border-slate-300">予約済</Badge>
-                                            )}
+                                            <h3 className="font-bold text-slate-800 truncate">{event.title}</h3>
+                                            {event.scheduled_at && new Date(event.scheduled_at) > now && <Badge className="text-[8px] h-4">予約済</Badge>}
                                         </div>
-                                        <div className="text-sm text-slate-500 flex flex-col gap-1 truncate">
+                                        <div className="text-xs text-slate-400 flex items-center gap-2">
+                                            {/* ★修正: JST変換 */}
+                                            <span className="flex items-center gap-1 font-bold text-slate-500"><ClockIcon size={12} />{formatJst(event.start_at, "HH:mm")}</span>
                                             {event.location && <span className="truncate">📍 {event.location}</span>}
                                         </div>
                                     </div>
@@ -124,13 +103,12 @@ export default async function TeamDashboardPage({ params }: { params: Promise<{ 
                             ))}
                         </div>
                     ) : (
-                        <div className="flex flex-col items-center justify-center h-48 bg-slate-50 rounded-xl border border-dashed border-slate-200 text-slate-400">
-                            <p>予定はまだありません</p>
-                            <p className="text-xs mt-2">下の「＋」ボタンから作成できます</p>
-                        </div>
+                        <div className="p-20 text-center text-slate-400 font-bold border-2 border-dashed rounded-[2rem]">予定はありません</div>
                     )}
                 </CardContent>
             </Card>
         </div>
     );
 }
+
+function ClockIcon({ size }: { size: number }) { return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></svg>; }

@@ -1,9 +1,10 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Inter, Poppins, Noto_Sans_JP } from "next/font/google";
 import "./globals.css";
 import { AppLayout } from "@/components/app-layout";
 import { Toaster } from "@/components/ui/sonner";
 import { ThemeProvider } from "@/components/theme-provider";
+import Script from "next/script";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 const poppins = Poppins({
@@ -19,6 +20,15 @@ const notoSansJP = Noto_Sans_JP({
 export const metadata: Metadata = {
   title: "Attendance Record",
   description: "Team attendance management app",
+  manifest: "/manifest.json", // PWA用
+};
+
+export const viewport: Viewport = {
+  themeColor: "#2255CC",
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 1,
+  userScalable: false,
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
@@ -36,6 +46,21 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           </AppLayout>
           <Toaster />
         </ThemeProvider>
+
+        {/* Service Worker 登録スクリプト */}
+        <Script id="register-sw" strategy="afterInteractive">
+          {`
+            if ('serviceWorker' in navigator) {
+              window.addEventListener('load', function() {
+                navigator.serviceWorker.register('/sw.js').then(function(registration) {
+                  console.log('ServiceWorker registration successful');
+                }, function(err) {
+                  console.log('ServiceWorker registration failed: ', err);
+                });
+              });
+            }
+          `}
+        </Script>
       </body>
     </html>
   );

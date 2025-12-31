@@ -19,50 +19,48 @@ export default async function TeamSchedulePage({
     const page = typeof queryParams.page === "string" ? Number(queryParams.page) : 1;
     const per_page = typeof queryParams.per_page === "string" ? Number(queryParams.per_page) : 10;
 
-    // 権限チェック
-    const { data: adminRole } = await supabase
-        .from("team_admins")
-        .select("role")
-        .eq("team_id", teamId)
-        .eq("user_id", user.id)
-        .single();
-
-    // オーナーチェック
-    const { data: teamInfo } = await supabase.from("teams").select("owner_id").eq("id", teamId).single();
-
-    const isManager = !!adminRole || teamInfo?.owner_id === user.id;
-
     // イベント取得
     const start = (page - 1) * per_page;
     const end = start + per_page - 1;
-    const now = new Date().toISOString();
 
-    let query = supabase
+    // 1. リスト表示用（ページネーションあり）
+    const listQuery = supabase
         .from("events")
         .select("*, teams(name, logo_url), attendances(status)", { count: "exact" })
         .eq("team_id", teamId)
         .order("start_at", { ascending: true })
         .range(start, end);
 
-    // 管理者以外は予約投稿を隠す
-    if (!isManager) {
-        query = query.or(`scheduled_at.lte.${now},scheduled_at.is.null`);
-    }
+    // 2. ★追加: カレンダーマーカー用（軽量データ、未来1年分）
+    const oneYearLater = new Date();
+    oneYearLater.setFullYear(oneYearLater.getFullYear() + 1);
 
-    const { data: events, count } = await query;
+    const calendarQuery = supabase
+        .from("events")
+        .select("id, start_at, team_id")
+        .eq("team_id", teamId)
+        .lte("start_at", oneYearLater.toISOString());
+
+    const [listRes, calendarRes] = await Promise.all([listQuery, calendarQuery]);
+
+    // RLSにより自動的にフィルタリングされる
+    const events = listRes.data || [];
+    const count = listRes.count || 0;
+    const calendarEvents = calendarRes.data || [];
 
     return (
         <div className="space-y-6">
             <EventsClient
-                events={events || []}
+                events={events}
+                calendarEvents={calendarEvents} // ★追加: 渡す
                 teams={[]}
                 isTeamContext={true}
             />
 
             <PaginationControls
-                hasNextPage={(count || 0) > page * per_page}
+                hasNextPage={count > page * per_page}
                 hasPrevPage={page > 1}
-                totalCount={count || 0}
+                totalCount={count}
             />
         </div>
     );

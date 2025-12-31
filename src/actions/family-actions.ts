@@ -19,7 +19,7 @@ async function ensureFamilyExists(supabase: any, userId: string) {
     return family.id;
 }
 
-// フォームから直接呼ばれる用（戻り値 void）
+// フォームから直接呼ばれる用
 export async function createFamilyAction(_formData: FormData): Promise<void> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -55,6 +55,40 @@ export async function claimMemberAction(formData: FormData): Promise<{ success?:
 
 export async function updateAttendance(eventId: string, memberId: string, status: string, note?: string): Promise<void> {
     const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) throw new Error("Unauthorized");
+
+    // 1. 権限チェック
+    // A. そのメンバーの親であるか？
+    const { data: member } = await supabase.from("members").select("family_id, team_id").eq("id", memberId).single();
+    if (!member) throw new Error("メンバーが見つかりません");
+
+    const { data: isParent } = await supabase.from("family_users")
+        .select("id")
+        .eq("user_id", user.id)
+        .eq("family_id", member.family_id)
+        .single();
+
+    // B. そのチームのスタッフ(Coach以上)であるか？
+    let isStaff = false;
+    if (!isParent) {
+        const { data: team } = await supabase.from("teams").select("owner_id").eq("id", member.team_id).single();
+        if (team?.owner_id === user.id) {
+            isStaff = true;
+        } else {
+            const { data: admin } = await supabase.from("team_admins")
+                .select("role")
+                .eq("team_id", member.team_id)
+                .eq("user_id", user.id)
+                .single();
+            // Coach以上ならOK
+            if (admin && ['admin', 'manager', 'coach'].includes(admin.role)) isStaff = true;
+        }
+    }
+
+    if (!isParent && !isStaff) throw new Error("権限がありません");
+
+    // 2. 更新実行
     const updateData: any = {
         event_id: eventId,
         member_id: memberId,
@@ -70,7 +104,6 @@ export async function updateAttendance(eventId: string, memberId: string, status
     revalidatePath(`/events/${eventId}`);
 }
 
-// フォームから呼ばれる用（戻り値 void）
 export async function updateFamilyNameAction(formData: FormData): Promise<void> {
     const supabase = await createClient();
     const name = formData.get("name") as string;
@@ -82,7 +115,10 @@ export async function updateFamilyNameAction(formData: FormData): Promise<void> 
 export async function createInviteLink(familyId: string): Promise<string> {
     const supabase = await createClient();
     const token = crypto.randomUUID();
-    const { error } = await supabase.from("family_invitations").insert({ family_id: familyId, token: token });
+    // 24時間有効
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+
+    const { error } = await supabase.from("family_invitations").insert({ family_id: familyId, token: token, expires_at: expiresAt });
     if (error) throw new Error("招待リンクの生成に失敗しました");
     return token;
 }
@@ -95,10 +131,70 @@ export async function joinFamily(token: string): Promise<{ success: boolean; mes
     const { data: invite } = await supabase.from("family_invitations").select("*").eq("token", token).gt("expires_at", new Date().toISOString()).is("used_at", null).single();
     if (!invite) return { success: false, message: "招待リンクが無効です。" };
 
+    // 現在の所属を確認
+    const { data: currentLink } = await supabase.from("family_users").select("family_id").eq("user_id", user.id).single();
+
+    if (currentLink) {
+        if (currentLink.family_id === invite.family_id) {
+            return { success: false, message: "既にこの家族グループに参加しています。" };
+        }
+
+        // 別の家族グループにいる場合 -> 統合プロセス
+        try {
+            // 1. 旧グループのオーナー権限確認
+            const { data: oldFamily } = await supabase.from("families").select("owner_id").eq("id", currentLink.family_id).single();
+            const isOldOwner = oldFamily?.owner_id === user.id;
+
+            // 2. 子供（メンバー）を新グループに移動
+            await supabase.from("members").update({ family_id: invite.family_id }).eq("family_id", currentLink.family_id);
+
+            // 3. 旧グループから脱退
+            await supabase.from("family_users").delete().eq("user_id", user.id).eq("family_id", currentLink.family_id);
+
+            // 4. 旧グループが自分一人の所有物だったなら、空になったグループを削除
+            if (isOldOwner) {
+                const { count } = await supabase.from("family_users").select("*", { count: 'exact', head: true }).eq("family_id", currentLink.family_id);
+                if (count === 0) {
+                    await supabase.from("families").delete().eq("id", currentLink.family_id);
+                }
+            }
+        } catch (e) {
+            console.error("Family merge error:", e);
+            return { success: false, message: "家族グループの統合に失敗しました。" };
+        }
+    }
+
+    // 新グループに参加
     const { error } = await supabase.from("family_users").insert({ family_id: invite.family_id, user_id: user.id });
     if (error) return { success: false, message: "既に参加しているか、エラーが発生しました。" };
 
     await supabase.from("family_invitations").update({ used_at: new Date().toISOString() }).eq("id", invite.id);
     revalidatePath("/");
     return { success: true };
+}
+
+export async function deleteFamilyAction(familyId: string): Promise<{ success?: boolean; error?: string }> {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return { error: "ログインしてください" };
+
+    // オーナー権限チェック
+    const { data: family } = await supabase.from("families").select("owner_id").eq("id", familyId).single();
+    if (family?.owner_id !== user.id) return { error: "削除権限がありません（オーナーのみ削除可能です）" };
+
+    try {
+        // 関連データの削除
+        await supabase.from("family_invitations").delete().eq("family_id", familyId);
+        // メンバーを削除すると、それに紐づくAttendanceも消える想定(Cascade)だが念のためメンバー削除
+        await supabase.from("members").delete().eq("family_id", familyId);
+        await supabase.from("family_users").delete().eq("family_id", familyId);
+
+        const { error } = await supabase.from("families").delete().eq("id", familyId);
+        if (error) throw error;
+
+        revalidatePath("/");
+        return { success: true };
+    } catch (e: any) {
+        return { error: "削除に失敗しました: " + e.message };
+    }
 }

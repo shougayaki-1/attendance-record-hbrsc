@@ -11,10 +11,10 @@ import {
     LayoutDashboard, Calendar, Bell, Settings,
     LogOut, PlusCircle, Shield, User
 } from "lucide-react";
-// ★修正: インポートパスを変更
 import { signOut } from "@/actions/auth-actions";
 import { GlobalCreateEventDialog } from "./global-create-event-dialog";
 import { GlobalCreateInfoDialog } from "./global-create-info-dialog";
+import { PushNotificationManager } from "./push-notification-manager";
 
 type UserPermissions = {
     isFamily: boolean;
@@ -33,6 +33,9 @@ type GlobalData = {
     eventTemplates: any[];
     locationTemplates: any[];
     descTemplates: any[];
+    announcementTemplates: any[];
+    userAvatarUrl?: string | null;
+    userName?: string | null; // ★追加
 };
 
 type Props = {
@@ -75,8 +78,6 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
     const pathname = usePathname();
     const isActive = (path: string) => pathname === path || pathname.startsWith(path + "/");
 
-    // Manager以上の権限を持つチームを抽出
-    // ※ globalData.userRolesMap が渡されていない場合は空配列になる安全策を追加
     const manageableTeams = teams.filter((t: any) => {
         const roleMap = (globalData as any).userRolesMap || {};
         const role = roleMap[t.id];
@@ -98,7 +99,6 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
 
             <ScrollArea className="flex-1 py-6">
                 <div className="px-4 space-y-8">
-                    {/* 作成ボタン群: Manager以上のチームがある場合のみ表示 */}
                     {canCreate && (
                         <div className="space-y-3">
                             <GlobalCreateEventDialog
@@ -109,6 +109,7 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                             />
                             <GlobalCreateInfoDialog
                                 teams={manageableTeams}
+                                announcementTemplates={globalData.announcementTemplates}
                             />
                         </div>
                     )}
@@ -126,6 +127,9 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                             {permissions.isFamily && (
                                 <NavItem href="/family/settings" icon={Settings} label="Family Settings" isActive={isActive("/family/settings")} onClick={onNavClick} />
                             )}
+                        </div>
+                        <div className="mt-4 px-2">
+                            <PushNotificationManager />
                         </div>
                     </div>
 
@@ -188,12 +192,17 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
 
             <div className="p-4 border-t bg-slate-50/50">
                 <div className="flex items-center gap-3 mb-3 px-2">
-                    <div className="h-8 w-8 rounded-full bg-primary flex items-center justify-center text-xs font-bold text-white shadow-md">
-                        {email[0]?.toUpperCase()}
-                    </div>
+                    <Avatar className="h-8 w-8 border border-white shadow-md">
+                        <AvatarImage src={globalData.userAvatarUrl || ""} className="object-cover" />
+                        <AvatarFallback className="bg-primary text-white text-xs font-bold">
+                            {email[0]?.toUpperCase()}
+                        </AvatarFallback>
+                    </Avatar>
+
                     <div className="flex-1 overflow-hidden">
+                        {/* ★修正: 名前があれば名前、なければメールアドレスを表示 */}
                         <p className="truncate text-xs font-bold text-text-main">
-                            {email}
+                            {globalData.userName || email}
                         </p>
                         <div className="flex items-center gap-1 text-[10px] text-text-sub">
                             <Shield className="h-3 w-3" />

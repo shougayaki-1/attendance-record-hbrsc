@@ -4,8 +4,14 @@ import { createClient } from "@/utils/supabase/server";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 
-// ベースURLの取得 (環境変数優先、なければlocalhost)
-const BASE_URL = process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000';
+// ベースURLの取得ロジックを強化 (Vercel環境とカスタム環境変数を考慮)
+const getBaseUrl = () => {
+    if (process.env.NEXT_PUBLIC_BASE_URL) return process.env.NEXT_PUBLIC_BASE_URL;
+    if (process.env.VERCEL_URL) return `https://${process.env.VERCEL_URL}`;
+    return 'http://localhost:3000';
+};
+
+const BASE_URL = getBaseUrl();
 
 // --- Googleログイン ---
 export async function loginWithGoogle() {
@@ -44,7 +50,7 @@ export async function login(formData: FormData) {
     }
 
     revalidatePath("/", "layout");
-    redirect("/");
+    return { success: true };
 }
 
 // --- 新規登録 ---
@@ -65,8 +71,7 @@ export async function signup(formData: FormData) {
         return { error: error.message };
     }
 
-    revalidatePath("/", "layout");
-    redirect("/");
+    return { success: true };
 }
 
 // --- ログアウト ---
@@ -103,7 +108,7 @@ export async function updatePassword(formData: FormData) {
     }
 
     revalidatePath("/", "layout");
-    redirect("/");
+    return { success: true };
 }
 
 // --- メールアドレス変更 ---
@@ -111,15 +116,14 @@ export async function updateEmail(formData: FormData) {
     const supabase = await createClient();
     const email = formData.get("email") as string;
 
-    // ★修正: updateUserの第2引数にoptionsを渡す
     const { error } = await supabase.auth.updateUser(
         { email },
         { emailRedirectTo: `${BASE_URL}/profile` }
     );
 
     if (error) {
-        throw new Error(error.message);
+        return { error: error.message };
     }
 
-    revalidatePath("/profile");
+    return { success: true };
 }

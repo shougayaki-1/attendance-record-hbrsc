@@ -4,9 +4,9 @@ import { useState } from "react";
 import { updateAttendance } from "@/actions/family-actions";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Input } from "@/components/ui/input";
-import { CheckCircle2, XCircle, HelpCircle } from "lucide-react";
+import { CheckCircle2, XCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { toast } from "sonner"; // ★追加
+import { toast } from "sonner";
 
 type Props = {
     eventId: string;
@@ -21,20 +21,16 @@ export function AttendanceToggle({ eventId, memberId, initialStatus, initialNote
     const [isPending, setIsPending] = useState(false);
 
     async function handleValueChange(value: string) {
-        // 同じ値をタップした場合は解除しない（UXによるが、誤操作防止のためそのままにするか、undecidedにするか）
-        // ここでは「トグル」ではなく「選択」として扱うため、空なら処理しない
-        if (!value) return;
+        if (!value || value === status) return;
 
-        // 状態が変わった時のみ処理
-        if (value === status) return;
-
+        const prevStatus = status;
         setStatus(value);
         setIsPending(true);
         try {
             await updateAttendance(eventId, memberId, value, note);
             toast.success(value === "present" ? "出席で登録しました" : "欠席で登録しました");
         } catch (error) {
-            setStatus(initialStatus); // 元に戻す
+            setStatus(prevStatus);
             toast.error("更新に失敗しました");
         } finally {
             setIsPending(false);
@@ -47,25 +43,25 @@ export function AttendanceToggle({ eventId, memberId, initialStatus, initialNote
             await updateAttendance(eventId, memberId, status, note);
             toast.success("備考を保存しました");
         } catch (error) {
-            console.error("Note save failed");
+            toast.error("保存に失敗しました");
         }
     }
 
     return (
-        <div className="w-full space-y-3">
+        <div className="w-full space-y-3 bg-white p-1 rounded-xl">
             <ToggleGroup
                 type="single"
                 value={status}
                 onValueChange={handleValueChange}
                 disabled={isPending}
-                className="w-full grid grid-cols-2 gap-3" // gapを広げる
+                className="w-full grid grid-cols-2 gap-3"
             >
                 <ToggleGroupItem
                     value="present"
                     className={cn(
-                        "h-12 justify-center gap-2 border-2 transition-all rounded-xl", // 高さ確保、角丸
+                        "h-12 justify-center gap-2 border-2 transition-all rounded-xl bg-white",
                         "data-[state=on]:bg-green-600 data-[state=on]:text-white data-[state=on]:border-green-600 data-[state=on]:shadow-md",
-                        "hover:bg-green-50 hover:text-green-700 hover:border-green-200 bg-white border-slate-100"
+                        "hover:bg-green-50 hover:text-green-700 border-slate-100"
                     )}
                 >
                     <CheckCircle2 className="h-5 w-5" />
@@ -75,9 +71,9 @@ export function AttendanceToggle({ eventId, memberId, initialStatus, initialNote
                 <ToggleGroupItem
                     value="absent"
                     className={cn(
-                        "h-12 justify-center gap-2 border-2 transition-all rounded-xl",
+                        "h-12 justify-center gap-2 border-2 transition-all rounded-xl bg-white",
                         "data-[state=on]:bg-red-500 data-[state=on]:text-white data-[state=on]:border-red-500 data-[state=on]:shadow-md",
-                        "hover:bg-red-50 hover:text-red-700 hover:border-red-200 bg-white border-slate-100"
+                        "hover:bg-red-50 hover:text-red-700 border-slate-100"
                     )}
                 >
                     <XCircle className="h-5 w-5" />
@@ -86,7 +82,7 @@ export function AttendanceToggle({ eventId, memberId, initialStatus, initialNote
             </ToggleGroup>
 
             <Input
-                placeholder="備考 (遅刻・早退・理由など)"
+                placeholder="備考 (遅刻・理由など)"
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 onBlur={handleNoteBlur}

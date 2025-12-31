@@ -5,11 +5,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import { updateFamilyNameAction, createFamilyAction } from "@/actions/family-actions";
+import { updateFamilyNameAction, createFamilyAction, deleteFamilyAction } from "@/actions/family-actions";
 import { InviteButton } from "./invite-button";
 import { ClaimMemberDialog } from "@/app/family/claim-dialog";
-import { AddMemberDirectDialog } from "@/components/add-member-direct-dialog";
-import { Users, Smile, Home } from "lucide-react";
+// AddMemberDirectDialog は削除
+import { Users, Smile, Home, Trash2 } from "lucide-react";
 import { DeleteAccountSection } from "./delete-account-section";
 
 export default async function FamilySettingsPage() {
@@ -17,7 +17,7 @@ export default async function FamilySettingsPage() {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) redirect("/login");
 
-    const { data: familyUser } = await supabase.from("family_users").select("family_id, families(id, name)").eq("user_id", user.id).single();
+    const { data: familyUser } = await supabase.from("family_users").select("family_id, families(id, name, owner_id)").eq("user_id", user.id).single();
 
     if (!familyUser) {
         return (
@@ -49,9 +49,11 @@ export default async function FamilySettingsPage() {
     }
 
     const family = familyUser.families as any;
+    const isOwner = family.owner_id === user.id;
     const { data: members } = await supabase.from("family_users").select("user_id").eq("family_id", family.id);
     const { data: children } = await supabase.from("members").select("id, name, teams(name)").eq("family_id", family.id);
-    const { data: teams } = await supabase.from("teams").select("id, name");
+
+    // teamsの取得も不要になったため削除
 
     return (
         <div className="max-w-2xl mx-auto space-y-8 pb-20 p-4 md:p-8 text-left">
@@ -87,7 +89,7 @@ export default async function FamilySettingsPage() {
                         <div className="p-2 bg-green-50 rounded-lg text-green-600"><Smile className="h-5 w-5" /></div>
                         <CardTitle className="text-lg text-slate-800">子供の連携</CardTitle>
                     </div>
-                    <CardDescription>チームから発行されたコードを入力するか、新しく登録してください。</CardDescription>
+                    <CardDescription>チームから発行されたコードを入力して、お子様と連携してください。</CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
                     {children && children.length > 0 ? (
@@ -106,9 +108,10 @@ export default async function FamilySettingsPage() {
                             まだ連携されているお子様はいません。
                         </div>
                     )}
-                    <div className="grid grid-cols-2 gap-3 pt-2">
+
+                    {/* 直接登録ボタンを削除し、連携のみにする */}
+                    <div className="pt-2">
                         <ClaimMemberDialog />
-                        <AddMemberDirectDialog teams={teams || []} familyId={family.id} />
                     </div>
                 </CardContent>
             </Card>
@@ -129,6 +132,30 @@ export default async function FamilySettingsPage() {
                     <InviteButton familyId={family.id} />
                 </CardContent>
             </Card>
+
+            {/* 4. 家族グループの削除 (Ownerのみ) */}
+            {isOwner && (
+                <Card className="border border-red-100 bg-white rounded-2xl shadow-none">
+                    <CardHeader>
+                        <CardTitle className="text-lg text-red-600 flex items-center gap-2">
+                            <Trash2 className="h-5 w-5" /> 家族グループの削除
+                        </CardTitle>
+                        <CardDescription>
+                            家族グループを解散します。紐づいている子供のデータも削除されます。
+                        </CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                        <form action={async () => {
+                            "use server";
+                            await deleteFamilyAction(family.id);
+                        }}>
+                            <Button type="submit" variant="outline" className="w-full text-red-600 border-red-200 hover:bg-red-50 font-bold rounded-xl">
+                                グループを削除する
+                            </Button>
+                        </form>
+                    </CardContent>
+                </Card>
+            )}
 
             <DeleteAccountSection />
         </div>

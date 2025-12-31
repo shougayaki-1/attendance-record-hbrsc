@@ -5,11 +5,12 @@ import { login, signup, loginWithGoogle, forgotPassword } from "@/actions/auth-a
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { Loader2, Eye, EyeOff } from "lucide-react";
 import { useRouter } from "next/navigation";
+import Link from "next/link"; // ★追加
 
 export default function LoginPage() {
     const router = useRouter();
@@ -45,7 +46,7 @@ export default function LoginPage() {
     };
 
     return (
-        <div className="flex min-h-screen items-center justify-center bg-[#F8F9FA] px-4">
+        <div className="flex min-h-screen items-center justify-center bg-[#F8F9FA] px-4 py-8">
             <Card className="w-full max-w-md border-0 shadow-soft rounded-2xl">
                 <CardHeader className="space-y-1 text-center">
                     <CardTitle className="text-2xl font-poppins font-extrabold text-primary">Attendance</CardTitle>
@@ -142,6 +143,12 @@ export default function LoginPage() {
                                 </Button>
                             </div>
                         </form>
+                    </div>
+
+                    <div className="mt-6 text-center text-[10px] text-slate-400 flex gap-4 justify-center border-t pt-4">
+                        <Link href="/terms" className="hover:text-primary hover:underline">利用規約</Link>
+                        <span>|</span>
+                        <Link href="/privacy" className="hover:text-primary hover:underline">プライバシーポリシー</Link>
                     </div>
                 </CardContent>
             </Card>

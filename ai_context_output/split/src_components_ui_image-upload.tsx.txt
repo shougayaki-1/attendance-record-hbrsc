@@ -1,0 +1,161 @@
+"use client";
+
+import { useState, useRef } from "react";
+import { createClient } from "@/utils/supabase/client";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Button } from "@/components/ui/button";
+import { Loader2, Upload, X } from "lucide-react";
+import { toast } from "sonner";
+
+type Props = {
+    currentUrl?: string | null;
+    onUploadComplete: (url: string) => void;
+    folder?: "teams" | "members";
+};
+
+export function ImageUpload({ currentUrl, onUploadComplete, folder = "teams" }: Props) {
+    const [uploading, setUploading] = useState(false);
+    const [previewUrl, setPreviewUrl] = useState<string | null>(currentUrl || null);
+    const fileInputRef = useRef<HTMLInputElement>(null);
+    const supabase = createClient();
+
+    // URLからストレージ内のパス（フォルダ名/ファイル名）を抽出するヘルパー
+    const getPathFromUrl = (url: string) => {
+        // 例: .../storage/v1/object/public/images/teams/123.png -> teams/123.png
+        const parts = url.split("/images/");
+        return parts.length > 1 ? parts[1] : null;
+    };
+
+    const deleteOldImage = async (url: string) => {
+        const path = getPathFromUrl(url);
+        if (path) {
+            await supabase.storage.from("images").remove([path]);
+        }
+    };
+
+    const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+        try {
+            const file = event.target.files?.[0];
+            if (!file) return;
+
+            // 5MB制限チェック
+            if (file.size > 5 * 1024 * 1024) {
+                toast.error("ファイルサイズが大きすぎます（5MBまで）");
+                return;
+            }
+
+            setUploading(true);
+
+            // 1. 新しいファイル名の生成
+            const fileExt = file.name.split('.').pop();
+            const fileName = `${folder}/${Date.now()}-${Math.random().toString(36).substring(2, 7)}.${fileExt}`;
+
+            // 2. アップロード
+            const { error: uploadError } = await supabase.storage
+                .from('images')
+                .upload(fileName, file);
+
+            if (uploadError) throw uploadError;
+
+            // 3. 公開URLの取得
+            const { data } = supabase.storage
+                .from('images')
+                .getPublicUrl(fileName);
+
+            const newUrl = data.publicUrl;
+
+            // 4. 古い画像があれば削除 (クリーンアップ)
+            if (currentUrl) {
+                await deleteOldImage(currentUrl);
+            }
+
+            // 5. 完了通知
+            setPreviewUrl(newUrl);
+            onUploadComplete(newUrl);
+            toast.success("画像をアップロードしました");
+
+        } catch (error: any) {
+            console.error(error);
+            toast.error("アップロードに失敗しました");
+        } finally {
+            setUploading(false);
+        }
+    };
+
+    const handleRemove = async () => {
+        if (!previewUrl) return;
+
+        setUploading(true);
+        try {
+            // ストレージから削除
+            await deleteOldImage(previewUrl);
+
+            setPreviewUrl(null);
+            onUploadComplete("");
+            if (fileInputRef.current) fileInputRef.current.value = "";
+            toast.success("画像を削除しました");
+        } catch (error) {
+            toast.error("削除に失敗しました");
+        } finally {
+            setUploading(false);
+        }
+    };
+
+    return (
+        <div className="flex items-center gap-5 text-left">
+            <div className="relative group">
+                <Avatar className="h-20 w-20 border-2 border-slate-100 shadow-sm overflow-hidden bg-slate-50">
+                    <AvatarImage src={previewUrl || ""} className="object-cover" />
+                    <AvatarFallback className="bg-slate-100 text-slate-400">
+                        <Upload className="h-7 w-7" />
+                    </AvatarFallback>
+                </Avatar>
+                {uploading && (
+                    <div className="absolute inset-0 bg-white/60 flex items-center justify-center rounded-full">
+                        <Loader2 className="h-6 w-6 animate-spin text-primary" />
+                    </div>
+                )}
+            </div>
+
+            <div className="space-y-2">
+                <div className="flex gap-2">
+                    <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={uploading}
+                        onClick={() => fileInputRef.current?.click()}
+                        className="rounded-xl font-bold h-9 border-slate-200"
+                    >
+                        {previewUrl ? "画像を変更" : "アップロード"}
+                    </Button>
+
+                    {previewUrl && !uploading && (
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            onClick={handleRemove}
+                            className="text-red-400 hover:text-red-600 hover:bg-red-50 h-9 w-9 rounded-xl"
+                        >
+                            <X className="h-5 w-5" />
+                        </Button>
+                    )}
+                </div>
+                <p className="text-[10px] text-slate-400 leading-tight">
+                    正方形の画像が推奨されます。<br />
+                    古い画像は自動的に削除されます。
+                </p>
+
+                <input
+                    type="file"
+                    ref={fileInputRef}
+                    className="hidden"
+                    accept="image/*"
+                    onChange={handleFileChange}
+                    disabled={uploading}
+                />
+            </div>
+        </div>
+    );
+}

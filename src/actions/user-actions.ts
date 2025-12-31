@@ -17,6 +17,17 @@ export async function deleteAccount() {
     const { count: ownedFamilies } = await supabase.from("families").select("*", { count: 'exact', head: true }).eq("owner_id", user.id);
     if (ownedFamilies && ownedFamilies > 0) throw new Error("あなたは家族グループの管理者です。退会する前に家族設定からグループを削除してください。");
 
+    // ★追加: アバター画像のクリーンアップ
+    const { data: profile } = await supabase.from("profiles").select("avatar_url").eq("id", user.id).single();
+    if (profile?.avatar_url) {
+        // パスを抽出 (例: .../images/members/xxx.png -> members/xxx.png)
+        // Storageのバケット構成によっては 'members' フォルダなどに入っている
+        const path = profile.avatar_url.split("/images/")[1];
+        if (path) {
+            await supabase.storage.from("images").remove([path]);
+        }
+    }
+
     // 削除実行 (Service Role)
     const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;

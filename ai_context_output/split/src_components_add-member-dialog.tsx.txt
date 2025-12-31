@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { addMember } from "@/actions/member-actions"; // ★新しいアクションパス
+import { addMember } from "@/actions/member-actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DEFAULT_GRADE_CONFIG } from "@/lib/grade-logic";
 import { UserPlus, Loader2 } from "lucide-react";
+import { toast } from "sonner";
 
 export function AddMemberDialog({ teamId, category }: { teamId: string; category: "school" | "general" }) {
     const [open, setOpen] = useState(false);
@@ -16,12 +17,14 @@ export function AddMemberDialog({ teamId, category }: { teamId: string; category
 
     async function handleSubmit(formData: FormData) {
         setIsSubmitting(true);
-        try {
-            await addMember(formData);
+        const res = await addMember(formData);
+
+        if (res && 'error' in res) {
+            toast.error(res.error as string);
+            setIsSubmitting(false);
+        } else {
+            toast.success("メンバーを登録しました");
             setOpen(false);
-        } catch {
-            alert("エラーが発生しました");
-        } finally {
             setIsSubmitting(false);
         }
     }
@@ -30,35 +33,33 @@ export function AddMemberDialog({ teamId, category }: { teamId: string; category
         <Dialog open={open} onOpenChange={setOpen}>
             <DialogTrigger asChild>
                 <Button size="sm" className="rounded-xl font-bold bg-primary hover:bg-primary/90 shadow-soft">
-                    <UserPlus className="mr-2 h-4 w-4" />
-                    メンバー追加
+                    <UserPlus className="mr-2 h-4 w-4" /> メンバー追加
                 </Button>
             </DialogTrigger>
             <DialogContent className="sm:max-w-[425px]">
-                <DialogHeader>
+                <DialogHeader className="text-left">
                     <DialogTitle className="text-xl text-primary flex items-center gap-2">
                         <div className="p-2 bg-primary/10 rounded-lg"><UserPlus className="h-5 w-5" /></div>
                         メンバー登録
                     </DialogTitle>
                     <DialogDescription>
-                        選手の名前と誕生月を入力してください。<br />
-                        登録後に「連携コード」が発行されます。
+                        選手の名前と誕生月を入力してください。登録後に連携コードが発行されます。
                     </DialogDescription>
                 </DialogHeader>
 
-                <form action={handleSubmit} className="space-y-4 py-2">
+                <form action={handleSubmit} className="space-y-4 py-2 text-left">
                     <input type="hidden" name="teamId" value={teamId} />
 
                     <div className="space-y-2">
                         <Label htmlFor="name">名前</Label>
-                        <Input id="name" name="name" placeholder="山田 太郎" required className="rounded-xl h-10" />
+                        <Input id="name" name="name" placeholder="山田 太郎" required className="rounded-xl h-11" />
                     </div>
 
                     {category === "school" && (
                         <div className="space-y-2">
                             <Label>学年 (今年度)</Label>
                             <Select name="gradeOffset" required defaultValue="0">
-                                <SelectTrigger className="rounded-xl h-10"><SelectValue /></SelectTrigger>
+                                <SelectTrigger className="rounded-xl h-11"><SelectValue /></SelectTrigger>
                                 <SelectContent>
                                     {DEFAULT_GRADE_CONFIG.map((opt) => (
                                         <SelectItem key={opt.offset} value={opt.offset.toString()}>
@@ -73,7 +74,7 @@ export function AddMemberDialog({ teamId, category }: { teamId: string; category
                     <div className="space-y-2">
                         <Label>誕生月</Label>
                         <Select name="birthMonth" required defaultValue="4">
-                            <SelectTrigger className="rounded-xl h-10"><SelectValue /></SelectTrigger>
+                            <SelectTrigger className="rounded-xl h-11"><SelectValue /></SelectTrigger>
                             <SelectContent>
                                 {Array.from({ length: 12 }, (_, i) => i + 1).map((month) => (
                                     <SelectItem key={month} value={month.toString()}>
@@ -84,10 +85,10 @@ export function AddMemberDialog({ teamId, category }: { teamId: string; category
                         </Select>
                     </div>
 
-                    <DialogFooter className="pt-2">
-                        <Button type="submit" disabled={isSubmitting} className="w-full rounded-xl bg-primary font-bold h-10">
-                            {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                            登録する
+                    <DialogFooter className="pt-4">
+                        <Button type="submit" disabled={isSubmitting} className="w-full rounded-xl bg-primary font-bold h-12 shadow-md">
+                            {isSubmitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                            登録を完了する
                         </Button>
                     </DialogFooter>
                 </form>

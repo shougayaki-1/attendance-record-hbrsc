@@ -21,10 +21,6 @@ export default async function InformationListPage({
         supabase.from("members").select("team_id, teams(id, name), family_users!inner(user_id)").eq("family_users.user_id", user.id)
     ]);
 
-    const manageableTeamIds = adminRoles
-        ?.filter((r: any) => ['owner', 'admin', 'manager'].includes(r.role))
-        .map((r: any) => r.team_id) || [];
-
     const teamsMap = new Map();
     adminRoles?.forEach((t: any) => teamsMap.set(t.teams.id, t.teams));
     familyMembers?.forEach((m: any) => teamsMap.set(m.teams.id, m.teams));
@@ -37,7 +33,6 @@ export default async function InformationListPage({
     if (allTeamIds.length > 0) {
         const start = (page - 1) * per_page;
         const end = start + per_page - 1;
-        const now = new Date().toISOString();
 
         let query = supabase
             .from("announcements")
@@ -46,10 +41,7 @@ export default async function InformationListPage({
             .order("created_at", { ascending: false })
             .range(start, end);
 
-        // 予約投稿のフィルタリング（管理者以外）
-        if (manageableTeamIds.length < allTeamIds.length) {
-            query = query.or(`scheduled_at.lte.${now},scheduled_at.is.null`);
-        }
+        // RLSにより自動的にフィルタリングされるため、アプリ側でのフィルタリングは削除
 
         const { data, count } = await query;
         announcements = data || [];

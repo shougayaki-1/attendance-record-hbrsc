@@ -4,7 +4,7 @@ import { MobileNav } from "./mobile-nav";
 import { MobileCreateFab } from "./mobile-create-fab";
 import { RealtimeTracker } from "./realtime-tracker";
 import { MobileHeader } from "./mobile-header";
-import { Role } from "@/lib/permissions"; // ★追加
+import { Role } from "@/lib/permissions";
 
 export async function AppLayout({ children }: { children: React.ReactNode }) {
     const supabase = await createClient();
@@ -13,30 +13,26 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
     if (!user) return <>{children}</>;
 
     // 1. 各種データの並列取得
-    const [familyRes, adminRes, ownedRes] = await Promise.all([
+    const [familyRes, adminRes, ownedRes, profileRes] = await Promise.all([
         supabase.from("family_users").select("family_id").eq("user_id", user.id).single(),
         supabase.from("team_admins").select("role, team_id").eq("user_id", user.id),
-        supabase.from("teams").select("id").eq("owner_id", user.id)
+        supabase.from("teams").select("id").eq("owner_id", user.id),
+        // ★修正: アバターURLに加えて名前も取得
+        supabase.from("profiles").select("avatar_url, name").eq("id", user.id).single()
     ]);
 
     const familyUser = familyRes.data;
     const adminRoles = adminRes.data || [];
     const ownedTeams = ownedRes.data || [];
+    const userProfile = profileRes.data;
 
-    // ★修正: チームごとのロールをマップ化
+    // チームごとのロールをマップ化
     const userRolesMap = new Map<string, Role>();
-
-    // A. オーナー権限 (最強)
     ownedTeams.forEach((t: any) => userRolesMap.set(t.id, 'owner'));
-
-    // B. 管理者・スタッフ権限 (Ownerでない場合のみセット)
     adminRoles.forEach((r: any) => {
-        if (!userRolesMap.has(r.team_id)) {
-            userRolesMap.set(r.team_id, r.role as Role);
-        }
+        if (!userRolesMap.has(r.team_id)) userRolesMap.set(r.team_id, r.role as Role);
     });
 
-    // C. 一般メンバー権限 (まだロールがないチームのみ)
     let familyTeamIds: string[] = [];
     if (familyUser) {
         const { data: familyMembers } = await supabase.from("members").select("team_id").eq("family_id", familyUser.family_id);
@@ -46,11 +42,7 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
         });
     }
 
-    // 全チームIDリスト
     const allTeamIds = Array.from(userRolesMap.keys());
-
-    // イベント作成などが可能なチームIDリスト (Manager以上)
-    // role: 'owner' | 'admin' | 'manager'
     const manageableTeamIds = Array.from(userRolesMap.entries())
         .filter(([_, role]) => ['owner', 'admin', 'manager'].includes(role))
         .map(([id]) => id);
@@ -58,7 +50,6 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
     // --- 2. データ取得 ---
     const promises: Promise<any>[] = [];
 
-    // A. チーム一覧
     if (allTeamIds.length > 0) {
         promises.push(
             supabase.from("teams")
@@ -70,7 +61,6 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
         promises.push(Promise.resolve({ data: [] }));
     }
 
-    // B. 未読カウント用のお知らせ
     if (allTeamIds.length > 0) {
         promises.push(
             supabase.from("announcements")
@@ -82,7 +72,6 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
         promises.push(Promise.resolve({ data: [] }));
     }
 
-    // C. テンプレート類 (Manager以上のチームのみ)
     if (manageableTeamIds.length > 0) {
         promises.push(supabase.from("event_templates").select("*").in("team_id", manageableTeamIds) as unknown as Promise<any>);
         promises.push(supabase.from("location_templates").select("*").in("team_id", manageableTeamIds) as unknown as Promise<any>);
@@ -99,7 +88,6 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
 
     const myTeams = teamsRes.data || [];
 
-    // 未読計算
     let unreadCount = 0;
     const recentAnnouncements = announcementsRes.data || [];
     if (recentAnnouncements.length > 0) {
@@ -112,18 +100,17 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
         unreadCount = recentAnnouncements.filter((a: any) => !readIds.has(a.id)).length;
     }
 
-    // グローバルデータ構築
     let globalData = {
         teams: myTeams,
         eventTemplates: etRes.data || [],
         locationTemplates: ltRes.data || [],
         descTemplates: dtRes.data || [],
         announcementTemplates: atRes.data || [],
-        // ★追加: ユーザーのロールマップ (ID -> Role)
-        userRolesMap: Object.fromEntries(userRolesMap)
+        userRolesMap: Object.fromEntries(userRolesMap),
+        userAvatarUrl: userProfile?.avatar_url || null,
+        userName: userProfile?.name || null, // ★追加: 名前を渡す
     };
 
-    // UI互換用 (もう詳細なロール制御をするため、これらの単純フラグはあまり使わなくなりますが、念のため残す)
     const permissions = {
         isFamily: !!familyUser,
         isManager: manageableTeamIds.length > 0,
@@ -164,10 +151,8 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
                 globalData={globalData}
             />
 
-            {/* Manager以上のチームが1つでもあればFABを表示 */}
             {manageableTeamIds.length > 0 && (
                 <MobileCreateFab
-                    // Manager以上の権限を持つチームだけに絞って渡す
                     teams={globalData.teams.filter((t: any) => manageableTeamIds.includes(t.id))}
                     eventTemplates={globalData.eventTemplates}
                     locationTemplates={globalData.locationTemplates}

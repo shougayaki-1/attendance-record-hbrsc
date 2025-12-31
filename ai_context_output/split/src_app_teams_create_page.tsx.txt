@@ -1,7 +1,7 @@
-"use client"; // フックを使うためClient Component化
+"use client";
 
 import { useState } from "react";
-import { createTeam } from "@/actions/team-actions"; // actionsの場所注意
+import { createTeam } from "@/actions/team-actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -10,19 +10,23 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import Link from "next/link";
 import { Users, ArrowLeft, Loader2, Plus } from "lucide-react";
 import { toast } from "sonner";
+import { useRouter } from "next/navigation";
 
 export default function CreateTeamPage() {
+    const router = useRouter();
     const [isSubmitting, setIsSubmitting] = useState(false);
 
     const handleSubmit = async (formData: FormData) => {
         setIsSubmitting(true);
-        try {
-            await createTeam(formData);
-            // 成功時はリダイレクトされるためToastは一瞬ですが念のため
-            toast.success("チームを作成しました");
-        } catch (e) {
-            toast.error("作成に失敗しました");
+        const res = await createTeam(formData);
+
+        if (res?.error) {
+            toast.error(res.error);
             setIsSubmitting(false);
+        } else if (res?.success) {
+            toast.success("チームを作成しました");
+            router.push(`/teams/${res.teamId}/dashboard`);
+            router.refresh();
         }
     };
 
