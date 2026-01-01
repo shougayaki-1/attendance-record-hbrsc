@@ -8,12 +8,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
-import { Loader2, User, LogOut, ArrowLeft, Sun, Calendar, Copy, Check, Lock, Mail } from "lucide-react";
+import { Loader2, User, LogOut, ArrowLeft, Sun, Calendar, Copy, Check, Lock, RefreshCw } from "lucide-react"; // RefreshCw追加
 import { toast } from "sonner";
 import { useTheme } from "next-themes";
 import { cn } from "@/lib/utils";
 import { ImageUpload } from "@/components/ui/image-upload";
-import { updateEmail, updatePassword } from "@/actions/auth-actions"; // ★インポート
+import { updateEmail, updatePassword } from "@/actions/auth-actions";
+import { regenerateCalendarToken } from "@/actions/user-actions"; // ★追加
 
 export default function ProfilePage() {
     const router = useRouter();
@@ -24,12 +25,16 @@ export default function ProfilePage() {
     const [saving, setSaving] = useState(false);
     const [isCopied, setIsCopied] = useState(false);
 
+    // ★追加: トークン再生成中のローディング
+    const [isRegenerating, setIsRegenerating] = useState(false);
+
+    const [userId, setUserId] = useState("");
     const [email, setEmail] = useState("");
     const [name, setName] = useState("");
     const [avatarUrl, setAvatarUrl] = useState("");
+    const [currentAvatarUrl, setCurrentAvatarUrl] = useState("");
     const [calendarToken, setCalendarToken] = useState("");
 
-    // セキュリティ設定用
     const [newEmail, setNewEmail] = useState("");
     const [newPassword, setNewPassword] = useState("");
     const [isSecSaving, setIsSecSaving] = useState(false);
@@ -46,6 +51,7 @@ export default function ProfilePage() {
                 router.push("/login");
                 return;
             }
+            setUserId(user.id);
             setEmail(user.email || "");
 
             const { data: profile } = await supabase
@@ -57,10 +63,12 @@ export default function ProfilePage() {
             if (profile) {
                 setName(profile.name || "");
                 setAvatarUrl(profile.avatar_url || "");
+                setCurrentAvatarUrl(profile.avatar_url || "");
 
                 if (profile.calendar_token) {
                     setCalendarToken(profile.calendar_token);
                 } else {
+                    // 初回自動生成
                     const newToken = crypto.randomUUID();
                     await supabase.from("profiles").update({ calendar_token: newToken }).eq("id", user.id);
                     setCalendarToken(newToken);
@@ -82,35 +90,66 @@ export default function ProfilePage() {
         setTimeout(() => setIsCopied(false), 2000);
     };
 
+    // ★追加: トークン再生成ハンドラ
+    const handleRegenerateToken = async () => {
+        if (!confirm("カレンダーURLを再発行しますか？\n古いURLは無効になり、カレンダーアプリでの再設定が必要になります。")) return;
+
+        setIsRegenerating(true);
+        try {
+            const res = await regenerateCalendarToken();
+            setCalendarToken(res.token);
+            toast.success("URLを再発行しました");
+        } catch (e) {
+            toast.error("再発行に失敗しました");
+        } finally {
+            setIsRegenerating(false);
+        }
+    };
+
     const handleUpdateProfile = async () => {
         if (!name.trim()) return toast.error("名前を入力してください");
         setSaving(true);
+
         const { error } = await supabase.from("profiles").update({
             name,
             avatar_url: avatarUrl || null
-        }).eq("id", (await supabase.auth.getUser()).data.user?.id);
+        }).eq("id", userId);
 
-        setSaving(false);
-        if (error) toast.error("更新に失敗しました");
-        else {
-            toast.success("プロフィールを保存しました");
-            router.refresh();
+        if (error) {
+            toast.error("更新に失敗しました");
+            setSaving(false);
+            return;
         }
+
+        if (currentAvatarUrl && currentAvatarUrl !== avatarUrl) {
+            try {
+                const match = currentAvatarUrl.match(/\/images\/(.+)$/);
+                const path = match ? match[1] : null;
+                if (path) {
+                    await supabase.storage.from("images").remove([path]);
+                }
+            } catch (e) {
+                console.error("Failed to clean up old avatar", e);
+            }
+        }
+
+        setCurrentAvatarUrl(avatarUrl);
+        setSaving(false);
+        toast.success("プロフィールを保存しました");
+        router.refresh();
     };
 
     const handleUpdateSecurity = async () => {
         setIsSecSaving(true);
         try {
-            // メールアドレス変更
             if (newEmail && newEmail !== email) {
                 const formData = new FormData();
                 formData.append("email", newEmail);
                 const res = await updateEmail(formData);
                 if (res?.error) toast.error("メール変更エラー: " + res.error);
-                else toast.success("確認メールを送信しました。リンクをクリックして変更を完了してください。");
+                else toast.success("確認メールを送信しました。");
             }
 
-            // パスワード変更
             if (newPassword) {
                 if (newPassword.length < 6) {
                     toast.error("パスワードは6文字以上で入力してください");
@@ -122,11 +161,8 @@ export default function ProfilePage() {
                     else toast.success("パスワードを変更しました");
                 }
             }
-
-            // 入力クリア
             setNewEmail("");
             setNewPassword("");
-
         } catch (e) {
             toast.error("エラーが発生しました");
         } finally {
@@ -152,7 +188,7 @@ export default function ProfilePage() {
                 </CardHeader>
                 <CardContent className="space-y-6">
                     <div className="flex justify-center">
-                        <ImageUpload currentUrl={avatarUrl} onUploadComplete={setAvatarUrl} folder="members" />
+                        <ImageUpload currentUrl={currentAvatarUrl} onUploadComplete={setAvatarUrl} folder="members" />
                     </div>
                     <div className="grid gap-2">
                         <Label>表示名 (氏名)</Label>
@@ -168,7 +204,7 @@ export default function ProfilePage() {
                 </CardFooter>
             </Card>
 
-            {/* 2. セキュリティ設定 (追加) */}
+            {/* 2. セキュリティ設定 */}
             <Card className="border-0 shadow-soft rounded-2xl">
                 <CardHeader>
                     <CardTitle className="text-lg flex items-center gap-2"><Lock className="h-5 w-5 text-primary" /> セキュリティ</CardTitle>
@@ -220,6 +256,10 @@ export default function ProfilePage() {
                                 value={calendarToken ? `${window.location.origin}/api/calendar/${calendarToken}` : "生成中..."}
                                 className="bg-white rounded-xl h-11 font-mono text-[10px]"
                             />
+                            {/* ★修正: 再生成ボタンを追加 */}
+                            <Button size="icon" variant="outline" onClick={handleRegenerateToken} disabled={isRegenerating} className="rounded-xl shrink-0 h-11 w-11 border-slate-200" title="URLを再発行">
+                                <RefreshCw className={cn("h-4 w-4", isRegenerating && "animate-spin")} />
+                            </Button>
                             <Button size="icon" onClick={handleCopyCalendarUrl} disabled={!calendarToken} className="rounded-xl shrink-0 h-11 w-11">
                                 {isCopied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
                             </Button>

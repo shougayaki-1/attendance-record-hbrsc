@@ -5,10 +5,27 @@ import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { AddMemberDialog } from "@/components/add-member-dialog";
 import { getGradeLabel, DEFAULT_GRADE_CONFIG } from "@/lib/grade-logic";
-import { format } from "date-fns";
-import { ja } from "date-fns/locale";
 import { Role, hasRole } from "@/lib/permissions";
 import { CalendarDays, Users as UsersIcon } from "lucide-react";
+
+// JST変換ヘルパー
+const formatJstDate = (dateStr: string) => {
+    const date = new Date(dateStr);
+    const jstMs = date.getTime() + 9 * 60 * 60 * 1000;
+    const jstDate = new Date(jstMs);
+
+    const pad = (n: number) => n.toString().padStart(2, '0');
+    const month = jstDate.getUTCMonth() + 1;
+    const day = jstDate.getUTCDate();
+    const weekMap = ['日', '月', '火', '水', '木', '金', '土'];
+    const week = weekMap[jstDate.getUTCDay()];
+
+    return {
+        md: `${month}/${day}`,
+        week: week,
+        time: `${pad(jstDate.getUTCHours())}:${pad(jstDate.getUTCMinutes())}`
+    };
+};
 
 export default async function TeamDashboardPage({ params }: { params: Promise<{ id: string }> }) {
     const { id } = await params;
@@ -17,9 +34,8 @@ export default async function TeamDashboardPage({ params }: { params: Promise<{ 
 
     const [teamRes, membersRes, eventsRes, adminRes] = await Promise.all([
         supabase.from("teams").select("*").eq("id", id).single(),
-        // ★status='active' を追加
         supabase.from("members").select("*").eq("team_id", id).eq("status", "active").order("graduation_year", { ascending: true }).order("name", { ascending: true }),
-        supabase.from("events").select("*, attendances(status)").eq("team_id", id).gte("start_at", new Date().toISOString()).order("start_at", { ascending: true }).limit(10),
+        supabase.from("events").select("*, attendances(status)").eq("team_id", id).gte("start_at", new Date().toISOString()).order("start_at", { ascending: true }).limit(20), // 多めに取得
         supabase.from("team_admins").select("role").eq("team_id", id).eq("user_id", user?.id).single()
     ]);
 
@@ -36,14 +52,20 @@ export default async function TeamDashboardPage({ params }: { params: Promise<{ 
     const fDay = team.fiscal_year_start_day || 1;
 
     const now = new Date();
-    const events = (eventsRes.data || []).filter((e: any) => {
-        if (hasRole(role, 'manager')) return true;
-        const scheduledDate = e.scheduled_at ? new Date(e.scheduled_at) : new Date(e.created_at);
-        return scheduledDate <= now;
-    });
+    const rawEvents = eventsRes.data || [];
+
+    // ★修正: 予約投稿フィルタリング
+    // 管理権限(Manager以上)がない場合、未来の予約投稿を除外
+    const isManager = hasRole(role, 'manager');
+    const events = rawEvents.filter(e => {
+        if (isManager) return true;
+        if (e.scheduled_at && new Date(e.scheduled_at) > now) return false;
+        return true;
+    }).slice(0, 10); // 表示は10件まで
 
     return (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 pb-24 text-left">
+            {/* Members Card */}
             <Card className="lg:col-span-1 border-0 shadow-soft rounded-3xl overflow-hidden bg-white h-fit">
                 <CardHeader className="flex flex-row items-center justify-between border-b bg-slate-50/50 px-5 py-4">
                     <CardTitle className="text-lg font-bold flex items-center gap-2"><UsersIcon className="h-5 w-5 text-primary" /> Members</CardTitle>
@@ -71,6 +93,7 @@ export default async function TeamDashboardPage({ params }: { params: Promise<{ 
                 </CardContent>
             </Card>
 
+            {/* Events Card */}
             <Card className="lg:col-span-2 border-0 shadow-soft rounded-3xl overflow-hidden bg-white">
                 <CardHeader className="border-b bg-slate-50/50 px-5 py-4">
                     <CardTitle className="text-lg font-bold flex items-center gap-2"><CalendarDays className="h-5 w-5 text-primary" /> Upcoming Events</CardTitle>
@@ -78,24 +101,27 @@ export default async function TeamDashboardPage({ params }: { params: Promise<{ 
                 <CardContent className="p-4 md:p-6">
                     {events.length > 0 ? (
                         <div className="space-y-4">
-                            {events.map((event) => (
-                                <div key={event.id} className="flex gap-4 p-4 border rounded-2xl bg-white hover:border-primary/30 transition-all shadow-sm">
-                                    <div className="w-14 h-14 bg-primary-light rounded-xl flex flex-col items-center justify-center text-primary flex-shrink-0 border border-blue-100">
-                                        <span className="text-sm font-bold leading-none">{format(new Date(event.start_at), "M/d")}</span>
-                                        <span className="text-[10px] font-bold opacity-70">{format(new Date(event.start_at), "E", { locale: ja })}</span>
-                                    </div>
-                                    <div className="flex-1 min-w-0 flex flex-col justify-center">
-                                        <div className="flex items-center gap-2 mb-1">
-                                            <h3 className="font-bold text-slate-800 truncate">{event.title}</h3>
-                                            {new Date(event.scheduled_at) > now && <Badge className="text-[8px] h-4">予約済</Badge>}
+                            {events.map((event) => {
+                                const jst = formatJstDate(event.start_at);
+                                return (
+                                    <div key={event.id} className="flex gap-4 p-4 border rounded-2xl bg-white hover:border-primary/30 transition-all shadow-sm">
+                                        <div className="w-14 h-14 bg-primary-light rounded-xl flex flex-col items-center justify-center text-primary flex-shrink-0 border border-blue-100">
+                                            <span className="text-sm font-bold leading-none">{jst.md}</span>
+                                            <span className="text-[10px] font-bold opacity-70">{jst.week}</span>
                                         </div>
-                                        <div className="text-xs text-slate-400 flex items-center gap-2">
-                                            <span className="flex items-center gap-1 font-bold text-slate-500"><ClockIcon size={12} />{format(new Date(event.start_at), "HH:mm")}</span>
-                                            {event.location && <span className="truncate">📍 {event.location}</span>}
+                                        <div className="flex-1 min-w-0 flex flex-col justify-center">
+                                            <div className="flex items-center gap-2 mb-1">
+                                                <h3 className="font-bold text-slate-800 truncate">{event.title}</h3>
+                                                {event.scheduled_at && new Date(event.scheduled_at) > now && <Badge className="text-[8px] h-4">予約済</Badge>}
+                                            </div>
+                                            <div className="text-xs text-slate-400 flex items-center gap-2">
+                                                <span className="flex items-center gap-1 font-bold text-slate-500"><ClockIcon size={12} />{jst.time}</span>
+                                                {event.location && <span className="truncate">📍 {event.location}</span>}
+                                            </div>
                                         </div>
                                     </div>
-                                </div>
-                            ))}
+                                );
+                            })}
                         </div>
                     ) : (
                         <div className="p-20 text-center text-slate-400 font-bold border-2 border-dashed rounded-[2rem]">予定はありません</div>

@@ -15,15 +15,16 @@ type Props = {
 
 export function ImageUpload({ currentUrl, onUploadComplete, folder = "teams" }: Props) {
     const [uploading, setUploading] = useState(false);
+    // previewUrlは「現在表示すべき画像（元画像 or 新規アップロード画像）」
     const [previewUrl, setPreviewUrl] = useState<string | null>(currentUrl || null);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const supabase = createClient();
 
     // URLからパスを抽出して削除するヘルパー
-    const deleteOldImage = async (url: string) => {
+    const deleteImage = async (url: string) => {
         try {
-            // Supabase Storage URL: .../storage/v1/object/public/images/folder/filename.ext
-            const path = url.split("/images/")[1];
+            const match = url.match(/\/images\/(.+)$/);
+            const path = match ? match[1] : null;
             if (path) {
                 await supabase.storage.from("images").remove([path]);
             }
@@ -59,9 +60,10 @@ export function ImageUpload({ currentUrl, onUploadComplete, folder = "teams" }: 
             const { data } = supabase.storage.from('images').getPublicUrl(fileName);
             const newUrl = data.publicUrl;
 
-            // 4. 古い画像があれば削除
-            if (currentUrl) {
-                await deleteOldImage(currentUrl);
+            // 4. 直前にアップロードした「一時的な画像」があれば削除する
+            // (currentUrl = DB保存済みの画像 は削除しない！保存ボタンが押されるまで維持する)
+            if (previewUrl && previewUrl !== currentUrl) {
+                await deleteImage(previewUrl);
             }
 
             setPreviewUrl(newUrl);
@@ -78,15 +80,25 @@ export function ImageUpload({ currentUrl, onUploadComplete, folder = "teams" }: 
 
     const handleRemove = async () => {
         if (!previewUrl) return;
-        if (!confirm("画像を削除しますか？")) return;
 
+        // 「現在のDB保存画像」を表示中で、それを削除しようとした場合
+        // -> ここでは「プレビュー上の削除」として扱い、空文字を親に渡す。物理削除はしない。
+        if (previewUrl === currentUrl) {
+            if (!confirm("画像を削除しますか？（保存するまで反映されません）")) return;
+            setPreviewUrl(null);
+            onUploadComplete(""); // 空文字送信＝削除指示
+            if (fileInputRef.current) fileInputRef.current.value = "";
+            return;
+        }
+
+        // 「新規アップロードした画像」を削除する場合 -> 物理削除してOK（ゴミになるため）
         setUploading(true);
         try {
-            await deleteOldImage(previewUrl);
+            await deleteImage(previewUrl);
             setPreviewUrl(null);
             onUploadComplete("");
             if (fileInputRef.current) fileInputRef.current.value = "";
-            toast.success("画像を削除しました");
+            toast.success("アップロードを取り消しました");
         } catch (error) {
             toast.error("削除に失敗しました");
         } finally {

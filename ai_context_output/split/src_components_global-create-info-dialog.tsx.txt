@@ -2,16 +2,18 @@
 
 import { useState } from "react";
 import { useParams } from "next/navigation";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from "@/components/ui/dialog"; // ★追加
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Bell } from "lucide-react";
 import { CreateInfoForm } from "@/components/create-info-form";
 
+// ★修正: announcementTemplates を Props に追加
 type Props = {
     teams: any[];
+    announcementTemplates?: any[];
 };
 
-export function GlobalCreateInfoDialog({ teams }: Props) {
+export function GlobalCreateInfoDialog({ teams, announcementTemplates = [] }: Props) {
     const [open, setOpen] = useState(false);
     const params = useParams();
     const contextTeamId = params?.id as string;
@@ -35,7 +37,6 @@ export function GlobalCreateInfoDialog({ teams }: Props) {
                         </div>
                         お知らせを配信
                     </DialogTitle>
-                    {/* ★追加 */}
                     <DialogDescription className="text-sm text-slate-500 pl-1">
                         チームメンバーへのお知らせを作成・配信します。
                     </DialogDescription>
@@ -45,6 +46,7 @@ export function GlobalCreateInfoDialog({ teams }: Props) {
                     key={formKey}
                     teams={teams}
                     defaultTeamId={contextTeamId}
+                    announcementTemplates={announcementTemplates} // ★追加: 渡す
                 />
             </DialogContent>
         </Dialog>

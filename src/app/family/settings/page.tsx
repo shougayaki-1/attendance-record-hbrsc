@@ -5,11 +5,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import { updateFamilyNameAction, createFamilyAction, deleteFamilyAction } from "@/actions/family-actions";
+import { updateFamilyNameAction, createFamilyAction, deleteFamilyAction, unlinkMemberAction } from "@/actions/family-actions"; // ★追加
 import { InviteButton } from "./invite-button";
 import { ClaimMemberDialog } from "@/app/family/claim-dialog";
-// AddMemberDirectDialog は削除
-import { Users, Smile, Home, Trash2 } from "lucide-react";
+import { Users, Smile, Home, Trash2, Unlink } from "lucide-react"; // Unlink追加
 import { DeleteAccountSection } from "./delete-account-section";
 
 export default async function FamilySettingsPage() {
@@ -20,6 +19,7 @@ export default async function FamilySettingsPage() {
     const { data: familyUser } = await supabase.from("family_users").select("family_id, families(id, name, owner_id)").eq("user_id", user.id).single();
 
     if (!familyUser) {
+        // ... (未作成時の表示: 変更なし) ...
         return (
             <div className="max-w-2xl mx-auto space-y-8 pb-20 p-4 md:p-8">
                 <div className="bg-white p-6 rounded-2xl shadow-soft border-0">
@@ -52,8 +52,6 @@ export default async function FamilySettingsPage() {
     const isOwner = family.owner_id === user.id;
     const { data: members } = await supabase.from("family_users").select("user_id").eq("family_id", family.id);
     const { data: children } = await supabase.from("members").select("id, name, teams(name)").eq("family_id", family.id);
-
-    // teamsの取得も不要になったため削除
 
     return (
         <div className="max-w-2xl mx-auto space-y-8 pb-20 p-4 md:p-8 text-left">
@@ -96,10 +94,27 @@ export default async function FamilySettingsPage() {
                         <div className="space-y-2 border border-slate-100 rounded-xl p-3 bg-slate-50/50">
                             {children.map((child: any) => (
                                 <div key={child.id} className="flex justify-between items-center p-3 bg-white rounded-lg shadow-sm border border-slate-100">
-                                    <span className="font-bold text-sm text-slate-700">{child.name}</span>
-                                    <Badge variant="outline" className="bg-slate-50 text-xs font-normal border-slate-200">
-                                        {child.teams?.name}
-                                    </Badge>
+                                    <div className="flex items-center gap-2">
+                                        <span className="font-bold text-sm text-slate-700">{child.name}</span>
+                                        <Badge variant="outline" className="bg-slate-50 text-xs font-normal border-slate-200">
+                                            {child.teams?.name}
+                                        </Badge>
+                                    </div>
+                                    {/* ★追加: 連携解除ボタン */}
+                                    <form action={async () => {
+                                        "use server";
+                                        await unlinkMemberAction(child.id);
+                                    }}>
+                                        <Button
+                                            type="submit"
+                                            variant="ghost"
+                                            size="sm"
+                                            className="h-8 w-8 p-0 text-slate-300 hover:text-red-500 hover:bg-red-50 rounded-full"
+                                            title="連携を解除"
+                                        >
+                                            <Unlink className="h-4 w-4" />
+                                        </Button>
+                                    </form>
                                 </div>
                             ))}
                         </div>
@@ -109,7 +124,6 @@ export default async function FamilySettingsPage() {
                         </div>
                     )}
 
-                    {/* 直接登録ボタンを削除し、連携のみにする */}
                     <div className="pt-2">
                         <ClaimMemberDialog />
                     </div>

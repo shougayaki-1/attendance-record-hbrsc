@@ -1,15 +1,14 @@
 import { createClient } from "@/utils/supabase/server";
 import { SettingsClient } from "./settings-client";
-import { Role, hasRole } from "@/lib/permissions"; // hasRoleを追加
-import { redirect } from "next/navigation"; // redirectを追加
+import { Role, hasRole } from "@/lib/permissions";
+import { redirect } from "next/navigation";
 
 export default async function TeamSettingsPage({ params }: { params: Promise<{ id: string }> }) {
     const { id: teamId } = await params;
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
-    if (!user) redirect("/login"); // ログインチェック
+    if (!user) redirect("/login");
 
-    // チーム情報とスタッフリストを並列取得
     const [teamRes, et, lt, dt, at, adminsRes] = await Promise.all([
         supabase.from("teams").select("*").eq("id", teamId).single(),
         supabase.from("event_templates").select("*").eq("team_id", teamId).order("created_at", { ascending: false }),
@@ -20,9 +19,9 @@ export default async function TeamSettingsPage({ params }: { params: Promise<{ i
     ]);
 
     const team = teamRes.data;
-    if (!team) redirect("/"); // チームがない場合
+    if (!team) redirect("/");
 
-    // 現在のユーザーのロール判定
+    // 権限チェック
     let userRole: Role = 'general';
     if (team.owner_id === user.id) userRole = 'owner';
     else {
@@ -30,7 +29,7 @@ export default async function TeamSettingsPage({ params }: { params: Promise<{ i
         if (myRole) userRole = myRole.role as Role;
     }
 
-    // ★追加: 権限チェック (Admin以上でなければキック)
+    // ★修正: 権限チェック (Admin以上でなければキック)
     if (!hasRole(userRole, 'admin')) {
         redirect(`/teams/${teamId}/dashboard`);
     }

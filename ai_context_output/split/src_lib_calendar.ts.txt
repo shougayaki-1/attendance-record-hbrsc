@@ -8,20 +8,26 @@ type EventData = {
   description: string | null;
 };
 
-// YYYYMMDDTHHmmssZ 形式に変換 (UTC)
-function formatToICSDate(dateStr: string): string {
-  // 単純化のため、JST(UTC+9)前提で "YYYYMMDDTHHmmss" 形式でローカル時刻として渡すのが最も互換性が高い
-  // (多くのカレンダーアプリは端末のタイムゾーンで解釈してくれるため)
-  const date = new Date(dateStr);
-  return format(date, "yyyyMMdd'T'HHmmss");
+// ★修正: UTCの値をそのまま文字列化して末尾にZを付ける (API側と統一)
+function formatToICSDate(isoDateStr: string): string {
+  const date = new Date(isoDateStr);
+
+  const pad = (n: number) => n.toString().padStart(2, '0');
+
+  const year = date.getUTCFullYear();
+  const month = pad(date.getUTCMonth() + 1);
+  const day = pad(date.getUTCDate());
+  const hours = pad(date.getUTCHours());
+  const minutes = pad(date.getUTCMinutes());
+  const seconds = pad(date.getUTCSeconds());
+
+  return `${year}${month}${day}T${hours}${minutes}${seconds}Z`;
 }
 
-// 1. Googleカレンダー追加用URL
 export function getGoogleCalendarUrl(event: EventData): string {
   const start = formatToICSDate(event.start_at);
-  // 終了時間がなければ開始時間の1時間後とする
-  const end = event.end_at 
-    ? formatToICSDate(event.end_at) 
+  const end = event.end_at
+    ? formatToICSDate(event.end_at)
     : formatToICSDate(new Date(new Date(event.start_at).getTime() + 60 * 60 * 1000).toISOString());
 
   const details = event.description || "";
@@ -33,25 +39,24 @@ export function getGoogleCalendarUrl(event: EventData): string {
   url.searchParams.append("dates", `${start}/${end}`);
   url.searchParams.append("details", details);
   url.searchParams.append("location", location);
-  
+
   return url.toString();
 }
 
-// 2. iCal (.ics) ファイルの中身生成
 export function generateICSContent(event: EventData): string {
   const start = formatToICSDate(event.start_at);
-  const end = event.end_at 
-    ? formatToICSDate(event.end_at) 
+  const end = event.end_at
+    ? formatToICSDate(event.end_at)
     : formatToICSDate(new Date(new Date(event.start_at).getTime() + 60 * 60 * 1000).toISOString());
-  
-  const now = formatToICSDate(new Date().toISOString());
 
-  // description内の改行をエスケープ
+  const now = formatToICSDate(new Date().toISOString());
   const description = (event.description || "").replace(/\n/g, "\\n");
 
   return `BEGIN:VCALENDAR
 VERSION:2.0
 PRODID:-//Attendance Record//JP
+CALSCALE:GREGORIAN
+METHOD:PUBLISH
 BEGIN:VEVENT
 UID:${crypto.randomUUID()}
 DTSTAMP:${now}
@@ -64,14 +69,17 @@ END:VEVENT
 END:VCALENDAR`.trim();
 }
 
-// 3. ダウンロード処理 (クライアントサイド用)
 export function downloadICSFile(event: EventData) {
   const content = generateICSContent(event);
   const blob = new Blob([content], { type: "text/calendar;charset=utf-8" });
   const url = window.URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.setAttribute("download", `${event.title}.ics`);
+
+  // ファイル名のサニタイズ
+  const safeTitle = event.title.replace(/[/\\?%*:|"<>]/g, '_');
+  link.setAttribute("download", `${safeTitle}.ics`);
+
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);

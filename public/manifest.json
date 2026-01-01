@@ -1,11 +1,11 @@
 {
     "name": "Attendance Record",
     "short_name": "Attendance",
-    "description": "チームの出欠管理アプリ",
     "start_url": "/",
     "display": "standalone",
     "background_color": "#F8F9FA",
     "theme_color": "#2255CC",
+    "orientation": "portrait",
     "icons": [
         {
             "src": "/icon-192x192.png",

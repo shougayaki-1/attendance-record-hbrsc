@@ -12,12 +12,10 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
 
     if (!user) return <>{children}</>;
 
-    // 1. 各種データの並列取得
     const [familyRes, adminRes, ownedRes, profileRes] = await Promise.all([
         supabase.from("family_users").select("family_id").eq("user_id", user.id).single(),
         supabase.from("team_admins").select("role, team_id").eq("user_id", user.id),
         supabase.from("teams").select("id").eq("owner_id", user.id),
-        // ★修正: アバターURLに加えて名前も取得
         supabase.from("profiles").select("avatar_url, name").eq("id", user.id).single()
     ]);
 
@@ -26,7 +24,6 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
     const ownedTeams = ownedRes.data || [];
     const userProfile = profileRes.data;
 
-    // チームごとのロールをマップ化
     const userRolesMap = new Map<string, Role>();
     ownedTeams.forEach((t: any) => userRolesMap.set(t.id, 'owner'));
     adminRoles.forEach((r: any) => {
@@ -47,7 +44,6 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
         .filter(([_, role]) => ['owner', 'admin', 'manager'].includes(role))
         .map(([id]) => id);
 
-    // --- 2. データ取得 ---
     const promises: Promise<any>[] = [];
 
     if (allTeamIds.length > 0) {
@@ -108,7 +104,7 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
         announcementTemplates: atRes.data || [],
         userRolesMap: Object.fromEntries(userRolesMap),
         userAvatarUrl: userProfile?.avatar_url || null,
-        userName: userProfile?.name || null, // ★追加: 名前を渡す
+        userName: userProfile?.name || null,
     };
 
     const permissions = {
@@ -119,7 +115,8 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
 
     return (
         <div className="flex min-h-screen w-full bg-[#F8F9FA]">
-            <aside className="hidden md:block w-72 border-r bg-white fixed inset-y-0 z-30 shadow-sm">
+            {/* サイドバーの幅を w-80 に拡張 */}
+            <aside className="hidden md:block w-80 border-r bg-white fixed inset-y-0 z-30 shadow-sm">
                 <SidebarContent
                     email={user.email || ""}
                     permissions={permissions}
@@ -129,7 +126,8 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
                 />
             </aside>
 
-            <div className="flex-1 flex flex-col md:pl-72 mb-16 md:mb-0">
+            {/* メインコンテンツの左マージンを md:pl-80 に拡張 */}
+            <div className="flex-1 flex flex-col md:pl-80 mb-16 md:mb-0">
                 <MobileHeader
                     email={user.email || ""}
                     permissions={permissions}

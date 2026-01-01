@@ -1,8 +1,8 @@
 import { createClient } from "@/utils/supabase/server";
 import { MembersGroupsClient } from "./members-groups-client";
 import { DEFAULT_GRADE_CONFIG } from "@/lib/grade-logic";
-import { Role, hasRole } from "@/lib/permissions"; // hasRoleを追加
-import { redirect } from "next/navigation"; // redirectを追加
+import { Role, hasRole } from "@/lib/permissions";
+import { redirect } from "next/navigation";
 
 export default async function MembersPage({ params }: { params: Promise<{ id: string }> }) {
     const { id: teamId } = await params;
@@ -13,8 +13,7 @@ export default async function MembersPage({ params }: { params: Promise<{ id: st
     const { data: team } = await supabase.from("teams").select("*").eq("id", teamId).single();
     if (!team) redirect("/");
 
-    // ★追加: 権限チェック (Admin以上が必要)
-    // まず自分のロールを確認
+    // ★修正: 権限チェック (Admin以上のみアクセス可能)
     let myRole: Role = 'general';
     if (team.owner_id === user.id) {
         myRole = 'owner';

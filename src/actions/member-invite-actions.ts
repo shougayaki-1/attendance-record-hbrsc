@@ -4,7 +4,6 @@ import { createClient } from "@/utils/supabase/server";
 import { revalidatePath } from "next/cache";
 import { calculateGraduationYearFromDob } from "@/lib/grade-logic";
 
-// ヘルパー: 管理者権限チェック (Owner, Admin)
 async function checkAdminRole(supabase: any, teamId: string, userId: string) {
     const { data: team } = await supabase.from("teams").select("owner_id").eq("id", teamId).single();
     if (team?.owner_id === userId) return true;
@@ -20,7 +19,6 @@ export async function createMemberInvite(teamId: string, memberIds: string[], ro
     if (!(await checkAdminRole(supabase, teamId, user.id))) throw new Error("権限がありません");
 
     const token = crypto.randomUUID();
-    // ★修正: 24時間有効
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
 
     const { error } = await supabase.from("member_invitations").insert({
@@ -84,14 +82,28 @@ export async function bulkInsertMembers(teamId: string, rows: CsvMemberData[], o
         for (let i = 0; i < rows.length; i++) {
             const row = rows[i];
             if (row.name && row.birthday) {
-                const gradYear = isSchool ? calculateGraduationYearFromDob(row.birthday, baseAge, fMonth, fDay) : null;
-                const { data: inserted } = await supabase.from("members").insert({
-                    team_id: teamId,
-                    name: row.name,
-                    birth_month: new Date(row.birthday).getMonth() + 1,
-                    graduation_year: gradYear,
-                    claim_code: Math.random().toString(36).substring(2, 8).toUpperCase(),
-                }).select("id").single();
+                // Claim Code Retry
+                let retryCount = 0;
+                let inserted = null;
+                while (retryCount < 3 && !inserted) {
+                    const gradYear = isSchool ? calculateGraduationYearFromDob(row.birthday, baseAge, fMonth, fDay) : null;
+                    const { data, error } = await supabase.from("members").insert({
+                        team_id: teamId,
+                        name: row.name,
+                        birth_month: new Date(row.birthday).getMonth() + 1,
+                        graduation_year: gradYear,
+                        claim_code: Math.random().toString(36).substring(2, 8).toUpperCase(),
+                    }).select("id").single();
+
+                    if (!error && data) {
+                        inserted = data;
+                    } else if (error && error.code === '23505') {
+                        retryCount++;
+                    } else {
+                        console.error(`Row ${i} Insert Error:`, error);
+                        break;
+                    }
+                }
                 if (inserted) insertedMembersMap[i] = inserted.id;
             }
         }
@@ -109,21 +121,25 @@ export async function bulkInsertMembers(teamId: string, rows: CsvMemberData[], o
             }
         });
 
-        // ★修正: 24時間有効
         const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
         const invites = [];
+
         for (const [email, group] of Object.entries(emailGroups)) {
-            const token = crypto.randomUUID();
-            await supabase.from("member_invitations").insert({
-                token, team_id: teamId, target_member_ids: group.memberIds, role: group.role, created_by: user.id, expires_at: expiresAt
-            });
-            invites.push({ email, url: `${origin}/invite/member/${token}`, names: group.names });
+            try {
+                const token = crypto.randomUUID();
+                await supabase.from("member_invitations").insert({
+                    token, team_id: teamId, target_member_ids: group.memberIds, role: group.role, created_by: user.id, expires_at: expiresAt
+                });
+                invites.push({ email, url: `${origin}/invite/member/${token}`, names: group.names });
+            } catch (e) {
+                console.error(`Invite creation failed for ${email}`, e);
+            }
         }
 
         revalidatePath(`/teams/${teamId}/members`);
         return { success: true, invites };
     } catch (e: any) {
         console.error(e);
-        return { success: false, message: "インポートエラーが発生しました" };
+        return { success: false, message: "インポート処理中に予期せぬエラーが発生しました" };
     }
 }

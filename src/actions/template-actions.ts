@@ -115,6 +115,7 @@ export async function deleteDescriptionTemplate(id: string) {
     return error ? { error: "失敗" } : { success: true };
 }
 
+// ★修正: 画像削除ロジックを追加したチーム設定更新
 export async function updateTeamConfig(formData: FormData) {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -132,7 +133,9 @@ export async function updateTeamConfig(formData: FormData) {
     const fiscalMonth = parseInt(formData.get("fiscal_year_start_month") as string) || 4;
     const fiscalDay = parseInt(formData.get("fiscal_year_start_day") as string) || 1;
 
-    // ★修正: event_type_config を保存データに追加
+    // 更新前の情報を取得（古い画像のパスを知るため）
+    const { data: currentTeam } = await supabase.from("teams").select("logo_url").eq("id", teamId).single();
+
     const { error } = await supabase
         .from("teams")
         .update({
@@ -145,6 +148,22 @@ export async function updateTeamConfig(formData: FormData) {
         .eq("id", teamId);
 
     if (error) return { error: "設定の保存に失敗しました" };
+
+    // 古い画像の削除 (URLが変わった場合のみ実行)
+    if (currentTeam?.logo_url && currentTeam.logo_url !== logoUrl) {
+        try {
+            // 正規表現でパスを抽出
+            const match = currentTeam.logo_url.match(/\/images\/(.+)$/);
+            const path = match ? match[1] : null;
+            if (path) {
+                await supabase.storage.from("images").remove([path]);
+            }
+        } catch (e) {
+            console.error("Old logo deletion failed", e);
+            // 画像削除失敗は致命的エラーとしない
+        }
+    }
+
     revalidatePath(`/teams/${teamId}/settings`);
     revalidatePath(`/teams/${teamId}`, 'layout');
     return { success: true };

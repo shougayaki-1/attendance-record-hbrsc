@@ -24,15 +24,19 @@ type Props = {
   };
 };
 
+// ヘルパー: ローカル時刻文字列生成
+const toLocalISOString = (date: Date) => {
+  const pad = (n: number) => n.toString().padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+};
+
 export function EditAnnouncementDialog({ announcement }: Props) {
   const [open, setOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // 予約日時の初期値 (JSTへの配慮はブラウザのdatetime-localがローカル時間で扱うため、ISOから変換して渡すと良いが、
-  // ここでは簡易的に文字列操作で "YYYY-MM-DDTHH:mm" を作るか、空にする)
+  // ★修正: UTC文字列 -> ローカル時間変換
   const initialScheduledAt = announcement.scheduled_at
-    ? new Date(announcement.scheduled_at).toISOString().slice(0, 16) // これだとUTCになるためズレて表示される可能性がある
-    // 正確にはローカル時間に直して渡すべきだが、今回は送信時のUTC変換修正を主とする
+    ? toLocalISOString(new Date(announcement.scheduled_at))
     : "";
 
   const [scheduledAt, setScheduledAt] = useState(initialScheduledAt);
@@ -43,7 +47,7 @@ export function EditAnnouncementDialog({ announcement }: Props) {
     try {
       const formData = new FormData(e.currentTarget);
 
-      // ★修正: 予約日時をISO文字列(UTC)に変換してセット
+      // ★修正: ローカル時間 -> UTC ISO文字列変換
       if (scheduledAt) {
         const date = new Date(scheduledAt);
         formData.set("scheduledAt", date.toISOString());

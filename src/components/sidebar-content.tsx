@@ -35,7 +35,7 @@ type GlobalData = {
     descTemplates: any[];
     announcementTemplates: any[];
     userAvatarUrl?: string | null;
-    userName?: string | null; // ★追加
+    userName?: string | null;
 };
 
 type Props = {
@@ -88,7 +88,8 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
 
     return (
         <div className="flex h-full flex-col bg-white">
-            <div className="flex h-16 items-center px-6 border-b">
+            {/* ヘッダーの余白を px-8 に拡大 */}
+            <div className="flex h-16 items-center px-8 border-b">
                 <Link href="/" className="font-display font-bold text-xl tracking-tight text-primary flex items-center gap-2" onClick={onNavClick}>
                     <div className="w-8 h-8 bg-primary rounded-lg flex items-center justify-center text-white">
                         A
@@ -98,7 +99,8 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
             </div>
 
             <ScrollArea className="flex-1 py-6">
-                <div className="px-4 space-y-8">
+                {/* コンテンツエリアの余白を px-8 に拡大 */}
+                <div className="px-8 space-y-8">
                     {canCreate && (
                         <div className="space-y-3">
                             <GlobalCreateEventDialog
@@ -190,7 +192,8 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                 </div>
             </ScrollArea>
 
-            <div className="p-4 border-t bg-slate-50/50">
+            {/* フッターの余白を調整 */}
+            <div className="p-6 border-t bg-slate-50/50">
                 <div className="flex items-center gap-3 mb-3 px-2">
                     <Avatar className="h-8 w-8 border border-white shadow-md">
                         <AvatarImage src={globalData.userAvatarUrl || ""} className="object-cover" />
@@ -200,7 +203,6 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                     </Avatar>
 
                     <div className="flex-1 overflow-hidden">
-                        {/* ★修正: 名前があれば名前、なければメールアドレスを表示 */}
                         <p className="truncate text-xs font-bold text-text-main">
                             {globalData.userName || email}
                         </p>

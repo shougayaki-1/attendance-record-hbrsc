@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { updateEvent } from "../actions";
+import { updateEvent, deleteEvent } from "../actions";
 import { Button } from "@/components/ui/button";
 import {
     Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter, DialogDescription
@@ -9,7 +9,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Edit, Loader2, CalendarIcon, MapPin, Plus, CalendarClock } from "lucide-react";
+import { Edit, Loader2, CalendarIcon, MapPin, Plus, CalendarClock, Trash2 } from "lucide-react";
 import { format } from "date-fns";
 import { ja } from "date-fns/locale";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -17,28 +17,52 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Calendar } from "@/components/ui/calendar";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import { useRouter } from "next/navigation";
+import { Checkbox } from "@/components/ui/checkbox";
+import { DEFAULT_GRADE_CONFIG, calculateGraduationYear, getCurrentFiscalYear } from "@/lib/grade-logic";
 
 type Props = {
     event: any;
     teamConfig: string[] | null;
     locationTemplates: any[];
     descriptionTemplates: any[];
+    team: {
+        fiscal_year_start_month: number;
+        fiscal_year_start_day: number;
+        grade_config: any[];
+        category: string;
+    };
 };
 
-export function EditEventDialog({ event, teamConfig, locationTemplates, descriptionTemplates }: Props) {
+// ヘルパー: Dateオブジェクトを datetime-local 用の文字列 (YYYY-MM-DDTHH:mm) に変換
+// .toISOString() はUTCになるため使わず、ローカル時間でフォーマットする
+const toLocalISOString = (date: Date) => {
+    const pad = (n: number) => n.toString().padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+};
+
+export function EditEventDialog({ event, teamConfig, locationTemplates, descriptionTemplates, team }: Props) {
+    const router = useRouter();
     const [open, setOpen] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [isDeleting, setIsDeleting] = useState(false);
 
     const startDate = new Date(event.start_at);
     const endDate = event.end_at ? new Date(event.end_at) : null;
 
-    // 予約日時の初期値 (DBに値がなければ空文字)
-    // datetime-local input用にフォーマット変換 (YYYY-MM-DDThh:mm)
+    // ★修正: UTC文字列をDate化し、ローカル時間のフォーマット文字列に変換して初期値とする
     const initialScheduledAt = event.scheduled_at
-        ? new Date(event.scheduled_at).toISOString().slice(0, 16)
+        ? toLocalISOString(new Date(event.scheduled_at))
         : "";
 
     const [date, setDate] = useState<Date | undefined>(startDate);
+
+    const fMonth = team?.fiscal_year_start_month || 4;
+    const fDay = team?.fiscal_year_start_day || 1;
+    const currentFY = getCurrentFiscalYear(fMonth, fDay);
+
+    const initialGradeOffsets = (event.target_grad_years || []).map((gy: number) => (gy - currentFY).toString());
+
     const [formData, setFormData] = useState({
         title: event.title,
         eventType: event.event_type || "練習",
@@ -47,10 +71,12 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
         location: event.location || "",
         locationUrl: event.location_url || "",
         description: event.description || "",
-        scheduledAt: initialScheduledAt, // ★追加
+        scheduledAt: initialScheduledAt,
+        gradeOffsets: initialGradeOffsets as string[],
     });
 
     const eventTypes = teamConfig || ['練習', '試合', 'その他'];
+    const gradeOptions = team?.grade_config || DEFAULT_GRADE_CONFIG;
 
     const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault();
@@ -63,10 +89,11 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
             submitData.set("location", formData.location);
             submitData.set("locationUrl", formData.locationUrl);
             submitData.set("description", formData.description);
-            // ★追加: 予約日時 (空文字なら削除したいが、updateEvent側で処理が必要)
-            // ここでは値をそのまま送ります。サーバー側で null ハンドリングするか、
-            // 「現在時刻」を入れて即時公開にする運用にします。
-            submitData.set("scheduledAt", formData.scheduledAt);
+
+            // ★修正: 入力されたローカル時間をUTCのISO文字列に変換して送信
+            if (formData.scheduledAt) {
+                submitData.set("scheduledAt", new Date(formData.scheduledAt).toISOString());
+            }
 
             if (date) {
                 const startDateTime = new Date(date);
@@ -82,6 +109,8 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                 }
             }
 
+            formData.gradeOffsets.forEach(g => submitData.append("gradeOffsets", g));
+
             await updateEvent(submitData);
             setOpen(false);
             toast.success("イベントを更新しました");
@@ -92,21 +121,36 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
         }
     };
 
+    const handleDelete = async () => {
+        if (!confirm("このイベントを削除しますか？\nこの操作は取り消せません。")) return;
+        setIsDeleting(true);
+        try {
+            await deleteEvent(event.id);
+            setOpen(false);
+            toast.success("イベントを削除しました");
+        } catch (error) {
+            toast.error("削除に失敗しました");
+            setIsDeleting(false);
+        }
+    };
+
     const handleLocationSelect = (locId: string) => {
         const loc = locationTemplates.find(l => l.id === locId);
         if (loc) {
-            setFormData(prev => ({
-                ...prev,
-                location: loc.name,
-                locationUrl: loc.url || ""
-            }));
+            setFormData(prev => ({ ...prev, location: loc.name, locationUrl: loc.url || "" }));
         }
     };
     const handleInsertDesc = (content: string) => {
-        setFormData(prev => ({
-            ...prev,
-            description: prev.description ? `${prev.description}\n${content}` : content
-        }));
+        setFormData(prev => ({ ...prev, description: prev.description ? `${prev.description}\n${content}` : content }));
+    };
+
+    const handleGradeChange = (offset: string, checked: boolean) => {
+        setFormData(prev => {
+            const newOffsets = checked
+                ? [...prev.gradeOffsets, offset]
+                : prev.gradeOffsets.filter(o => o !== offset);
+            return { ...prev, gradeOffsets: newOffsets };
+        });
     };
 
     return (
@@ -123,7 +167,6 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                 </DialogHeader>
 
                 <form onSubmit={handleSubmit} className="space-y-6 py-4">
-
                     <div className="space-y-4">
                         <div className="space-y-2">
                             <Label>日付</Label>
@@ -134,9 +177,7 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                                         {date ? format(date, "yyyy/MM/dd (E)", { locale: ja }) : "日付を選択"}
                                     </Button>
                                 </PopoverTrigger>
-                                <PopoverContent className="w-auto p-0">
-                                    <Calendar mode="single" selected={date} onSelect={setDate} initialFocus />
-                                </PopoverContent>
+                                <PopoverContent className="w-auto p-0"><Calendar mode="single" selected={date} onSelect={setDate} initialFocus /></PopoverContent>
                             </Popover>
                         </div>
                         <div className="flex gap-2">
@@ -155,9 +196,7 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                         <Label>属性</Label>
                         <Select value={formData.eventType} onValueChange={v => setFormData({ ...formData, eventType: v })}>
                             <SelectTrigger className="rounded-xl h-10"><SelectValue /></SelectTrigger>
-                            <SelectContent>
-                                {eventTypes.map((t) => (<SelectItem key={t} value={t}>{t}</SelectItem>))}
-                            </SelectContent>
+                            <SelectContent>{eventTypes.map((t) => (<SelectItem key={t} value={t}>{t}</SelectItem>))}</SelectContent>
                         </Select>
                     </div>
 
@@ -197,7 +236,23 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                         )}
                     </div>
 
-                    {/* ★追加: 予約投稿日時 */}
+                    <div className="space-y-2">
+                        <Label>対象学年（未選択なら全員）</Label>
+                        <div className="grid grid-cols-3 gap-2 p-3 bg-slate-50 rounded-2xl border">
+                            {gradeOptions.map((opt: any) => (
+                                <div key={opt.offset} className="flex items-center gap-2">
+                                    <Checkbox
+                                        id={`edit-g-${opt.offset}`}
+                                        checked={formData.gradeOffsets.includes(opt.offset.toString())}
+                                        onCheckedChange={(c) => handleGradeChange(opt.offset.toString(), !!c)}
+                                        className="rounded-md"
+                                    />
+                                    <Label htmlFor={`edit-g-${opt.offset}`} className="text-xs font-medium cursor-pointer">{opt.label}</Label>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+
                     <div className="space-y-2 pt-2 border-t">
                         <Label className="flex items-center gap-2 text-slate-700"><CalendarClock className="h-4 w-4" /> 予約投稿日時</Label>
                         <Input
@@ -209,8 +264,11 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                         <p className="text-[10px] text-slate-400">設定しない（空欄の）場合は即時公開扱いになります。</p>
                     </div>
 
-                    <DialogFooter>
-                        <Button type="submit" disabled={isSubmitting} className="w-full h-12 rounded-xl bg-primary hover:bg-primary/90 font-bold shadow-soft">
+                    <DialogFooter className="flex items-center justify-between gap-2 sm:justify-between">
+                        <Button type="button" variant="ghost" onClick={handleDelete} disabled={isDeleting || isSubmitting} className="text-red-500 hover:text-red-600 hover:bg-red-50 rounded-xl">
+                            {isDeleting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4 mr-1" />} 削除
+                        </Button>
+                        <Button type="submit" disabled={isSubmitting || isDeleting} className="h-12 rounded-xl bg-primary hover:bg-primary/90 font-bold shadow-soft px-8">
                             {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} 更新する
                         </Button>
                     </DialogFooter>

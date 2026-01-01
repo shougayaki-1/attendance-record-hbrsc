@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { calculateGraduationYear } from "@/lib/grade-logic";
 import { eventSchema } from "@/lib/schemas";
 import { sendNotificationToTeam } from "@/lib/push-notification";
-import { format, addDays, isBefore } from "date-fns";
+import { format, addDays, isBefore, setHours, setMinutes } from "date-fns";
 import { ja } from "date-fns/locale";
 import { z } from "zod";
 
@@ -150,21 +150,30 @@ export async function createRecurringEvents(formData: FormData): Promise<{ succe
     const eventsToInsert = [];
 
     const anchorDate = new Date(anchorDateStr);
-    const hasEnd = !!anchorEndDateStr;
-    const duration = hasEnd ? (new Date(anchorEndDateStr).getTime() - anchorDate.getTime()) : 0;
+    const anchorUTCHours = anchorDate.getUTCHours();
+    const anchorUTCMinutes = anchorDate.getUTCMinutes();
+
+    let duration = 0;
+    if (anchorEndDateStr) {
+        duration = new Date(anchorEndDateStr).getTime() - anchorDate.getTime();
+    }
 
     let currentDate = startDate;
     let loopCount = 0;
 
-    while (currentDate <= endDate && eventsToInsert.length < 50 && loopCount < 365) {
-        if (selectedDays.includes(currentDate.getDay())) {
-            // anchorDateの時刻情報を維持しつつ、日付をcurrentDateに合わせる
-            const newStart = new Date(anchorDate);
-            const diffTime = currentDate.getTime() - startDate.getTime();
-            newStart.setTime(newStart.getTime() + diffTime);
+    while (currentDate <= endDate && eventsToInsert.length < 60 && loopCount < 365) {
+        if (selectedDays.includes(currentDate.getUTCDay())) {
+
+            const newStart = new Date(Date.UTC(
+                currentDate.getUTCFullYear(),
+                currentDate.getUTCMonth(),
+                currentDate.getUTCDate(),
+                anchorUTCHours,
+                anchorUTCMinutes
+            ));
 
             let newEnd = null;
-            if (hasEnd) {
+            if (anchorEndDateStr) {
                 newEnd = new Date(newStart.getTime() + duration);
             }
 
@@ -180,7 +189,7 @@ export async function createRecurringEvents(formData: FormData): Promise<{ succe
                 target_grad_years: targetGradYears,
             });
         }
-        currentDate = addDays(currentDate, 1);
+        currentDate.setUTCDate(currentDate.getUTCDate() + 1);
         loopCount++;
     }
 
@@ -209,7 +218,6 @@ export async function updateEvent(formData: FormData): Promise<{ success?: boole
 
     const eventId = formData.get("id") as string;
 
-    // イベント情報取得
     const { data: currentEvent, error: fetchError } = await supabase.from("events").select("*, teams(name, id)").eq("id", eventId).single();
     if (fetchError || !currentEvent) return { error: "イベントが見つかりません" };
 
@@ -225,13 +233,24 @@ export async function updateEvent(formData: FormData): Promise<{ success?: boole
         start_at: formData.get("startAt") as string,
         end_at: (formData.get("endAt") as string) || null,
         scheduled_at: (formData.get("scheduledAt") as string) || null,
+        target_grad_years: null as number[] | null,
     };
+
+    const gradeOffsets = formData.getAll("gradeOffsets").map(v => parseInt(v as string));
+    if (gradeOffsets.length > 0) {
+        const { data: team } = await supabase.from("teams").select("fiscal_year_start_month, fiscal_year_start_day").eq("id", currentEvent.team_id).single();
+        updates.target_grad_years = gradeOffsets.map(offset => calculateGraduationYear(offset, team?.fiscal_year_start_month || 4, team?.fiscal_year_start_day || 1));
+    }
 
     const { error } = await supabase.from("events").update(updates).eq("id", eventId);
     if (error) return { error: "更新に失敗しました" };
 
-    // 更新通知 (予約投稿でなければ)
-    if (!updates.scheduled_at || new Date(updates.scheduled_at) <= new Date()) {
+    // ★修正: タイトル、日時、場所のいずれかが変更された場合に通知
+    const isTitleChanged = currentEvent.title !== updates.title;
+    const isTimeChanged = currentEvent.start_at !== updates.start_at;
+    const isLocationChanged = currentEvent.location !== updates.location;
+
+    if ((!updates.scheduled_at || new Date(updates.scheduled_at) <= new Date()) && (isTitleChanged || isTimeChanged || isLocationChanged)) {
         const dateStr = formatJst(updates.start_at, "M/d(E) HH:mm");
         await sendNotificationToTeam(currentEvent.team_id, {
             title: `【${(currentEvent.teams as any).name}】予定の変更`,

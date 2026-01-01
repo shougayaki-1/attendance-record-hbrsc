@@ -17,7 +17,16 @@ import { toast } from "sonner";
 
 type Member = { id: string; name: string; graduation_year: number | null; teams: { category: string }; avatar_url?: string | null; };
 type Attendance = { id: string; member_id: string; status: string; is_verified: boolean; note?: string; };
-type Props = { eventId: string; members: Member[]; attendances: Attendance[]; userRole: Role; fMonth: number; fDay: number; };
+
+// ★修正: Propsに fMonth, fDay を追加
+type Props = {
+    eventId: string;
+    members: Member[];
+    attendances: Attendance[];
+    userRole: Role;
+    fMonth: number;
+    fDay: number;
+};
 
 export function AttendanceList({ eventId, members, attendances, userRole, fMonth, fDay }: Props) {
     const [filterStatus, setFilterStatus] = useState("all");
@@ -80,7 +89,10 @@ export function AttendanceList({ eventId, members, attendances, userRole, fMonth
                                             <Avatar className="h-9 w-9 border"><AvatarImage src={m.avatar_url || ""} /><AvatarFallback>{m.name[0]}</AvatarFallback></Avatar>
                                             <div className="flex flex-col">
                                                 <span className="font-bold text-sm text-slate-700">{m.name}</span>
-                                                <span className="text-[10px] text-slate-400 font-bold">{m.teams.category === 'school' ? getGradeLabel(m.graduation_year, undefined, fMonth, fDay) : "一般"}</span>
+                                                <span className="text-[10px] text-slate-400 font-bold">
+                                                    {/* ★修正: チームの年度設定を渡して正しい学年を計算 */}
+                                                    {m.teams.category === 'school' ? getGradeLabel(m.graduation_year, undefined, fMonth, fDay) : "一般"}
+                                                </span>
                                             </div>
                                         </div>
                                     </TableCell>

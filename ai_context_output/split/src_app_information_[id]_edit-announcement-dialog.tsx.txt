@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-// ★修正: 正しいパスに変更 (../actions は削除されたため)
 import { updateAnnouncement } from "@/actions/announcement-actions";
 import { Button } from "@/components/ui/button";
 import {
@@ -25,13 +24,19 @@ type Props = {
   };
 };
 
+// ヘルパー: ローカル時刻文字列生成
+const toLocalISOString = (date: Date) => {
+  const pad = (n: number) => n.toString().padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+};
+
 export function EditAnnouncementDialog({ announcement }: Props) {
   const [open, setOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // 予約日時の初期値
+  // ★修正: UTC文字列 -> ローカル時間変換
   const initialScheduledAt = announcement.scheduled_at
-    ? new Date(announcement.scheduled_at).toISOString().slice(0, 16)
+    ? toLocalISOString(new Date(announcement.scheduled_at))
     : "";
 
   const [scheduledAt, setScheduledAt] = useState(initialScheduledAt);
@@ -41,8 +46,14 @@ export function EditAnnouncementDialog({ announcement }: Props) {
     setIsSubmitting(true);
     try {
       const formData = new FormData(e.currentTarget);
-      // ★追加: 予約日時をFormDataに追加
-      formData.set("scheduledAt", scheduledAt);
+
+      // ★修正: ローカル時間 -> UTC ISO文字列変換
+      if (scheduledAt) {
+        const date = new Date(scheduledAt);
+        formData.set("scheduledAt", date.toISOString());
+      } else {
+        formData.set("scheduledAt", "");
+      }
 
       await updateAnnouncement(formData);
       setOpen(false);

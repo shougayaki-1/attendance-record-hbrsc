@@ -5,17 +5,10 @@ import { revalidatePath } from "next/cache";
 import { calculateGraduationYear, getCurrentFiscalYear } from "@/lib/grade-logic";
 import { memberSchema } from "@/lib/schemas";
 
-// ヘルパー: 管理者権限チェック (Owner, Admin)
 async function checkAdminRole(supabase: any, teamId: string, userId: string) {
     const { data: team } = await supabase.from("teams").select("owner_id").eq("id", teamId).single();
     if (team?.owner_id === userId) return true;
-
-    const { data: admin } = await supabase.from("team_admins")
-        .select("role")
-        .eq("team_id", teamId)
-        .eq("user_id", userId)
-        .single();
-
+    const { data: admin } = await supabase.from("team_admins").select("role").eq("team_id", teamId).eq("user_id", userId).single();
     return admin && admin.role === 'admin';
 }
 
@@ -26,7 +19,6 @@ export async function addMember(formData: FormData): Promise<{ success?: boolean
 
     const teamId = formData.get("teamId") as string;
 
-    // ★セキュリティチェック
     if (!(await checkAdminRole(supabase, teamId, user.id))) return { error: "権限がありません" };
 
     const { data: team } = await supabase.from("teams").select("fiscal_year_start_month, fiscal_year_start_day").eq("id", teamId).single();
@@ -55,21 +47,40 @@ export async function addMember(formData: FormData): Promise<{ success?: boolean
         );
     }
 
-    const claimCode = Math.random().toString(36).substring(2, 8).toUpperCase();
+    // ★修正: Claim Code衝突時のリトライロジック
+    let retryCount = 0;
+    const maxRetries = 3;
+    let lastError = null;
 
-    const { error } = await supabase.from("members").insert({
-        team_id: teamId,
-        name: validatedFields.data.name,
-        birth_month: validatedFields.data.birthMonth,
-        graduation_year: graduationYear,
-        claim_code: claimCode,
-    });
+    while (retryCount < maxRetries) {
+        const claimCode = Math.random().toString(36).substring(2, 8).toUpperCase();
 
-    if (error) return { error: "登録に失敗しました" };
+        const { error } = await supabase.from("members").insert({
+            team_id: teamId,
+            name: validatedFields.data.name,
+            birth_month: validatedFields.data.birthMonth,
+            graduation_year: graduationYear,
+            claim_code: claimCode,
+        });
 
-    revalidatePath(`/teams/${teamId}/members`);
-    revalidatePath(`/teams/${teamId}/dashboard`);
-    return { success: true };
+        if (!error) {
+            revalidatePath(`/teams/${teamId}/members`);
+            revalidatePath(`/teams/${teamId}/dashboard`);
+            return { success: true };
+        }
+
+        if (error.code === '23505') { // Unique violation
+            retryCount++;
+            lastError = error;
+            continue;
+        } else {
+            console.error("Member Insert Error:", error);
+            return { error: "登録に失敗しました: " + error.message };
+        }
+    }
+
+    console.error("Failed to generate unique claim code", lastError);
+    return { error: "登録に失敗しました。もう一度お試しください。" };
 }
 
 export async function archiveGraduatedMembers(teamId: string): Promise<{ success?: boolean; error?: string; count?: number }> {
@@ -77,17 +88,13 @@ export async function archiveGraduatedMembers(teamId: string): Promise<{ success
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { error: "Unauthorized" };
 
-    // ★セキュリティチェック
     if (!(await checkAdminRole(supabase, teamId, user.id))) return { error: "権限がありません" };
 
-    // 1. チームの年度設定を取得
     const { data: team } = await supabase.from("teams").select("*").eq("id", teamId).single();
     if (!team) return { error: "チームが見つかりません" };
 
-    // 2. 現在の年度を取得
     const currentFY = getCurrentFiscalYear(team.fiscal_year_start_month, team.fiscal_year_start_day);
 
-    // 3. 卒業年度が「現在年度未満」の現役メンバーを抽出
     const { data: targets, error: fetchError } = await supabase
         .from("members")
         .select("id")
@@ -98,7 +105,6 @@ export async function archiveGraduatedMembers(teamId: string): Promise<{ success
     if (fetchError) return { error: "対象の取得に失敗しました" };
     if (!targets || targets.length === 0) return { success: true, count: 0 };
 
-    // 4. 一括アーカイブ
     const { error: updateError } = await supabase
         .from("members")
         .update({ status: "archived" })

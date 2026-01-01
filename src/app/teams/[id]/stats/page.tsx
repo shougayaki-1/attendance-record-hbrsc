@@ -1,7 +1,7 @@
 import { createClient } from "@/utils/supabase/server";
 import { ChartsClient } from "./charts-client";
-import { redirect } from "next/navigation"; // ★追加
-import { Role, hasRole } from "@/lib/permissions"; // ★追加
+import { redirect } from "next/navigation";
+import { Role, hasRole } from "@/lib/permissions";
 
 export default async function TeamStatsPage({ params }: { params: Promise<{ id: string }> }) {
     const { id: teamId } = await params;
@@ -17,7 +17,7 @@ export default async function TeamStatsPage({ params }: { params: Promise<{ id: 
 
     if (!team) redirect("/");
 
-    // ★追加: 権限チェック (Manager以上のみ)
+    // ★修正: 権限チェック (Manager以上のみ)
     let role: Role = 'general';
     if (team.owner_id === user.id) {
         role = 'owner';

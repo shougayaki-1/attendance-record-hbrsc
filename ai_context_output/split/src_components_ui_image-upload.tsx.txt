@@ -15,21 +15,21 @@ type Props = {
 
 export function ImageUpload({ currentUrl, onUploadComplete, folder = "teams" }: Props) {
     const [uploading, setUploading] = useState(false);
+    // previewUrlは「現在表示すべき画像（元画像 or 新規アップロード画像）」
     const [previewUrl, setPreviewUrl] = useState<string | null>(currentUrl || null);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const supabase = createClient();
 
-    // URLからストレージ内のパス（フォルダ名/ファイル名）を抽出するヘルパー
-    const getPathFromUrl = (url: string) => {
-        // 例: .../storage/v1/object/public/images/teams/123.png -> teams/123.png
-        const parts = url.split("/images/");
-        return parts.length > 1 ? parts[1] : null;
-    };
-
-    const deleteOldImage = async (url: string) => {
-        const path = getPathFromUrl(url);
-        if (path) {
-            await supabase.storage.from("images").remove([path]);
+    // URLからパスを抽出して削除するヘルパー
+    const deleteImage = async (url: string) => {
+        try {
+            const match = url.match(/\/images\/(.+)$/);
+            const path = match ? match[1] : null;
+            if (path) {
+                await supabase.storage.from("images").remove([path]);
+            }
+        } catch (e) {
+            console.error("Delete image error", e);
         }
     };
 
@@ -38,15 +38,14 @@ export function ImageUpload({ currentUrl, onUploadComplete, folder = "teams" }: 
             const file = event.target.files?.[0];
             if (!file) return;
 
-            // 5MB制限チェック
             if (file.size > 5 * 1024 * 1024) {
-                toast.error("ファイルサイズが大きすぎます（5MBまで）");
+                toast.error("ファイルサイズは5MB以下にしてください");
                 return;
             }
 
             setUploading(true);
 
-            // 1. 新しいファイル名の生成
+            // 1. ファイル名を生成
             const fileExt = file.name.split('.').pop();
             const fileName = `${folder}/${Date.now()}-${Math.random().toString(36).substring(2, 7)}.${fileExt}`;
 
@@ -57,26 +56,23 @@ export function ImageUpload({ currentUrl, onUploadComplete, folder = "teams" }: 
 
             if (uploadError) throw uploadError;
 
-            // 3. 公開URLの取得
-            const { data } = supabase.storage
-                .from('images')
-                .getPublicUrl(fileName);
-
+            // 3. 公開URL取得
+            const { data } = supabase.storage.from('images').getPublicUrl(fileName);
             const newUrl = data.publicUrl;
 
-            // 4. 古い画像があれば削除 (クリーンアップ)
-            if (currentUrl) {
-                await deleteOldImage(currentUrl);
+            // 4. 直前にアップロードした「一時的な画像」があれば削除する
+            // (currentUrl = DB保存済みの画像 は削除しない！保存ボタンが押されるまで維持する)
+            if (previewUrl && previewUrl !== currentUrl) {
+                await deleteImage(previewUrl);
             }
 
-            // 5. 完了通知
             setPreviewUrl(newUrl);
             onUploadComplete(newUrl);
             toast.success("画像をアップロードしました");
 
-        } catch (error: any) {
+        } catch (error) {
             console.error(error);
-            toast.error("アップロードに失敗しました");
+            toast.error("画像のアップロードに失敗しました");
         } finally {
             setUploading(false);
         }
@@ -85,15 +81,24 @@ export function ImageUpload({ currentUrl, onUploadComplete, folder = "teams" }: 
     const handleRemove = async () => {
         if (!previewUrl) return;
 
+        // 「現在のDB保存画像」を表示中で、それを削除しようとした場合
+        // -> ここでは「プレビュー上の削除」として扱い、空文字を親に渡す。物理削除はしない。
+        if (previewUrl === currentUrl) {
+            if (!confirm("画像を削除しますか？（保存するまで反映されません）")) return;
+            setPreviewUrl(null);
+            onUploadComplete(""); // 空文字送信＝削除指示
+            if (fileInputRef.current) fileInputRef.current.value = "";
+            return;
+        }
+
+        // 「新規アップロードした画像」を削除する場合 -> 物理削除してOK（ゴミになるため）
         setUploading(true);
         try {
-            // ストレージから削除
-            await deleteOldImage(previewUrl);
-
+            await deleteImage(previewUrl);
             setPreviewUrl(null);
             onUploadComplete("");
             if (fileInputRef.current) fileInputRef.current.value = "";
-            toast.success("画像を削除しました");
+            toast.success("アップロードを取り消しました");
         } catch (error) {
             toast.error("削除に失敗しました");
         } finally {
@@ -102,22 +107,15 @@ export function ImageUpload({ currentUrl, onUploadComplete, folder = "teams" }: 
     };
 
     return (
-        <div className="flex items-center gap-5 text-left">
-            <div className="relative group">
-                <Avatar className="h-20 w-20 border-2 border-slate-100 shadow-sm overflow-hidden bg-slate-50">
-                    <AvatarImage src={previewUrl || ""} className="object-cover" />
-                    <AvatarFallback className="bg-slate-100 text-slate-400">
-                        <Upload className="h-7 w-7" />
-                    </AvatarFallback>
-                </Avatar>
-                {uploading && (
-                    <div className="absolute inset-0 bg-white/60 flex items-center justify-center rounded-full">
-                        <Loader2 className="h-6 w-6 animate-spin text-primary" />
-                    </div>
-                )}
-            </div>
+        <div className="flex items-center gap-4">
+            <Avatar className="h-16 w-16 border-2 border-slate-100 shadow-sm">
+                <AvatarImage src={previewUrl || ""} className="object-cover" />
+                <AvatarFallback className="bg-slate-50 text-slate-400">
+                    <Upload className="h-6 w-6" />
+                </AvatarFallback>
+            </Avatar>
 
-            <div className="space-y-2">
+            <div className="space-y-1">
                 <div className="flex gap-2">
                     <Button
                         type="button"
@@ -127,6 +125,7 @@ export function ImageUpload({ currentUrl, onUploadComplete, folder = "teams" }: 
                         onClick={() => fileInputRef.current?.click()}
                         className="rounded-xl font-bold h-9 border-slate-200"
                     >
+                        {uploading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
                         {previewUrl ? "画像を変更" : "アップロード"}
                     </Button>
 
@@ -142,10 +141,7 @@ export function ImageUpload({ currentUrl, onUploadComplete, folder = "teams" }: 
                         </Button>
                     )}
                 </div>
-                <p className="text-[10px] text-slate-400 leading-tight">
-                    正方形の画像が推奨されます。<br />
-                    古い画像は自動的に削除されます。
-                </p>
+                <p className="text-[10px] text-slate-400">推奨: 正方形 (JPG, PNG)</p>
 
                 <input
                     type="file"

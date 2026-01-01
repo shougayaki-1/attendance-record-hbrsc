@@ -10,15 +10,16 @@ import { Calendar } from "@/components/ui/calendar";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
 import { format } from "date-fns";
 import { ja } from "date-fns/locale";
-import { CalendarIcon, Loader2, Plus, CalendarClock, Repeat } from "lucide-react";
+import { CalendarIcon, Loader2, Plus, CalendarClock, Repeat, Copy, MapPin } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { DEFAULT_GRADE_CONFIG } from "@/lib/grade-logic";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 
-export function CreateEventForm({ teams, eventTemplates, locationTemplates, descTemplates }: any) {
+export function CreateEventForm({ teams, eventTemplates = [], locationTemplates = [], descTemplates = [] }: any) {
     const router = useRouter();
     const [isRecurring, setIsRecurring] = useState(false);
     const [selectedTeamId, setSelectedTeamId] = useState<string>(teams[0]?.id || "");
@@ -28,20 +29,82 @@ export function CreateEventForm({ teams, eventTemplates, locationTemplates, desc
     const currentTeam = teams.find((t: any) => t.id === selectedTeamId);
     const eventTypes = currentTeam?.event_type_config || ['練習', '試合', 'その他'];
     const gradeOptions = currentTeam?.grade_config || DEFAULT_GRADE_CONFIG;
+
+    const myEventTemplates = eventTemplates.filter((t: any) => t.team_id === selectedTeamId);
     const myLocTemplates = locationTemplates.filter((t: any) => t.team_id === selectedTeamId);
+    const myDescTemplates = descTemplates.filter((t: any) => t.team_id === selectedTeamId);
 
     const [formData, setFormData] = useState({
-        title: "", eventType: eventTypes[0], startTime: "09:00", endTime: "", location: "", locationUrl: "", description: ""
+        title: "", eventType: eventTypes[0], startTime: "09:00", endTime: "", location: "", locationUrl: "", description: "", scheduledAt: ""
     });
 
     useEffect(() => {
+        if (currentTeam?.event_type_config?.length > 0) {
+            setFormData(prev => ({ ...prev, eventType: currentTeam.event_type_config[0] }));
+        }
+    }, [selectedTeamId, currentTeam]);
+
+    useEffect(() => {
         if (!date || isRecurring) return;
-        setFormData(prev => ({ ...prev, title: `${format(date, "M/d", { locale: ja })} ${formData.eventType}` }));
+        const simplePattern = /^\d{1,2}\/\d{1,2}\s.+$/;
+        if (!formData.title || simplePattern.test(formData.title)) {
+            setFormData(prev => ({ ...prev, title: `${format(date, "M/d", { locale: ja })} ${formData.eventType}` }));
+        }
     }, [date, formData.eventType, isRecurring]);
 
+    const applyEventTemplate = (templateId: string) => {
+        const tpl = myEventTemplates.find((t: any) => t.id === templateId);
+        if (!tpl) return;
+
+        setFormData(prev => ({
+            ...prev,
+            title: tpl.title,
+            startTime: tpl.start_time || prev.startTime,
+            endTime: tpl.end_time || prev.endTime,
+            location: tpl.location || prev.location,
+        }));
+        toast.success("雛形を適用しました");
+    };
+
+    const insertDescription = (content: string) => {
+        setFormData(prev => ({
+            ...prev,
+            description: prev.description ? `${prev.description}\n${content}` : content
+        }));
+    };
+
     const handleAction = async (fd: FormData) => {
+        if (!date && !isRecurring) {
+            toast.error("日付を選択してください");
+            return;
+        }
+
         setIsSubmitting(true);
+        Object.entries(formData).forEach(([key, value]) => {
+            if (value) fd.set(key, value);
+        });
+
+        // ★修正: 予約投稿日時をUTC ISO文字列に変換
+        if (formData.scheduledAt) {
+            const scheduledDate = new Date(formData.scheduledAt);
+            fd.set("scheduledAt", scheduledDate.toISOString());
+        }
+
+        const startDateTime = new Date(isRecurring ? (fd.get("repeatStartDate") as string) : date!);
+        const [sh, sm] = formData.startTime.split(":").map(Number);
+        startDateTime.setHours(sh, sm);
+
+        let endDateTime = null;
+        if (formData.endTime) {
+            endDateTime = new Date(startDateTime);
+            const [eh, em] = formData.endTime.split(":").map(Number);
+            endDateTime.setHours(eh, em);
+        }
+
         if (isRecurring) {
+            fd.set("anchorDate", startDateTime.toISOString());
+            if (endDateTime) fd.set("anchorEndDate", endDateTime.toISOString());
+
             const res = await createRecurringEvents(fd);
             if (res.error) {
                 toast.error(res.error);
@@ -52,7 +115,9 @@ export function CreateEventForm({ teams, eventTemplates, locationTemplates, desc
                 router.refresh();
             }
         } else {
-            fd.set("startAt", date?.toISOString() || "");
+            fd.set("startAt", startDateTime.toISOString());
+            if (endDateTime) fd.set("endAt", endDateTime.toISOString());
+
             const res = await createEvent(fd);
             if (res.error) {
                 toast.error(res.error);
@@ -90,6 +155,18 @@ export function CreateEventForm({ teams, eventTemplates, locationTemplates, desc
                 </Select>
             </div>
 
+            {!isRecurring && myEventTemplates.length > 0 && (
+                <div className="bg-slate-50 p-3 rounded-xl border border-dashed border-slate-300 flex items-center gap-2">
+                    <Copy className="h-4 w-4 text-primary" />
+                    <Select onValueChange={applyEventTemplate}>
+                        <SelectTrigger className="bg-white h-9 text-xs w-full border-slate-200"><SelectValue placeholder="イベント雛形から読み込む" /></SelectTrigger>
+                        <SelectContent>
+                            {myEventTemplates.map((t: any) => <SelectItem key={t.id} value={t.id}>{t.name} ({t.title})</SelectItem>)}
+                        </SelectContent>
+                    </Select>
+                </div>
+            )}
+
             {isRecurring ? (
                 <div className="bg-slate-50 p-4 rounded-2xl border space-y-4 shadow-inner">
                     <div className="grid grid-cols-2 gap-4">
@@ -119,7 +196,7 @@ export function CreateEventForm({ teams, eventTemplates, locationTemplates, desc
                     <Label>日付</Label>
                     <Popover>
                         <PopoverTrigger asChild>
-                            <Button variant="outline" className="w-full justify-start rounded-xl h-11 bg-white border-slate-200">
+                            <Button variant="outline" className="w-full justify-start rounded-xl h-11 bg-white border-slate-200 text-left font-normal">
                                 <CalendarIcon className="mr-2 h-4 w-4 text-primary" />
                                 {date ? format(date, "yyyy/MM/dd (E)", { locale: ja }) : "日付を選択"}
                             </Button>
@@ -168,17 +245,36 @@ export function CreateEventForm({ teams, eventTemplates, locationTemplates, desc
                         </Select>
                     )}
                 </div>
+                <div className="relative">
+                    <MapPin className="absolute left-3 top-3.5 h-4 w-4 text-slate-400" />
+                    <Input
+                        placeholder="Google Maps URL (任意)"
+                        name="locationUrl"
+                        value={formData.locationUrl}
+                        onChange={(e) => setFormData({ ...formData, locationUrl: e.target.value })}
+                        className="rounded-xl h-11 pl-9 text-sm"
+                    />
+                </div>
             </div>
 
             <div className="space-y-2">
                 <Label>詳細・持ち物</Label>
-                <textarea
+                <Textarea
                     name="description"
                     value={formData.description}
                     onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                    className="w-full min-h-[100px] rounded-xl border border-input bg-transparent px-3 py-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    className="min-h-[120px] rounded-xl leading-relaxed"
                     placeholder="雨天時：7時に判断します など"
                 />
+                {myDescTemplates.length > 0 && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                        {myDescTemplates.map((d: any) => (
+                            <Button key={d.id} type="button" variant="outline" size="sm" className="h-6 text-[10px] px-2 bg-slate-50" onClick={() => insertDescription(d.content)}>
+                                <Plus className="h-3 w-3 mr-1" /> {d.title}
+                            </Button>
+                        ))}
+                    </div>
+                )}
             </div>
 
             {!isRecurring && (
@@ -186,7 +282,13 @@ export function CreateEventForm({ teams, eventTemplates, locationTemplates, desc
                     <Label className="flex items-center gap-2 text-sm font-bold text-slate-700">
                         <CalendarClock className="h-4 w-4 text-primary" /> 予約投稿 (任意)
                     </Label>
-                    <Input type="datetime-local" name="scheduledAt" className="rounded-xl h-11 bg-white" />
+                    <Input
+                        type="datetime-local"
+                        name="scheduledAt"
+                        value={formData.scheduledAt}
+                        onChange={(e) => setFormData({ ...formData, scheduledAt: e.target.value })}
+                        className="rounded-xl h-11 bg-white w-full sm:w-auto"
+                    />
                     <p className="text-[10px] text-slate-400">指定した日時になるまで一般メンバーには表示されません。</p>
                 </div>
             )}

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { format, isSameDay, parseISO } from "date-fns";
+import { isSameDay, format as fnsFormat } from "date-fns";
 import { ja } from "date-fns/locale";
 import { Calendar } from "@/components/ui/calendar";
 import { Badge } from "@/components/ui/badge";
@@ -12,7 +12,42 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CalendarDays, List, MapPin, Clock, Users } from "lucide-react";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 
-// 型定義
+// ★修正: JST(+9)固定フォーマッター
+// ブラウザのTimeZoneに関係なく、DBのUTC時刻を「日本時間」として表示する
+function formatJst(dateStr: string, formatStr: string) {
+    const date = new Date(dateStr);
+    // UTCミリ秒を取得
+    const timestamp = date.getTime();
+    // UTC+9時間のミリ秒オフセット
+    const jstOffset = 9 * 60 * 60 * 1000;
+    // ブラウザのローカルタイムゾーンのオフセット(ミリ秒)を相殺
+    const localOffset = date.getTimezoneOffset() * 60 * 1000;
+
+    // これらを足し合わせると、「ローカル時間で見るとJSTの時刻になっているDate」ができる
+    const jstDate = new Date(timestamp + jstOffset + localOffset);
+
+    return fnsFormat(jstDate, formatStr, { locale: ja });
+}
+
+// カレンダー用日付比較 (JST基準)
+function isSameDayJst(dateStr: string, targetDate: Date | undefined) {
+    if (!targetDate) return false;
+    const date = new Date(dateStr);
+    const jstOffset = 9 * 60 * 60 * 1000;
+    const localOffset = date.getTimezoneOffset() * 60 * 1000;
+    const jstDate = new Date(date.getTime() + jstOffset + localOffset);
+
+    return isSameDay(jstDate, targetDate);
+}
+
+// 日付オブジェクトへの変換 (カレンダーのマーカー用)
+function toJstDate(dateStr: string) {
+    const date = new Date(dateStr);
+    const jstOffset = 9 * 60 * 60 * 1000;
+    const localOffset = date.getTimezoneOffset() * 60 * 1000;
+    return new Date(date.getTime() + jstOffset + localOffset);
+}
+
 type EventType = {
     id: string;
     title: string;
@@ -26,7 +61,7 @@ type EventType = {
 
 type Props = {
     events: EventType[];
-    calendarEvents?: { id: string; start_at: string; team_id: string }[]; // ★追加: マーカー用軽量データ
+    calendarEvents?: { id: string; start_at: string; team_id: string }[];
     teams: { id: string; name: string }[];
     isTeamContext?: boolean;
 };
@@ -36,32 +71,24 @@ export function EventsClient({ events, calendarEvents = [], teams, isTeamContext
     const [viewMode, setViewMode] = useState<"list" | "calendar">("list");
     const [selectedDate, setSelectedDate] = useState<Date | undefined>(new Date());
 
-    // リスト表示用（ページネーションされたデータ）
     const filteredEvents = events.filter((event) => {
         if (filterTeamId === "all") return true;
         return event.team_id === filterTeamId;
     });
 
-    // ★修正: カレンダーのドット表示用（全期間データを使用）
-    // リスト表示用のeventsではなく、calendarEventsを使ってドットを計算する
     const markerEvents = (calendarEvents.length > 0 ? calendarEvents : events).filter((event) => {
         if (filterTeamId === "all") return true;
         return event.team_id === filterTeamId;
     });
 
-    const eventDays = markerEvents.map((e) => parseISO(e.start_at));
+    // ★修正: JST基準でマーカー配置
+    const eventDays = markerEvents.map((e) => toJstDate(e.start_at));
 
-    // 選択された日のイベント（ここだけは詳細データが必要なので filteredEvents から探す）
-    // ※注意: filteredEventsはページネーションされているため、選択日がページ外だと表示されない制限はある。
-    // カレンダーモードで完璧にするには、月変更時にAPIを叩く等の大規模改修が必要だが、
-    // まずは「ドットが出る」ことで予定の有無がわかるようにするのが最優先。
     const selectedDayEvents = filteredEvents.filter((event) => {
-        if (!selectedDate) return false;
-        return isSameDay(parseISO(event.start_at), selectedDate);
+        return isSameDayJst(event.start_at, selectedDate);
     });
 
     const EventCard = ({ event }: { event: EventType }) => {
-        // anyキャストで対応
         const presentCount = event.attendances ? event.attendances.filter((a: any) => a.status === 'present').length : 0;
 
         return (
@@ -69,8 +96,9 @@ export function EventsClient({ events, calendarEvents = [], teams, isTeamContext
                 <Card className="hover:shadow-md transition active:scale-[0.99] duration-200 border-slate-100 shadow-sm rounded-xl overflow-hidden">
                     <CardContent className="p-4 flex gap-4 items-center">
                         <div className="flex-shrink-0 flex flex-col items-center justify-center bg-primary-light rounded-lg w-14 h-14 text-primary border border-blue-100">
-                            <span className="text-sm font-bold">{format(parseISO(event.start_at), "M/d")}</span>
-                            <span className="text-xs">{format(parseISO(event.start_at), "E", { locale: ja })}</span>
+                            {/* ★修正: formatJstを使用 */}
+                            <span className="text-sm font-bold">{formatJst(event.start_at, "M/d")}</span>
+                            <span className="text-xs">{formatJst(event.start_at, "E")}</span>
                         </div>
 
                         <div className="flex-1 min-w-0">
@@ -92,7 +120,7 @@ export function EventsClient({ events, calendarEvents = [], teams, isTeamContext
                                 <div className="text-xs text-slate-500 flex flex-col gap-1 min-w-0 flex-1">
                                     <span className="flex items-center gap-1">
                                         <Clock className="h-3 w-3 flex-shrink-0" />
-                                        {format(parseISO(event.start_at), "HH:mm")}
+                                        {formatJst(event.start_at, "HH:mm")}
                                     </span>
                                     {event.location && (
                                         <span className="flex items-center gap-1 truncate max-w-full">
@@ -161,7 +189,7 @@ export function EventsClient({ events, calendarEvents = [], teams, isTeamContext
                     </div>
                     <div className="space-y-4">
                         <h3 className="font-bold text-lg border-b pb-2 text-slate-700">
-                            {selectedDate ? format(selectedDate, "M月d日 (E)", { locale: ja }) : "日付を選択"} の予定
+                            {selectedDate ? fnsFormat(selectedDate, "M月d日 (E)", { locale: ja }) : "日付を選択"} の予定
                         </h3>
                         {selectedDayEvents.length > 0 ? (
                             <div className="space-y-3">

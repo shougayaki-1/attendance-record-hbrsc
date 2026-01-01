@@ -48,7 +48,7 @@ export function TeamNav({ teamId, role }: Props) {
     ];
 
     return (
-        <div className="w-full border-t border-slate-100 bg-white">
+        <div className="w-full border-t border-slate-100 bg-slate-50/50">
             <nav className="flex items-center gap-1 overflow-x-auto no-scrollbar w-full px-4 md:px-8">
                 {links.filter(l => l.show).map((link) => {
                     const Icon = link.icon;
@@ -61,8 +61,8 @@ export function TeamNav({ teamId, role }: Props) {
                             className={cn(
                                 "flex items-center gap-2 px-4 py-4 text-sm font-bold border-b-2 transition-all whitespace-nowrap flex-shrink-0",
                                 isActive
-                                    ? "border-primary text-primary bg-primary/5"
-                                    : "border-transparent text-slate-400 hover:text-slate-600 hover:bg-slate-50"
+                                    ? "border-primary text-primary bg-white"
+                                    : "border-transparent text-slate-400 hover:text-slate-600 hover:bg-white/50"
                             )}
                         >
                             <Icon className="h-4 w-4" />

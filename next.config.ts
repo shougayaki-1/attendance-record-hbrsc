@@ -15,6 +15,15 @@ const withPWA = withPWAInit({
 
 const nextConfig: NextConfig = {
   turbopack: {},
+  // ★追加: Supabase Storageの画像を表示できるようにする設定
+  images: {
+    remotePatterns: [
+      {
+        protocol: "https",
+        hostname: "**.supabase.co", // Supabaseの全プロジェクトを許可
+      },
+    ],
+  },
 };
 
 export default withSentryConfig(withPWA(nextConfig), {

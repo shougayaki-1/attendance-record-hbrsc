@@ -45,24 +45,68 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
     const isScheduled = event.scheduled_at && new Date(event.scheduled_at) > new Date();
     if (isScheduled && !canManageEvent) notFound();
 
-    // テンプレート取得
+    // テンプレート類とメンバーデータの取得
     const [lt, dt, rawMembers, attendances, familyUser] = await Promise.all([
         supabase.from("location_templates").select("*").eq("team_id", event.team_id),
         supabase.from("description_templates").select("*").eq("team_id", event.team_id),
-        supabase.from("members").select("id, name, graduation_year, avatar_url, teams(category)").eq("team_id", event.team_id).order("graduation_year", { ascending: true }).order("name", { ascending: true }),
+        supabase.from("members").select("id, name, graduation_year, avatar_url, status, family_id, teams(category)").eq("team_id", event.team_id).order("graduation_year", { ascending: true }).order("name", { ascending: true }),
         supabase.from("attendances").select("*").eq("event_id", id),
         supabase.from("family_users").select("family_id").eq("user_id", user.id).single()
     ]);
 
-    const members = (rawMembers.data || []).map((m: any) => ({
+    // スタッフ（Coach以上）のFamily IDリストを取得
+    const { data: staffUsers } = await supabase
+        .from("team_admins")
+        .select("user_id")
+        .eq("team_id", event.team_id)
+        .in("role", ["owner", "admin", "manager", "coach"]);
+
+    const staffUserIds = staffUsers?.map(s => s.user_id) || [];
+    if (teamData.owner_id) staffUserIds.push(teamData.owner_id);
+
+    let staffFamilyIds: string[] = [];
+    if (staffUserIds.length > 0) {
+        const { data: staffFamilies } = await supabase
+            .from("family_users")
+            .select("family_id")
+            .in("user_id", staffUserIds);
+        staffFamilyIds = staffFamilies?.map(f => f.family_id) || [];
+    }
+
+    const attendedMemberIds = new Set(attendances.data?.map(a => a.member_id));
+
+    // メンバーフィルタリング
+    let members = (rawMembers.data || []).filter((m: any) => {
+        const isActiveOrAttended = m.status === 'active' || attendedMemberIds.has(m.id);
+        if (!isActiveOrAttended) return false;
+
+        if (event.target_grad_years && event.target_grad_years.length > 0) {
+            // スタッフ（またはその家族）なら、学年指定に関わらず常に表示する
+            if (m.family_id && staffFamilyIds.includes(m.family_id)) return true;
+
+            if (!m.graduation_year) return false;
+            if (!event.target_grad_years.includes(m.graduation_year)) return false;
+        }
+        return true;
+    });
+
+    members = members.map((m: any) => ({
         ...m,
         teams: Array.isArray(m.teams) ? m.teams[0] : m.teams
     }));
 
     let myChildren: any[] = [];
     if (familyUser.data) {
-        const { data: children } = await supabase.from("members").select("id, name, avatar_url").eq("family_id", familyUser.data.family_id).eq("team_id", event.team_id);
-        myChildren = children || [];
+        const { data: children } = await supabase.from("members").select("id, name, avatar_url, graduation_year, family_id").eq("family_id", familyUser.data.family_id).eq("team_id", event.team_id);
+
+        myChildren = (children || []).filter(child => {
+            if (event.target_grad_years && event.target_grad_years.length > 0) {
+                if (child.family_id && staffFamilyIds.includes(child.family_id)) return true;
+                if (!child.graduation_year) return false;
+                if (!event.target_grad_years.includes(child.graduation_year)) return false;
+            }
+            return true;
+        });
     }
 
     return (
@@ -74,13 +118,22 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
                             <div className="flex flex-wrap items-center gap-2 mb-3">
                                 <Badge variant="outline" className="bg-primary/5 text-primary border-primary/10 font-bold">{teamData.name}</Badge>
                                 {isScheduled && <Badge variant="outline" className="text-orange-600 border-orange-200 bg-orange-50 font-bold">予約中</Badge>}
+                                {event.target_grad_years && event.target_grad_years.length > 0 && (
+                                    <Badge variant="secondary" className="text-[10px]">対象限定</Badge>
+                                )}
                             </div>
                             <h1 className="text-2xl md:text-3xl font-extrabold text-slate-800 leading-tight">{event.title}</h1>
                         </div>
                         <div className="flex gap-2 shrink-0">
                             <AddToCalendarButton event={event} />
                             {canManageEvent && (
-                                <EditEventDialog event={event} teamConfig={teamData.event_type_config} locationTemplates={lt.data || []} descriptionTemplates={dt.data || []} />
+                                <EditEventDialog
+                                    event={event}
+                                    teamConfig={teamData.event_type_config}
+                                    locationTemplates={lt.data || []}
+                                    descriptionTemplates={dt.data || []}
+                                    team={teamData} // ★修正: teamDataを渡す
+                                />
                             )}
                         </div>
                     </div>
@@ -132,11 +185,11 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
 
             <AttendanceList
                 eventId={id}
-                members={members}
+                members={members as any} // 型定義の不整合回避用
                 attendances={attendances.data || []}
                 userRole={userRole}
-                fMonth={fMonth} // ★追加
-                fDay={fDay}     // ★追加
+                fMonth={fMonth}
+                fDay={fDay}
             />
         </div>
     );

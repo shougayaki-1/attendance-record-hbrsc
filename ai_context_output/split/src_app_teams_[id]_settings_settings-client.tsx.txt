@@ -9,14 +9,18 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Separator } from "@/components/ui/separator";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { MapPin, FileText, Settings as SettingsIcon, Save, Trash2, Loader2, Bell, Plus, CalendarClock, Info, GraduationCap, ShieldAlert, UserCheck } from "lucide-react";
+import {
+    MapPin, FileText, Settings as SettingsIcon, Save, Trash2, Loader2, Bell, Plus,
+    CalendarClock, Info, GraduationCap, ShieldAlert, UserCheck
+} from "lucide-react";
 import {
     updateTeamConfig, upsertLocationTemplate, upsertDescriptionTemplate, deleteLocationTemplate,
     deleteDescriptionTemplate, upsertAnnouncementTemplate, deleteAnnouncementTemplate,
     upsertEventTemplate, deleteEventTemplate
 } from "@/actions/template-actions";
 import { deleteTeam, transferTeamOwnership } from "@/actions/team-actions";
-import { ImageUpload } from "@/components/image-upload";
+import { archiveGraduatedMembers } from "@/actions/member-actions";
+import { ImageUpload } from "@/components/ui/image-upload";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
@@ -27,6 +31,7 @@ export function SettingsClient({ team, eventTemplates = [], locationTemplates = 
     const [logoUrl, setLogoUrl] = useState(team.logo_url || "");
     const [isDeleting, setIsDeleting] = useState(false);
     const [isTransferring, setIsTransferring] = useState(false);
+    const [isArchiving, setIsArchiving] = useState(false);
     const [selectedNewOwner, setSelectedNewOwner] = useState("");
 
     const isOwner = userRole === 'owner';
@@ -52,6 +57,21 @@ export function SettingsClient({ team, eventTemplates = [], locationTemplates = 
             toast.success("オーナー権限を譲渡しました");
             router.refresh();
             setActiveTab("general");
+        }
+    };
+
+    const handleArchive = async () => {
+        if (!confirm("現在の年度設定に基づき、卒業年度を過ぎたメンバーを一括でアーカイブ（OB/OG化）します。\nよろしいですか？")) return;
+
+        setIsArchiving(true);
+        const res = await archiveGraduatedMembers(team.id);
+        setIsArchiving(false);
+
+        if (res.error) {
+            toast.error(res.error);
+        } else {
+            toast.success(`${res.count}名のメンバーをアーカイブしました`);
+            router.refresh();
         }
     };
 
@@ -105,12 +125,55 @@ export function SettingsClient({ team, eventTemplates = [], locationTemplates = 
                                     <div className="flex-1 space-y-1"><Label className="text-[10px]">日</Label><Select name="fiscal_year_start_day" defaultValue={(team.fiscal_year_start_day || 1).toString()}><SelectTrigger className="rounded-xl h-11"><SelectValue /></SelectTrigger><SelectContent>{Array.from({ length: 31 }, (_, i) => i + 1).map(d => <SelectItem key={d} value={d.toString()}>{d}日</SelectItem>)}</SelectContent></Select></div>
                                 </div>
                             </div>
+                            <Separator />
+                            {/* ★追加: イベント種別設定 */}
+                            <div className="space-y-4">
+                                <div className="flex items-center gap-2 text-primary"><FileText className="h-5 w-5" /><Label className="text-base font-bold">イベント種別設定</Label></div>
+                                <p className="text-xs text-slate-500">イベント作成時に選択できる属性（練習、試合など）を設定します。1行に1つ入力してください。</p>
+                                <Textarea
+                                    name="event_type_config"
+                                    defaultValue={team.event_type_config?.join("\n") || "練習\n試合\n合宿\nイベント"}
+                                    className="rounded-xl min-h-[120px] font-medium"
+                                />
+                            </div>
                         </CardContent>
                         <CardFooter className="justify-end border-t p-4"><Button type="submit" className="rounded-xl px-8 font-bold">設定を保存</Button></CardFooter>
                     </form>
                 </Card>
 
-                {/* 譲渡機能 (Ownerのみ表示) */}
+                <Card className="border-0 shadow-soft rounded-3xl bg-blue-50/30 border-2 border-blue-100">
+                    <CardHeader>
+                        <CardTitle className="text-blue-700 flex items-center gap-2">
+                            <GraduationCap className="h-6 w-6" /> 卒業・進級の整理
+                        </CardTitle>
+                        <CardDescription>
+                            年度設定（{team.fiscal_year_start_month}月{team.fiscal_year_start_day}日）を過ぎ、卒業年度に達したメンバーを「OB/OG」としてアーカイブします。
+                        </CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                        <div className="bg-white p-4 rounded-2xl border border-blue-100 flex items-start gap-3">
+                            <Info className="h-5 w-5 text-blue-500 mt-0.5 shrink-0" />
+                            <div className="text-sm text-blue-800">
+                                <p className="font-bold">アーカイブとは？</p>
+                                <p className="text-xs mt-1">
+                                    メンバー一覧や出欠確認リストから非表示になりますが、過去のデータは保持されます。<br />
+                                    誤ってアーカイブした場合でも、管理者メニューから元に戻すことが可能です。
+                                </p>
+                            </div>
+                        </div>
+                    </CardContent>
+                    <CardFooter>
+                        <Button
+                            onClick={handleArchive}
+                            disabled={isArchiving}
+                            className="w-full h-12 rounded-xl font-bold bg-blue-600 hover:bg-blue-700 shadow-md text-white"
+                        >
+                            {isArchiving ? <Loader2 className="animate-spin mr-2" /> : <GraduationCap className="mr-2" />}
+                            卒業生を一括アーカイブする
+                        </Button>
+                    </CardFooter>
+                </Card>
+
                 {isOwner && (
                     <Card className="border-0 shadow-soft rounded-3xl bg-amber-50/30 border-2 border-amber-100">
                         <CardHeader>
@@ -152,7 +215,6 @@ export function SettingsClient({ team, eventTemplates = [], locationTemplates = 
                     </Card>
                 )}
 
-                {/* 削除セクション (Ownerのみ表示) */}
                 {isOwner && (
                     <Card className="border-red-200 bg-red-50/50 rounded-3xl border-2">
                         <CardHeader><CardTitle className="text-red-600 flex items-center gap-2"><Trash2 className="h-5 w-5" /> Danger Zone</CardTitle><CardDescription>すべてのデータが完全に削除されます。</CardDescription></CardHeader>

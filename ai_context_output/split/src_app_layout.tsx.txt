@@ -4,6 +4,7 @@ import "./globals.css";
 import { AppLayout } from "@/components/app-layout";
 import { Toaster } from "@/components/ui/sonner";
 import { ThemeProvider } from "@/components/theme-provider";
+import { OfflineIndicator } from "@/components/offline-indicator"; // ★追加
 import Script from "next/script";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
@@ -20,7 +21,7 @@ const notoSansJP = Noto_Sans_JP({
 export const metadata: Metadata = {
   title: "Attendance Record",
   description: "Team attendance management app",
-  manifest: "/manifest.json", // PWA用
+  manifest: "/manifest.json",
 };
 
 export const viewport: Viewport = {
@@ -44,10 +45,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <AppLayout>
             {children}
           </AppLayout>
+
           <Toaster />
+          <OfflineIndicator /> {/* ★追加: ここに配置 */}
+
         </ThemeProvider>
 
-        {/* Service Worker 登録スクリプト */}
         <Script id="register-sw" strategy="afterInteractive">
           {`
             if ('serviceWorker' in navigator) {

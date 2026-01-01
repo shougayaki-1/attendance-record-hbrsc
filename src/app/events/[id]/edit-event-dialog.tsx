@@ -18,21 +18,27 @@ import { Calendar } from "@/components/ui/calendar";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
-import { Checkbox } from "@/components/ui/checkbox"; // ★追加
-import { DEFAULT_GRADE_CONFIG, calculateGraduationYear, getCurrentFiscalYear } from "@/lib/grade-logic"; // ★追加
+import { Checkbox } from "@/components/ui/checkbox";
+import { DEFAULT_GRADE_CONFIG, calculateGraduationYear, getCurrentFiscalYear } from "@/lib/grade-logic";
 
 type Props = {
     event: any;
     teamConfig: string[] | null;
     locationTemplates: any[];
     descriptionTemplates: any[];
-    // ★追加: チーム設定（学年計算用）
     team: {
         fiscal_year_start_month: number;
         fiscal_year_start_day: number;
         grade_config: any[];
         category: string;
     };
+};
+
+// ヘルパー: Dateオブジェクトを datetime-local 用の文字列 (YYYY-MM-DDTHH:mm) に変換
+// .toISOString() はUTCになるため使わず、ローカル時間でフォーマットする
+const toLocalISOString = (date: Date) => {
+    const pad = (n: number) => n.toString().padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 };
 
 export function EditEventDialog({ event, teamConfig, locationTemplates, descriptionTemplates, team }: Props) {
@@ -44,14 +50,13 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
     const startDate = new Date(event.start_at);
     const endDate = event.end_at ? new Date(event.end_at) : null;
 
+    // ★修正: UTC文字列をDate化し、ローカル時間のフォーマット文字列に変換して初期値とする
     const initialScheduledAt = event.scheduled_at
-        ? new Date(event.scheduled_at).toISOString().slice(0, 16)
+        ? toLocalISOString(new Date(event.scheduled_at))
         : "";
 
     const [date, setDate] = useState<Date | undefined>(startDate);
 
-    // 現在の対象学年からオフセットを逆算して初期選択状態を作る
-    // DBには graduation_year が入っている -> オフセットに変換
     const fMonth = team?.fiscal_year_start_month || 4;
     const fDay = team?.fiscal_year_start_day || 1;
     const currentFY = getCurrentFiscalYear(fMonth, fDay);
@@ -67,7 +72,7 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
         locationUrl: event.location_url || "",
         description: event.description || "",
         scheduledAt: initialScheduledAt,
-        gradeOffsets: initialGradeOffsets as string[], // ★追加
+        gradeOffsets: initialGradeOffsets as string[],
     });
 
     const eventTypes = teamConfig || ['練習', '試合', 'その他'];
@@ -85,6 +90,7 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
             submitData.set("locationUrl", formData.locationUrl);
             submitData.set("description", formData.description);
 
+            // ★修正: 入力されたローカル時間をUTCのISO文字列に変換して送信
             if (formData.scheduledAt) {
                 submitData.set("scheduledAt", new Date(formData.scheduledAt).toISOString());
             }
@@ -103,7 +109,6 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                 }
             }
 
-            // ★追加: 学年オフセットを送信
             formData.gradeOffsets.forEach(g => submitData.append("gradeOffsets", g));
 
             await updateEvent(submitData);
@@ -139,7 +144,6 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
         setFormData(prev => ({ ...prev, description: prev.description ? `${prev.description}\n${content}` : content }));
     };
 
-    // Grade Checkbox Logic
     const handleGradeChange = (offset: string, checked: boolean) => {
         setFormData(prev => {
             const newOffsets = checked
@@ -163,8 +167,6 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                 </DialogHeader>
 
                 <form onSubmit={handleSubmit} className="space-y-6 py-4">
-                    {/* ... (日付・時間・属性・タイトル・場所・詳細 は既存のまま) ... */}
-
                     <div className="space-y-4">
                         <div className="space-y-2">
                             <Label>日付</Label>
@@ -234,7 +236,6 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                         )}
                     </div>
 
-                    {/* ★追加: 対象学年選択 */}
                     <div className="space-y-2">
                         <Label>対象学年（未選択なら全員）</Label>
                         <div className="grid grid-cols-3 gap-2 p-3 bg-slate-50 rounded-2xl border">
