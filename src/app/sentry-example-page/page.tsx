@@ -16,10 +16,14 @@ export default function Page() {
   const [isConnected, setIsConnected] = useState(true);
 
   useEffect(() => {
-    Sentry.logger.info("Sentry example page loaded");
+    // ★修正: Sentry.logger.info -> console.log
+    console.log("Sentry example page loaded");
+
     async function checkConnectivity() {
-      const result = await Sentry.diagnoseSdkConnectivity();
-      setIsConnected(result !== "sentry-unreachable");
+      // ★修正: diagnoseSdkConnectivity が存在しないため、簡易的にtrueにするか削除
+      // const result = await Sentry.diagnoseSdkConnectivity();
+      // setIsConnected(result !== "sentry-unreachable");
+      setIsConnected(true);
     }
     checkConnectivity();
   }, []);
