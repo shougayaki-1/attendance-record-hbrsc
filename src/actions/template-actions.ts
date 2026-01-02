@@ -2,46 +2,149 @@
 
 import { createClient } from "@/utils/supabase/server";
 import { revalidatePath } from "next/cache";
+import { templateSchema } from "@/lib/schemas";
+import { requireManagerRole } from "@/lib/auth-check";
 
-// ヘルパー: 管理権限チェック (Manager以上)
-async function checkManagerRole(supabase: any, teamId: string, userId: string) {
-    const { data: team } = await supabase.from("teams").select("owner_id").eq("id", teamId).single();
-    if (team?.owner_id === userId) return true;
-    const { data: admin } = await supabase.from("team_admins").select("role").eq("team_id", teamId).eq("user_id", userId).single();
-    return admin && ['admin', 'manager'].includes(admin.role);
-}
+export type ActionResponse = {
+    success?: boolean;
+    error?: string;
+    fieldErrors?: Record<string, string[]>;
+};
 
-// ヘルパー: 上位権限チェック (Admin以上)
-async function checkAdminRole(supabase: any, teamId: string, userId: string) {
-    const { data: team } = await supabase.from("teams").select("owner_id").eq("id", teamId).single();
-    if (team?.owner_id === userId) return true;
-    const { data: admin } = await supabase.from("team_admins").select("role").eq("team_id", teamId).eq("user_id", userId).single();
-    return admin && admin.role === 'admin';
-}
-
-export async function upsertEventTemplate(formData: FormData) {
+// 共通バリデーションロジック
+async function validateTemplateRequest(formData: FormData) {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return { error: "Unauthorized" };
 
-    const teamId = formData.get("teamId") as string;
-    if (!(await checkManagerRole(supabase, teamId, user.id))) return { error: "権限がありません" };
+    if (!user) return { error: "Unauthorized", user: null, data: null, supabase };
+
+    const rawData = {
+        teamId: formData.get("teamId"),
+        name: formData.get("name"),
+        title: formData.get("title"),
+        content: formData.get("content"),
+        url: formData.get("url"),
+        startTime: formData.get("start_time"),
+        endTime: formData.get("end_time"),
+        location: formData.get("location"),
+    };
+
+    const validated = templateSchema.safeParse(rawData);
+    if (!validated.success) {
+        return {
+            error: "入力内容に誤りがあります",
+            fieldErrors: validated.error.flatten().fieldErrors,
+            user: null,
+            data: null,
+            supabase
+        };
+    }
+
+    const data = validated.data;
+    // data.teamId は schema で uuid 検証済みなので安全
+    if (!(await requireManagerRole(supabase, data.teamId!, user.id))) {
+        return { error: "権限がありません", user: null, data: null, supabase };
+    }
+
+    return { error: null, user, data, supabase };
+}
+
+// --- イベントテンプレート ---
+export async function upsertEventTemplate(formData: FormData): Promise<ActionResponse> {
+    const { error, fieldErrors, data, supabase } = await validateTemplateRequest(formData);
+    if (error) return { error, fieldErrors };
+    if (!data || !supabase) return { error: "Unexpected error" };
 
     const id = formData.get("id") as string;
-    const data = {
-        team_id: teamId,
-        name: formData.get("name") as string,
-        title: formData.get("title") as string,
-        start_time: (formData.get("start_time") as string) || null,
-        end_time: (formData.get("end_time") as string) || null,
-        location: (formData.get("location") as string) || null,
+    const dbData = {
+        team_id: data.teamId!,
+        name: data.name!,
+        title: data.title!,
+        start_time: data.startTime || null,
+        end_time: data.endTime || null,
+        location: data.location || null,
     };
-    const { error } = id ? await supabase.from("event_templates").update(data).eq("id", id) : await supabase.from("event_templates").insert(data);
-    if (error) return { error: "保存に失敗しました" };
-    revalidatePath(`/teams/${teamId}/settings`);
+
+    const query = supabase.from("event_templates");
+    const { error: dbError } = id
+        ? await query.update(dbData).eq("id", id)
+        : await query.insert(dbData);
+
+    if (dbError) return { error: "保存に失敗しました: " + dbError.message };
+    revalidatePath(`/teams/${data.teamId}/settings`);
     return { success: true };
 }
 
+// --- 場所テンプレート ---
+export async function upsertLocationTemplate(formData: FormData): Promise<ActionResponse> {
+    const { error, fieldErrors, data, supabase } = await validateTemplateRequest(formData);
+    if (error) return { error, fieldErrors };
+    if (!data || !supabase) return { error: "Unexpected error" };
+
+    const id = formData.get("id") as string;
+    const dbData = {
+        team_id: data.teamId!,
+        name: data.name!,
+        url: data.url || null,
+    };
+
+    const query = supabase.from("location_templates");
+    const { error: dbError } = id
+        ? await query.update(dbData).eq("id", id)
+        : await query.insert(dbData);
+
+    if (dbError) return { error: "保存に失敗しました" };
+    revalidatePath(`/teams/${data.teamId}/settings`);
+    return { success: true };
+}
+
+// --- 詳細テンプレート ---
+export async function upsertDescriptionTemplate(formData: FormData): Promise<ActionResponse> {
+    const { error, fieldErrors, data, supabase } = await validateTemplateRequest(formData);
+    if (error) return { error, fieldErrors };
+    if (!data || !supabase) return { error: "Unexpected error" };
+
+    const id = formData.get("id") as string;
+    const dbData = {
+        team_id: data.teamId!,
+        title: data.title!,
+        content: data.content!,
+    };
+
+    const query = supabase.from("description_templates");
+    const { error: dbError } = id
+        ? await query.update(dbData).eq("id", id)
+        : await query.insert(dbData);
+
+    if (dbError) return { error: "保存に失敗しました" };
+    revalidatePath(`/teams/${data.teamId}/settings`);
+    return { success: true };
+}
+
+// --- お知らせテンプレート ---
+export async function upsertAnnouncementTemplate(formData: FormData): Promise<ActionResponse> {
+    const { error, fieldErrors, data, supabase } = await validateTemplateRequest(formData);
+    if (error) return { error, fieldErrors };
+    if (!data || !supabase) return { error: "Unexpected error" };
+
+    const id = formData.get("id") as string;
+    const dbData = {
+        team_id: data.teamId!,
+        title: data.title!,
+        content: data.content!,
+    };
+
+    const query = supabase.from("announcement_templates");
+    const { error: dbError } = id
+        ? await query.update(dbData).eq("id", id)
+        : await query.insert(dbData);
+
+    if (dbError) return { error: "保存に失敗しました" };
+    revalidatePath(`/teams/${data.teamId}/settings`);
+    return { success: true };
+}
+
+// --- 削除系アクション ---
 export async function deleteEventTemplate(id: string) {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -49,27 +152,9 @@ export async function deleteEventTemplate(id: string) {
 
     const { data: tpl } = await supabase.from("event_templates").select("team_id").eq("id", id).single();
     if (!tpl) return { error: "見つかりません" };
+    if (!(await requireManagerRole(supabase, tpl.team_id, user.id))) return { error: "権限がありません" };
 
-    if (!(await checkManagerRole(supabase, tpl.team_id, user.id))) return { error: "権限がありません" };
-
-    const { error } = await supabase.from("event_templates").delete().eq("id", id);
-    if (error) return { error: "削除に失敗しました" };
-    return { success: true };
-}
-
-export async function upsertLocationTemplate(formData: FormData) {
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return { error: "Unauthorized" };
-
-    const teamId = formData.get("teamId") as string;
-    if (!(await checkManagerRole(supabase, teamId, user.id))) return { error: "権限がありません" };
-
-    const id = formData.get("id") as string;
-    const data = { team_id: teamId, name: formData.get("name") as string, url: (formData.get("url") as string) || null };
-    const { error } = id ? await supabase.from("location_templates").update(data).eq("id", id) : await supabase.from("location_templates").insert(data);
-    if (error) return { error: "保存に失敗しました" };
-    revalidatePath(`/teams/${teamId}/settings`);
+    await supabase.from("event_templates").delete().eq("id", id);
     return { success: true };
 }
 
@@ -80,25 +165,9 @@ export async function deleteLocationTemplate(id: string) {
 
     const { data: tpl } = await supabase.from("location_templates").select("team_id").eq("id", id).single();
     if (!tpl) return { error: "見つかりません" };
-    if (!(await checkManagerRole(supabase, tpl.team_id, user.id))) return { error: "権限がありません" };
+    if (!(await requireManagerRole(supabase, tpl.team_id, user.id))) return { error: "権限がありません" };
 
-    const { error } = await supabase.from("location_templates").delete().eq("id", id);
-    return error ? { error: "失敗" } : { success: true };
-}
-
-export async function upsertDescriptionTemplate(formData: FormData) {
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return { error: "Unauthorized" };
-
-    const teamId = formData.get("teamId") as string;
-    if (!(await checkManagerRole(supabase, teamId, user.id))) return { error: "権限がありません" };
-
-    const id = formData.get("id") as string;
-    const data = { team_id: teamId, title: formData.get("title") as string, content: formData.get("content") as string };
-    const { error } = id ? await supabase.from("description_templates").update(data).eq("id", id) : await supabase.from("description_templates").insert(data);
-    if (error) return { error: "保存に失敗しました" };
-    revalidatePath(`/teams/${teamId}/settings`);
+    await supabase.from("location_templates").delete().eq("id", id);
     return { success: true };
 }
 
@@ -109,79 +178,9 @@ export async function deleteDescriptionTemplate(id: string) {
 
     const { data: tpl } = await supabase.from("description_templates").select("team_id").eq("id", id).single();
     if (!tpl) return { error: "見つかりません" };
-    if (!(await checkManagerRole(supabase, tpl.team_id, user.id))) return { error: "権限がありません" };
+    if (!(await requireManagerRole(supabase, tpl.team_id, user.id))) return { error: "権限がありません" };
 
-    const { error } = await supabase.from("description_templates").delete().eq("id", id);
-    return error ? { error: "失敗" } : { success: true };
-}
-
-// ★修正: 画像削除ロジックを追加したチーム設定更新
-export async function updateTeamConfig(formData: FormData) {
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return { error: "Unauthorized" };
-
-    const teamId = formData.get("teamId") as string;
-    // ★セキュリティチェック (Admin以上)
-    if (!(await checkAdminRole(supabase, teamId, user.id))) return { error: "権限がありません" };
-
-    const name = formData.get("name") as string;
-    const typesText = formData.get("event_type_config") as string;
-    const types = typesText ? typesText.split("\n").map(t => t.trim()).filter(Boolean) : null;
-    const logoUrl = formData.get("logo_url") as string;
-
-    const fiscalMonth = parseInt(formData.get("fiscal_year_start_month") as string) || 4;
-    const fiscalDay = parseInt(formData.get("fiscal_year_start_day") as string) || 1;
-
-    // 更新前の情報を取得（古い画像のパスを知るため）
-    const { data: currentTeam } = await supabase.from("teams").select("logo_url").eq("id", teamId).single();
-
-    const { error } = await supabase
-        .from("teams")
-        .update({
-            name: name,
-            event_type_config: types,
-            logo_url: logoUrl || null,
-            fiscal_year_start_month: fiscalMonth,
-            fiscal_year_start_day: fiscalDay
-        })
-        .eq("id", teamId);
-
-    if (error) return { error: "設定の保存に失敗しました" };
-
-    // 古い画像の削除 (URLが変わった場合のみ実行)
-    if (currentTeam?.logo_url && currentTeam.logo_url !== logoUrl) {
-        try {
-            // 正規表現でパスを抽出
-            const match = currentTeam.logo_url.match(/\/images\/(.+)$/);
-            const path = match ? match[1] : null;
-            if (path) {
-                await supabase.storage.from("images").remove([path]);
-            }
-        } catch (e) {
-            console.error("Old logo deletion failed", e);
-            // 画像削除失敗は致命的エラーとしない
-        }
-    }
-
-    revalidatePath(`/teams/${teamId}/settings`);
-    revalidatePath(`/teams/${teamId}`, 'layout');
-    return { success: true };
-}
-
-export async function upsertAnnouncementTemplate(formData: FormData) {
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return { error: "Unauthorized" };
-
-    const teamId = formData.get("teamId") as string;
-    if (!(await checkManagerRole(supabase, teamId, user.id))) return { error: "権限がありません" };
-
-    const id = formData.get("id") as string;
-    const data = { team_id: teamId, title: formData.get("title") as string, content: formData.get("content") as string };
-    const { error } = id ? await supabase.from("announcement_templates").update(data).eq("id", id) : await supabase.from("announcement_templates").insert(data);
-    if (error) return { error: "保存に失敗しました" };
-    revalidatePath(`/teams/${teamId}/settings`);
+    await supabase.from("description_templates").delete().eq("id", id);
     return { success: true };
 }
 
@@ -192,8 +191,8 @@ export async function deleteAnnouncementTemplate(id: string) {
 
     const { data: tpl } = await supabase.from("announcement_templates").select("team_id").eq("id", id).single();
     if (!tpl) return { error: "見つかりません" };
-    if (!(await checkManagerRole(supabase, tpl.team_id, user.id))) return { error: "権限がありません" };
+    if (!(await requireManagerRole(supabase, tpl.team_id, user.id))) return { error: "権限がありません" };
 
-    const { error } = await supabase.from("announcement_templates").delete().eq("id", id);
-    return error ? { error: "失敗" } : { success: true };
+    await supabase.from("announcement_templates").delete().eq("id", id);
+    return { success: true };
 }

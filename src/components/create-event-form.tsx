@@ -15,32 +15,47 @@ import { format } from "date-fns";
 import { ja } from "date-fns/locale";
 import { CalendarIcon, Loader2, Plus, CalendarClock, Repeat, Copy, MapPin } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { DEFAULT_GRADE_CONFIG } from "@/lib/grade-logic";
+import { DEFAULT_GRADE_CONFIG, GradeConfig } from "@/lib/grade-logic";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
+import { FormError } from "@/components/ui/form-error";
+import { GlobalData } from "@/types/app";
 
-export function CreateEventForm({ teams, eventTemplates = [], locationTemplates = [], descTemplates = [] }: any) {
+// グレードコンフィグの型定義（JSONBからの変換用）
+type GradeOption = { offset: number; label: string; };
+
+type Props = {
+    teams: GlobalData['teams'];
+    eventTemplates: GlobalData['eventTemplates'];
+    locationTemplates: GlobalData['locationTemplates'];
+    descTemplates: GlobalData['descTemplates'];
+};
+
+export function CreateEventForm({ teams, eventTemplates = [], locationTemplates = [], descTemplates = [] }: Props) {
     const router = useRouter();
     const [isRecurring, setIsRecurring] = useState(false);
     const [selectedTeamId, setSelectedTeamId] = useState<string>(teams[0]?.id || "");
     const [date, setDate] = useState<Date | undefined>(new Date());
     const [isSubmitting, setIsSubmitting] = useState(false);
 
-    const currentTeam = teams.find((t: any) => t.id === selectedTeamId);
-    const eventTypes = currentTeam?.event_type_config || ['練習', '試合', 'その他'];
-    const gradeOptions = currentTeam?.grade_config || DEFAULT_GRADE_CONFIG;
+    const [errors, setErrors] = useState<Record<string, string[]>>({});
 
-    const myEventTemplates = eventTemplates.filter((t: any) => t.team_id === selectedTeamId);
-    const myLocTemplates = locationTemplates.filter((t: any) => t.team_id === selectedTeamId);
-    const myDescTemplates = descTemplates.filter((t: any) => t.team_id === selectedTeamId);
+    const currentTeam = teams.find(t => t.id === selectedTeamId);
+    const eventTypes: string[] = currentTeam?.event_type_config || ['練習', '試合', 'その他'];
+    // JSON型をGradeConfig型にキャスト
+    const gradeOptions: GradeOption[] = (currentTeam?.grade_config as unknown as GradeOption[]) || DEFAULT_GRADE_CONFIG;
+
+    const myEventTemplates = eventTemplates.filter(t => t.team_id === selectedTeamId);
+    const myLocTemplates = locationTemplates.filter(t => t.team_id === selectedTeamId);
+    const myDescTemplates = descTemplates.filter(t => t.team_id === selectedTeamId);
 
     const [formData, setFormData] = useState({
-        title: "", eventType: eventTypes[0], startTime: "09:00", endTime: "", location: "", locationUrl: "", description: "", scheduledAt: ""
+        title: "", eventType: eventTypes[0] || "練習", startTime: "09:00", endTime: "", location: "", locationUrl: "", description: "", scheduledAt: ""
     });
 
     useEffect(() => {
-        if (currentTeam?.event_type_config?.length > 0) {
-            setFormData(prev => ({ ...prev, eventType: currentTeam.event_type_config[0] }));
+        if (currentTeam?.event_type_config && currentTeam.event_type_config.length > 0) {
+            setFormData(prev => ({ ...prev, eventType: currentTeam.event_type_config![0] }));
         }
     }, [selectedTeamId, currentTeam]);
 
@@ -53,7 +68,7 @@ export function CreateEventForm({ teams, eventTemplates = [], locationTemplates 
     }, [date, formData.eventType, isRecurring]);
 
     const applyEventTemplate = (templateId: string) => {
-        const tpl = myEventTemplates.find((t: any) => t.id === templateId);
+        const tpl = myEventTemplates.find(t => t.id === templateId);
         if (!tpl) return;
 
         setFormData(prev => ({
@@ -74,8 +89,10 @@ export function CreateEventForm({ teams, eventTemplates = [], locationTemplates 
     };
 
     const handleAction = async (fd: FormData) => {
+        setErrors({});
+
         if (!date && !isRecurring) {
-            toast.error("日付を選択してください");
+            setErrors({ startAt: ["日付を選択してください"] });
             return;
         }
 
@@ -84,7 +101,6 @@ export function CreateEventForm({ teams, eventTemplates = [], locationTemplates 
             if (value) fd.set(key, value);
         });
 
-        // ★修正: 予約投稿日時をUTC ISO文字列に変換
         if (formData.scheduledAt) {
             const scheduledDate = new Date(formData.scheduledAt);
             fd.set("scheduledAt", scheduledDate.toISOString());
@@ -101,32 +117,26 @@ export function CreateEventForm({ teams, eventTemplates = [], locationTemplates 
             endDateTime.setHours(eh, em);
         }
 
+        let res;
         if (isRecurring) {
             fd.set("anchorDate", startDateTime.toISOString());
             if (endDateTime) fd.set("anchorEndDate", endDateTime.toISOString());
-
-            const res = await createRecurringEvents(fd);
-            if (res.error) {
-                toast.error(res.error);
-                setIsSubmitting(false);
-            } else {
-                toast.success(`${res.count}件の予定を作成しました`);
-                router.push("/events");
-                router.refresh();
-            }
+            res = await createRecurringEvents(fd);
         } else {
             fd.set("startAt", startDateTime.toISOString());
             if (endDateTime) fd.set("endAt", endDateTime.toISOString());
+            res = await createEvent(fd);
+        }
 
-            const res = await createEvent(fd);
-            if (res.error) {
-                toast.error(res.error);
-                setIsSubmitting(false);
-            } else {
-                toast.success("作成しました");
-                router.push(`/events/${res.id}`);
-                router.refresh();
-            }
+        if (res.error || res.fieldErrors) {
+            if (res.fieldErrors) setErrors(res.fieldErrors);
+            if (res.error) toast.error(res.error);
+            setIsSubmitting(false);
+        } else {
+            toast.success(res.count ? `${res.count}件の予定を作成しました` : "作成しました");
+            if (res.id) router.push(`/events/${res.id}`);
+            else router.push("/events");
+            router.refresh();
         }
     };
 
@@ -151,7 +161,7 @@ export function CreateEventForm({ teams, eventTemplates = [], locationTemplates 
                 <Label>配信チーム</Label>
                 <Select value={selectedTeamId} onValueChange={setSelectedTeamId}>
                     <SelectTrigger className="rounded-xl h-11"><SelectValue /></SelectTrigger>
-                    <SelectContent>{teams.map((t: any) => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}</SelectContent>
+                    <SelectContent>{teams.map(t => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}</SelectContent>
                 </Select>
             </div>
 
@@ -161,7 +171,7 @@ export function CreateEventForm({ teams, eventTemplates = [], locationTemplates 
                     <Select onValueChange={applyEventTemplate}>
                         <SelectTrigger className="bg-white h-9 text-xs w-full border-slate-200"><SelectValue placeholder="イベント雛形から読み込む" /></SelectTrigger>
                         <SelectContent>
-                            {myEventTemplates.map((t: any) => <SelectItem key={t.id} value={t.id}>{t.name} ({t.title})</SelectItem>)}
+                            {myEventTemplates.map(t => <SelectItem key={t.id} value={t.id}>{t.name} ({t.title})</SelectItem>)}
                         </SelectContent>
                     </Select>
                 </div>
@@ -196,13 +206,14 @@ export function CreateEventForm({ teams, eventTemplates = [], locationTemplates 
                     <Label>日付</Label>
                     <Popover>
                         <PopoverTrigger asChild>
-                            <Button variant="outline" className="w-full justify-start rounded-xl h-11 bg-white border-slate-200 text-left font-normal">
+                            <Button variant="outline" className={cn("w-full justify-start rounded-xl h-11 bg-white border-slate-200 text-left font-normal", errors.startAt ? "border-red-300 bg-red-50" : "")}>
                                 <CalendarIcon className="mr-2 h-4 w-4 text-primary" />
                                 {date ? format(date, "yyyy/MM/dd (E)", { locale: ja }) : "日付を選択"}
                             </Button>
                         </PopoverTrigger>
                         <PopoverContent className="w-auto p-0"><Calendar mode="single" selected={date} onSelect={setDate} initialFocus /></PopoverContent>
                     </Popover>
+                    <FormError messages={errors.startAt} />
                 </div>
             )}
 
@@ -221,27 +232,32 @@ export function CreateEventForm({ teams, eventTemplates = [], locationTemplates 
                 <div className="space-y-2">
                     <Label>属性</Label>
                     <Select value={formData.eventType} onValueChange={(v) => setFormData({ ...formData, eventType: v })}>
-                        <SelectTrigger className="rounded-xl h-11"><SelectValue /></SelectTrigger>
-                        <SelectContent>{eventTypes.map((t: string) => <SelectItem key={t} value={t}>{t}</SelectItem>)}</SelectContent>
+                        <SelectTrigger className={cn("rounded-xl h-11", errors.eventType && "border-red-300")}><SelectValue /></SelectTrigger>
+                        <SelectContent>{eventTypes.map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}</SelectContent>
                     </Select>
+                    <FormError messages={errors.eventType} />
                 </div>
                 <div className="space-y-2">
                     <Label>タイトル</Label>
-                    <Input name="title" value={formData.title} onChange={(e) => setFormData({ ...formData, title: e.target.value })} required className="rounded-xl h-11 font-bold" />
+                    <Input name="title" value={formData.title} onChange={(e) => setFormData({ ...formData, title: e.target.value })} required className={cn("rounded-xl h-11 font-bold", errors.title && "border-red-300 bg-red-50")} />
+                    <FormError messages={errors.title} />
                 </div>
             </div>
 
             <div className="space-y-2">
                 <Label>場所</Label>
                 <div className="flex gap-2">
-                    <Input placeholder="グラウンド名など" name="location" value={formData.location} onChange={(e) => setFormData({ ...formData, location: e.target.value })} className="rounded-xl h-11 flex-1" />
+                    <div className="flex-1">
+                        <Input placeholder="グラウンド名など" name="location" value={formData.location} onChange={(e) => setFormData({ ...formData, location: e.target.value })} className={cn("rounded-xl h-11", errors.location && "border-red-300")} />
+                        <FormError messages={errors.location} />
+                    </div>
                     {myLocTemplates.length > 0 && (
                         <Select onValueChange={(id) => {
-                            const loc = myLocTemplates.find((l: any) => l.id === id);
+                            const loc = myLocTemplates.find(l => l.id === id);
                             if (loc) setFormData(prev => ({ ...prev, location: loc.name, locationUrl: loc.url || "" }));
                         }}>
                             <SelectTrigger className="w-[100px] h-11 rounded-xl text-[10px]"><SelectValue placeholder="登録済" /></SelectTrigger>
-                            <SelectContent>{myLocTemplates.map((l: any) => <SelectItem key={l.id} value={l.id}>{l.name}</SelectItem>)}</SelectContent>
+                            <SelectContent>{myLocTemplates.map(l => <SelectItem key={l.id} value={l.id}>{l.name}</SelectItem>)}</SelectContent>
                         </Select>
                     )}
                 </div>
@@ -252,9 +268,10 @@ export function CreateEventForm({ teams, eventTemplates = [], locationTemplates 
                         name="locationUrl"
                         value={formData.locationUrl}
                         onChange={(e) => setFormData({ ...formData, locationUrl: e.target.value })}
-                        className="rounded-xl h-11 pl-9 text-sm"
+                        className={cn("rounded-xl h-11 pl-9 text-sm", errors.locationUrl && "border-red-300")}
                     />
                 </div>
+                <FormError messages={errors.locationUrl} />
             </div>
 
             <div className="space-y-2">
@@ -263,12 +280,13 @@ export function CreateEventForm({ teams, eventTemplates = [], locationTemplates 
                     name="description"
                     value={formData.description}
                     onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                    className="min-h-[120px] rounded-xl leading-relaxed"
+                    className={cn("min-h-[120px] rounded-xl leading-relaxed", errors.description && "border-red-300")}
                     placeholder="雨天時：7時に判断します など"
                 />
+                <FormError messages={errors.description} />
                 {myDescTemplates.length > 0 && (
                     <div className="flex flex-wrap gap-2 pt-1">
-                        {myDescTemplates.map((d: any) => (
+                        {myDescTemplates.map(d => (
                             <Button key={d.id} type="button" variant="outline" size="sm" className="h-6 text-[10px] px-2 bg-slate-50" onClick={() => insertDescription(d.content)}>
                                 <Plus className="h-3 w-3 mr-1" /> {d.title}
                             </Button>
@@ -287,8 +305,9 @@ export function CreateEventForm({ teams, eventTemplates = [], locationTemplates 
                         name="scheduledAt"
                         value={formData.scheduledAt}
                         onChange={(e) => setFormData({ ...formData, scheduledAt: e.target.value })}
-                        className="rounded-xl h-11 bg-white w-full sm:w-auto"
+                        className={cn("rounded-xl h-11 bg-white w-full sm:w-auto", errors.scheduledAt && "border-red-300")}
                     />
+                    <FormError messages={errors.scheduledAt} />
                     <p className="text-[10px] text-slate-400">指定した日時になるまで一般メンバーには表示されません。</p>
                 </div>
             )}
@@ -296,7 +315,7 @@ export function CreateEventForm({ teams, eventTemplates = [], locationTemplates 
             <div className="space-y-2">
                 <Label>対象学年（未選択なら全員）</Label>
                 <div className="grid grid-cols-3 gap-2 p-3 bg-slate-50 rounded-2xl border">
-                    {gradeOptions.map((opt: any) => (
+                    {gradeOptions.map(opt => (
                         <div key={opt.offset} className="flex items-center gap-2">
                             <Checkbox name="gradeOffsets" value={opt.offset.toString()} id={`g-${opt.offset}`} className="rounded-md" />
                             <Label htmlFor={`g-${opt.offset}`} className="text-xs font-medium cursor-pointer">{opt.label}</Label>

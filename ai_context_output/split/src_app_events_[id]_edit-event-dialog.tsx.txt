@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { updateEvent, deleteEvent } from "../actions";
+import { updateEvent, deleteEvent } from "@/actions/event-actions";
 import { Button } from "@/components/ui/button";
 import {
     Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter, DialogDescription
@@ -19,7 +19,8 @@ import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 import { Checkbox } from "@/components/ui/checkbox";
-import { DEFAULT_GRADE_CONFIG, calculateGraduationYear, getCurrentFiscalYear } from "@/lib/grade-logic";
+import { DEFAULT_GRADE_CONFIG, getCurrentFiscalYear } from "@/lib/grade-logic";
+import { FormError } from "@/components/ui/form-error"; // 追加
 
 type Props = {
     event: any;
@@ -34,8 +35,6 @@ type Props = {
     };
 };
 
-// ヘルパー: Dateオブジェクトを datetime-local 用の文字列 (YYYY-MM-DDTHH:mm) に変換
-// .toISOString() はUTCになるため使わず、ローカル時間でフォーマットする
 const toLocalISOString = (date: Date) => {
     const pad = (n: number) => n.toString().padStart(2, '0');
     return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
@@ -46,11 +45,11 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
     const [open, setOpen] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
+    const [errors, setErrors] = useState<Record<string, string[]>>({}); // エラー状態
 
     const startDate = new Date(event.start_at);
     const endDate = event.end_at ? new Date(event.end_at) : null;
 
-    // ★修正: UTC文字列をDate化し、ローカル時間のフォーマット文字列に変換して初期値とする
     const initialScheduledAt = event.scheduled_at
         ? toLocalISOString(new Date(event.scheduled_at))
         : "";
@@ -81,6 +80,8 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
     const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault();
         setIsSubmitting(true);
+        setErrors({});
+
         try {
             const submitData = new FormData();
             submitData.set("id", event.id);
@@ -90,7 +91,6 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
             submitData.set("locationUrl", formData.locationUrl);
             submitData.set("description", formData.description);
 
-            // ★修正: 入力されたローカル時間をUTCのISO文字列に変換して送信
             if (formData.scheduledAt) {
                 submitData.set("scheduledAt", new Date(formData.scheduledAt).toISOString());
             }
@@ -111,12 +111,19 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
 
             formData.gradeOffsets.forEach(g => submitData.append("gradeOffsets", g));
 
-            await updateEvent(submitData);
-            setOpen(false);
-            toast.success("イベントを更新しました");
+            const res = await updateEvent(submitData);
+
+            if (res?.error || res?.fieldErrors) {
+                if (res.fieldErrors) setErrors(res.fieldErrors);
+                if (res.error) toast.error(res.error);
+                setIsSubmitting(false);
+            } else {
+                toast.success("イベントを更新しました");
+                setOpen(false);
+                setIsSubmitting(false);
+            }
         } catch (error) {
             toast.error("更新に失敗しました");
-        } finally {
             setIsSubmitting(false);
         }
     };
@@ -179,6 +186,7 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                                 </PopoverTrigger>
                                 <PopoverContent className="w-auto p-0"><Calendar mode="single" selected={date} onSelect={setDate} initialFocus /></PopoverContent>
                             </Popover>
+                            <FormError messages={errors.startAt} />
                         </div>
                         <div className="flex gap-2">
                             <div className="space-y-2 flex-1">
@@ -198,11 +206,18 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                             <SelectTrigger className="rounded-xl h-10"><SelectValue /></SelectTrigger>
                             <SelectContent>{eventTypes.map((t) => (<SelectItem key={t} value={t}>{t}</SelectItem>))}</SelectContent>
                         </Select>
+                        <FormError messages={errors.eventType} />
                     </div>
 
                     <div className="space-y-2">
                         <Label>タイトル</Label>
-                        <Input value={formData.title} onChange={e => setFormData({ ...formData, title: e.target.value })} required className="rounded-xl h-10 font-bold" />
+                        <Input
+                            value={formData.title}
+                            onChange={e => setFormData({ ...formData, title: e.target.value })}
+                            required
+                            className={cn("rounded-xl h-10 font-bold", errors.title && "border-red-300")}
+                        />
+                        <FormError messages={errors.title} />
                     </div>
 
                     <div className="space-y-2">
@@ -215,16 +230,33 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                                 </Select>
                             )}
                         </div>
-                        <Input placeholder="場所名" value={formData.location} onChange={e => setFormData({ ...formData, location: e.target.value })} className="rounded-xl h-10" />
+                        <Input
+                            placeholder="場所名"
+                            value={formData.location}
+                            onChange={e => setFormData({ ...formData, location: e.target.value })}
+                            className={cn("rounded-xl h-10", errors.location && "border-red-300")}
+                        />
+                        <FormError messages={errors.location} />
                         <div className="relative pt-1">
                             <MapPin className="absolute left-2 top-3.5 h-4 w-4 text-gray-400" />
-                            <Input className="pl-8 rounded-xl h-10" placeholder="Google Maps URL (任意)" value={formData.locationUrl} onChange={e => setFormData({ ...formData, locationUrl: e.target.value })} />
+                            <Input
+                                className={cn("pl-8 rounded-xl h-10", errors.locationUrl && "border-red-300")}
+                                placeholder="Google Maps URL (任意)"
+                                value={formData.locationUrl}
+                                onChange={e => setFormData({ ...formData, locationUrl: e.target.value })}
+                            />
                         </div>
+                        <FormError messages={errors.locationUrl} />
                     </div>
 
                     <div className="space-y-2">
                         <Label>詳細</Label>
-                        <Textarea value={formData.description} onChange={e => setFormData({ ...formData, description: e.target.value })} className="min-h-[100px] rounded-xl" />
+                        <Textarea
+                            value={formData.description}
+                            onChange={e => setFormData({ ...formData, description: e.target.value })}
+                            className={cn("min-h-[100px] rounded-xl", errors.description && "border-red-300")}
+                        />
+                        <FormError messages={errors.description} />
                         {descriptionTemplates.length > 0 && (
                             <div className="flex flex-wrap gap-2 pt-1">
                                 {descriptionTemplates.map(d => (
@@ -257,10 +289,11 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                         <Label className="flex items-center gap-2 text-slate-700"><CalendarClock className="h-4 w-4" /> 予約投稿日時</Label>
                         <Input
                             type="datetime-local"
-                            className="rounded-xl h-10 w-full sm:w-auto"
+                            className={cn("rounded-xl h-10 w-full sm:w-auto", errors.scheduledAt && "border-red-300")}
                             value={formData.scheduledAt}
                             onChange={e => setFormData({ ...formData, scheduledAt: e.target.value })}
                         />
+                        <FormError messages={errors.scheduledAt} />
                         <p className="text-[10px] text-slate-400">設定しない（空欄の）場合は即時公開扱いになります。</p>
                     </div>
 

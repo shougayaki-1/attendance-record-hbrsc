@@ -10,17 +10,23 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { DEFAULT_GRADE_CONFIG } from "@/lib/grade-logic";
 import { UserPlus, Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { FormError } from "@/components/ui/form-error"; // 追加
+import { cn } from "@/lib/utils";
 
 export function AddMemberDialog({ teamId, category }: { teamId: string; category: "school" | "general" }) {
     const [open, setOpen] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [errors, setErrors] = useState<Record<string, string[]>>({});
 
     async function handleSubmit(formData: FormData) {
         setIsSubmitting(true);
+        setErrors({});
+
         const res = await addMember(formData);
 
-        if (res && 'error' in res) {
-            toast.error(res.error as string);
+        if (res.error || res.fieldErrors) {
+            if (res.fieldErrors) setErrors(res.fieldErrors);
+            if (res.error) toast.error(res.error);
             setIsSubmitting(false);
         } else {
             toast.success("メンバーを登録しました");
@@ -52,7 +58,14 @@ export function AddMemberDialog({ teamId, category }: { teamId: string; category
 
                     <div className="space-y-2">
                         <Label htmlFor="name">名前</Label>
-                        <Input id="name" name="name" placeholder="山田 太郎" required className="rounded-xl h-11" />
+                        <Input
+                            id="name"
+                            name="name"
+                            placeholder="山田 太郎"
+                            required
+                            className={cn("rounded-xl h-11", errors.name && "border-red-300")}
+                        />
+                        <FormError messages={errors.name} />
                     </div>
 
                     {category === "school" && (
@@ -83,6 +96,7 @@ export function AddMemberDialog({ teamId, category }: { teamId: string; category
                                 ))}
                             </SelectContent>
                         </Select>
+                        <FormError messages={errors.birthMonth} />
                     </div>
 
                     <DialogFooter className="pt-4">

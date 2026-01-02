@@ -3,8 +3,14 @@
 import { createClient } from "@/utils/supabase/server";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
+import { loginSchema, signupSchema, passwordSchema, emailSchema, profileSchema } from "@/lib/schemas"; // 追加
 
-// ベースURLの取得ロジックを強化 (Vercel環境とカスタム環境変数を考慮)
+export type ActionResponse = {
+    success?: boolean;
+    error?: string;
+    fieldErrors?: Record<string, string[]>;
+};
+
 const getBaseUrl = () => {
     if (process.env.NEXT_PUBLIC_BASE_URL) return process.env.NEXT_PUBLIC_BASE_URL;
     if (process.env.VERCEL_URL) return `https://${process.env.VERCEL_URL}`;
@@ -13,63 +19,70 @@ const getBaseUrl = () => {
 
 const BASE_URL = getBaseUrl();
 
-// --- Googleログイン ---
+// --- Googleログイン (変更なし) ---
 export async function loginWithGoogle() {
     const supabase = await createClient();
     const { data, error } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: {
             redirectTo: `${BASE_URL}/auth/callback`,
-            queryParams: {
-                access_type: 'offline',
-                prompt: 'consent',
-            },
+            queryParams: { access_type: 'offline', prompt: 'consent' },
         },
     });
-
-    if (error) {
-        console.error("Google Login Error:", error);
-        redirect("/login?error=google_auth_failed");
-    }
-
-    if (data.url) {
-        redirect(data.url);
-    }
+    if (error) { console.error("Google Login Error:", error); redirect("/login?error=google_auth_failed"); }
+    if (data.url) redirect(data.url);
 }
 
 // --- メールログイン ---
-export async function login(formData: FormData) {
+export async function login(formData: FormData): Promise<ActionResponse> {
     const supabase = await createClient();
-    const email = formData.get("email") as string;
-    const password = formData.get("password") as string;
+    const rawData = {
+        email: formData.get("email"),
+        password: formData.get("password"),
+    };
 
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
-
-    if (error) {
-        return { error: error.message };
+    const validated = loginSchema.safeParse(rawData);
+    if (!validated.success) {
+        return {
+            error: "入力内容を確認してください",
+            fieldErrors: validated.error.flatten().fieldErrors as Record<string, string[]>
+        };
     }
+
+    const { error } = await supabase.auth.signInWithPassword({
+        email: validated.data.email,
+        password: validated.data.password
+    });
+
+    if (error) return { error: "メールアドレスまたはパスワードが間違っています" };
 
     revalidatePath("/", "layout");
     return { success: true };
 }
 
 // --- 新規登録 ---
-export async function signup(formData: FormData) {
+export async function signup(formData: FormData): Promise<ActionResponse> {
     const supabase = await createClient();
-    const email = formData.get("email") as string;
-    const password = formData.get("password") as string;
+    const rawData = {
+        email: formData.get("email"),
+        password: formData.get("password"),
+    };
+
+    const validated = signupSchema.safeParse(rawData);
+    if (!validated.success) {
+        return {
+            error: "入力内容を確認してください",
+            fieldErrors: validated.error.flatten().fieldErrors as Record<string, string[]>
+        };
+    }
 
     const { error } = await supabase.auth.signUp({
-        email,
-        password,
-        options: {
-            emailRedirectTo: `${BASE_URL}/auth/callback`
-        }
+        email: validated.data.email,
+        password: validated.data.password,
+        options: { emailRedirectTo: `${BASE_URL}/auth/callback` }
     });
 
-    if (error) {
-        return { error: error.message };
-    }
+    if (error) return { error: error.message };
 
     return { success: true };
 }
@@ -82,48 +95,96 @@ export async function signOut() {
 }
 
 // --- パスワードリセットメール送信 ---
-export async function forgotPassword(formData: FormData) {
+export async function forgotPassword(formData: FormData): Promise<ActionResponse> {
     const supabase = await createClient();
-    const email = formData.get("email") as string;
+    const rawData = { email: formData.get("email") };
 
-    const { error } = await supabase.auth.resetPasswordForEmail(email, {
+    const validated = emailSchema.safeParse(rawData);
+    if (!validated.success) {
+        return { fieldErrors: validated.error.flatten().fieldErrors as Record<string, string[]> };
+    }
+
+    const { error } = await supabase.auth.resetPasswordForEmail(validated.data.email, {
         redirectTo: `${BASE_URL}/auth/callback?next=/reset-password`,
     });
 
-    if (error) {
-        return { error: error.message };
-    }
+    if (error) return { error: error.message };
     return { success: true };
 }
 
 // --- パスワード更新 ---
-export async function updatePassword(formData: FormData) {
+export async function updatePassword(formData: FormData): Promise<ActionResponse> {
     const supabase = await createClient();
-    const password = formData.get("password") as string;
+    const rawData = { password: formData.get("password") };
 
-    const { error } = await supabase.auth.updateUser({ password });
-
-    if (error) {
-        return { error: error.message };
+    const validated = passwordSchema.safeParse(rawData);
+    if (!validated.success) {
+        return { fieldErrors: validated.error.flatten().fieldErrors as Record<string, string[]> };
     }
+
+    const { error } = await supabase.auth.updateUser({ password: validated.data.password });
+
+    if (error) return { error: error.message };
 
     revalidatePath("/", "layout");
     return { success: true };
 }
 
 // --- メールアドレス変更 ---
-export async function updateEmail(formData: FormData) {
+export async function updateEmail(formData: FormData): Promise<ActionResponse> {
     const supabase = await createClient();
-    const email = formData.get("email") as string;
+    const rawData = { email: formData.get("email") };
+
+    const validated = emailSchema.safeParse(rawData);
+    if (!validated.success) {
+        return { fieldErrors: validated.error.flatten().fieldErrors as Record<string, string[]> };
+    }
 
     const { error } = await supabase.auth.updateUser(
-        { email },
+        { email: validated.data.email },
         { emailRedirectTo: `${BASE_URL}/profile` }
     );
 
-    if (error) {
-        return { error: error.message };
+    if (error) return { error: error.message };
+
+    return { success: true };
+}
+
+// --- ★新規: プロフィール更新 (Server Action化) ---
+export async function updateProfile(formData: FormData): Promise<ActionResponse> {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return { error: "Unauthorized" };
+
+    const rawData = { name: formData.get("name") };
+    const avatarUrl = formData.get("avatarUrl") as string;
+
+    const validated = profileSchema.safeParse(rawData);
+    if (!validated.success) {
+        return { fieldErrors: validated.error.flatten().fieldErrors as Record<string, string[]> };
     }
 
+    // 古いアバターの削除用
+    const { data: currentProfile } = await supabase.from("profiles").select("avatar_url").eq("id", user.id).single();
+
+    const { error } = await supabase.from("profiles").update({
+        name: validated.data.name,
+        avatar_url: avatarUrl || null
+    }).eq("id", user.id);
+
+    if (error) return { error: "更新に失敗しました" };
+
+    // 画像差し替え時の削除処理
+    if (currentProfile?.avatar_url && currentProfile.avatar_url !== avatarUrl) {
+        try {
+            const match = currentProfile.avatar_url.match(/\/images\/(.+)$/);
+            const path = match ? match[1] : null;
+            if (path) await supabase.storage.from("images").remove([path]);
+        } catch (e) {
+            console.error("Failed to clean up old avatar", e);
+        }
+    }
+
+    revalidatePath("/profile");
     return { success: true };
 }

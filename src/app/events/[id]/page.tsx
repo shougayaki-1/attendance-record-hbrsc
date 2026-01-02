@@ -2,18 +2,17 @@ import { createClient } from "@/utils/supabase/server";
 import { notFound, redirect } from "next/navigation";
 import { format } from "date-fns";
 import { ja } from "date-fns/locale";
-import { MapPin, Clock, AlignLeft, Trash2, CalendarClock, Smile } from "lucide-react";
+import { MapPin, Clock, Smile } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { AttendanceList } from "./attendance-list";
-import { deleteEvent } from "@/actions/event-actions";
 import { EditEventDialog } from "./edit-event-dialog";
 import { AddToCalendarButton } from "@/components/add-to-calendar";
 import { LinkifiedText } from "@/components/linkified-text";
 import { AttendanceToggle } from "@/app/family/attendance-toggle";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Role } from "@/lib/permissions";
+import { MemberWithTeam } from "@/types/app";
 
 export default async function EventDetailPage({ params }: { params: Promise<{ id: string }> }) {
     const { id } = await params;
@@ -29,7 +28,9 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
 
     if (!event) notFound();
 
-    const teamData = event.teams as any;
+    const teamData = Array.isArray(event.teams) ? event.teams[0] : event.teams;
+    if (!teamData) notFound();
+
     const fMonth = teamData.fiscal_year_start_month || 4;
     const fDay = teamData.fiscal_year_start_day || 1;
 
@@ -45,7 +46,6 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
     const isScheduled = event.scheduled_at && new Date(event.scheduled_at) > new Date();
     if (isScheduled && !canManageEvent) notFound();
 
-    // テンプレート類とメンバーデータの取得
     const [lt, dt, rawMembers, attendances, familyUser] = await Promise.all([
         supabase.from("location_templates").select("*").eq("team_id", event.team_id),
         supabase.from("description_templates").select("*").eq("team_id", event.team_id),
@@ -54,7 +54,6 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
         supabase.from("family_users").select("family_id").eq("user_id", user.id).single()
     ]);
 
-    // スタッフ（Coach以上）のFamily IDリストを取得
     const { data: staffUsers } = await supabase
         .from("team_admins")
         .select("user_id")
@@ -75,25 +74,24 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
 
     const attendedMemberIds = new Set(attendances.data?.map(a => a.member_id));
 
-    // メンバーフィルタリング
-    let members = (rawMembers.data || []).filter((m: any) => {
+    // ★型変換
+    const members: any[] = (rawMembers.data || []).map(m => {
+        const t = Array.isArray(m.teams) ? m.teams[0] : m.teams;
+        return {
+            ...m,
+            teams: t ? { category: t.category } : null
+        };
+    }).filter(m => {
         const isActiveOrAttended = m.status === 'active' || attendedMemberIds.has(m.id);
         if (!isActiveOrAttended) return false;
 
         if (event.target_grad_years && event.target_grad_years.length > 0) {
-            // スタッフ（またはその家族）なら、学年指定に関わらず常に表示する
             if (m.family_id && staffFamilyIds.includes(m.family_id)) return true;
-
             if (!m.graduation_year) return false;
             if (!event.target_grad_years.includes(m.graduation_year)) return false;
         }
         return true;
     });
-
-    members = members.map((m: any) => ({
-        ...m,
-        teams: Array.isArray(m.teams) ? m.teams[0] : m.teams
-    }));
 
     let myChildren: any[] = [];
     if (familyUser.data) {
@@ -132,7 +130,7 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
                                     teamConfig={teamData.event_type_config}
                                     locationTemplates={lt.data || []}
                                     descriptionTemplates={dt.data || []}
-                                    team={teamData} // ★修正: teamDataを渡す
+                                    team={teamData}
                                 />
                             )}
                         </div>
@@ -185,7 +183,7 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
 
             <AttendanceList
                 eventId={id}
-                members={members as any} // 型定義の不整合回避用
+                members={members}
                 attendances={attendances.data || []}
                 userRole={userRole}
                 fMonth={fMonth}

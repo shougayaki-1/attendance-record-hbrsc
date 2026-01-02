@@ -3,20 +3,14 @@
 import { createClient } from "@/utils/supabase/server";
 import { revalidatePath } from "next/cache";
 import { calculateGraduationYearFromDob } from "@/lib/grade-logic";
-
-async function checkAdminRole(supabase: any, teamId: string, userId: string) {
-    const { data: team } = await supabase.from("teams").select("owner_id").eq("id", teamId).single();
-    if (team?.owner_id === userId) return true;
-    const { data: admin } = await supabase.from("team_admins").select("role").eq("team_id", teamId).eq("user_id", userId).single();
-    return admin && admin.role === 'admin';
-}
+import { requireAdminRole } from "@/lib/auth-check";
 
 export async function createMemberInvite(teamId: string, memberIds: string[], role: string = 'general') {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error("Unauthorized");
 
-    if (!(await checkAdminRole(supabase, teamId, user.id))) throw new Error("権限がありません");
+    if (!(await requireAdminRole(supabase, teamId, user.id))) throw new Error("権限がありません");
 
     const token = crypto.randomUUID();
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
@@ -34,6 +28,7 @@ export async function acceptMemberInvite(token: string) {
     if (!user) return { success: false, message: "ログインしてください" };
 
     const { data: invite } = await supabase.from("member_invitations").select("*").eq("token", token).gt("expires_at", new Date().toISOString()).is("used_at", null).single();
+
     if (!invite) return { success: false, message: "無効な招待リンクです" };
 
     let { data: familyUser } = await supabase.from("family_users").select("family_id").eq("user_id", user.id).single();
@@ -49,8 +44,9 @@ export async function acceptMemberInvite(token: string) {
         await supabase.from("members").update({ family_id: familyUser.family_id }).in("id", invite.target_member_ids);
     }
 
+    // roleカラムはDB定義上 string | null なので型変換
     if (invite.role && invite.role !== 'general') {
-        await supabase.from("team_admins").upsert({ team_id: invite.team_id, user_id: user.id, role: invite.role }, { onConflict: 'team_id, user_id' });
+        await supabase.from("team_admins").upsert({ team_id: invite.team_id, user_id: user.id, role: invite.role as any }, { onConflict: 'team_id, user_id' });
     }
 
     await supabase.from("member_invitations").update({ used_at: new Date().toISOString() }).eq("id", invite.id);
@@ -66,14 +62,15 @@ export async function bulkInsertMembers(teamId: string, rows: CsvMemberData[], o
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { success: false, message: "Unauthorized" };
 
-    if (!(await checkAdminRole(supabase, teamId, user.id))) return { success: false, message: "権限がありません" };
+    if (!(await requireAdminRole(supabase, teamId, user.id))) return { success: false, message: "権限がありません" };
 
     const { data: team, error: teamError } = await supabase.from("teams").select("*").eq("id", teamId).single();
-    if (teamError) return { success: false, message: "チーム情報が取得できません" };
+    if (teamError || !team) return { success: false, message: "チーム情報が取得できません" };
 
-    const baseAge = (team as any).base_graduation_age || 12;
-    const fMonth = team.fiscal_year_start_month || 4;
-    const fDay = team.fiscal_year_start_day || 1;
+    // ★修正: as any を削除し、型安全にアクセス
+    const baseAge = team.base_graduation_age ?? 12;
+    const fMonth = team.fiscal_year_start_month ?? 4;
+    const fDay = team.fiscal_year_start_day ?? 1;
     const isSchool = team.category === 'school';
 
     const insertedMembersMap: Record<number, string> = {};
@@ -82,11 +79,11 @@ export async function bulkInsertMembers(teamId: string, rows: CsvMemberData[], o
         for (let i = 0; i < rows.length; i++) {
             const row = rows[i];
             if (row.name && row.birthday) {
-                // Claim Code Retry
                 let retryCount = 0;
                 let inserted = null;
                 while (retryCount < 3 && !inserted) {
                     const gradYear = isSchool ? calculateGraduationYearFromDob(row.birthday, baseAge, fMonth, fDay) : null;
+
                     const { data, error } = await supabase.from("members").insert({
                         team_id: teamId,
                         name: row.name,

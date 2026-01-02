@@ -11,6 +11,8 @@ import { Card, CardContent, CardFooter } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { Loader2, Send, CalendarClock, Copy } from "lucide-react";
 import { toast } from "sonner";
+import { FormError } from "@/components/ui/form-error"; // 追加
+import { cn } from "@/lib/utils";
 
 type Props = {
     teams: { id: string; name: string }[];
@@ -20,10 +22,11 @@ type Props = {
 
 export function CreateInfoForm({ teams, defaultTeamId, announcementTemplates = [] }: Props) {
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [errors, setErrors] = useState<Record<string, string[]>>({}); // エラー状態
 
     const [title, setTitle] = useState("");
     const [content, setContent] = useState("");
-    const [scheduledAt, setScheduledAt] = useState(""); // 入力値 (YYYY-MM-DDTHH:mm)
+    const [scheduledAt, setScheduledAt] = useState("");
 
     const initialTeamId = defaultTeamId && teams.some(t => t.id === defaultTeamId)
         ? defaultTeamId
@@ -40,32 +43,34 @@ export function CreateInfoForm({ teams, defaultTeamId, announcementTemplates = [
     const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault();
         setIsSubmitting(true);
+        setErrors({}); // エラーリセット
+
         try {
             const formData = new FormData(e.currentTarget);
 
-            // ★修正: 予約日時をISO文字列(UTC)に変換してセット
             if (scheduledAt) {
                 const date = new Date(scheduledAt);
                 formData.set("scheduledAt", date.toISOString());
             }
 
-            // Stateの値も明示的にセット
             if (title) formData.set("title", title);
             if (content) formData.set("content", content);
 
             const res = await createAnnouncement(formData);
 
-            if (res.error) {
-                toast.error(res.error);
+            if (res.error || res.fieldErrors) {
+                if (res.fieldErrors) setErrors(res.fieldErrors);
+                if (res.error) toast.error(res.error);
+                setIsSubmitting(false);
             } else {
                 toast.success(scheduledAt ? "予約投稿を保存しました" : "お知らせを配信しました");
                 setTitle("");
                 setContent("");
                 setScheduledAt("");
+                setIsSubmitting(false);
             }
         } catch {
             toast.error("エラーが発生しました");
-        } finally {
             setIsSubmitting(false);
         }
     };
@@ -80,6 +85,7 @@ export function CreateInfoForm({ teams, defaultTeamId, announcementTemplates = [
                             <SelectTrigger className="rounded-xl h-10"><SelectValue placeholder="チームを選択" /></SelectTrigger>
                             <SelectContent>{teams.map((team) => (<SelectItem key={team.id} value={team.id}>{team.name}</SelectItem>))}</SelectContent>
                         </Select>
+                        <FormError messages={errors.teamId} />
                     </div>
 
                     {announcementTemplates.length > 0 && (
@@ -98,21 +104,45 @@ export function CreateInfoForm({ teams, defaultTeamId, announcementTemplates = [
                             <div className="flex items-center space-x-2"><RadioGroupItem value="normal" id="normal" /><Label htmlFor="normal" className="font-normal cursor-pointer text-slate-700">通常</Label></div>
                             <div className="flex items-center space-x-2"><RadioGroupItem value="high" id="high" className="text-red-500 border-red-500 text-red-600 focus:ring-red-500" /><Label htmlFor="high" className="font-bold cursor-pointer text-red-600">重要</Label></div>
                         </RadioGroup>
+                        <FormError messages={errors.importance} />
                     </div>
 
                     <div className="space-y-2">
                         <Label>タイトル</Label>
-                        <Input name="title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="例: 今月の予定について" required className="rounded-xl h-10 font-bold" />
+                        <Input
+                            name="title"
+                            value={title}
+                            onChange={(e) => setTitle(e.target.value)}
+                            placeholder="例: 今月の予定について"
+                            required
+                            className={cn("rounded-xl h-10 font-bold", errors.title && "border-red-300 bg-red-50")}
+                        />
+                        <FormError messages={errors.title} />
                     </div>
 
                     <div className="space-y-2">
                         <Label>本文</Label>
-                        <Textarea name="content" value={content} onChange={(e) => setContent(e.target.value)} placeholder="詳細を入力してください..." className="min-h-[200px] rounded-xl leading-relaxed" required />
+                        <Textarea
+                            name="content"
+                            value={content}
+                            onChange={(e) => setContent(e.target.value)}
+                            placeholder="詳細を入力してください..."
+                            className={cn("min-h-[200px] rounded-xl leading-relaxed", errors.content && "border-red-300")}
+                            required
+                        />
+                        <FormError messages={errors.content} />
                     </div>
 
                     <div className="space-y-2 pt-2 border-t">
                         <Label className="flex items-center gap-2 text-slate-700"><CalendarClock className="h-4 w-4" /> 予約投稿 (任意)</Label>
-                        <Input type="datetime-local" name="scheduledAt" className="rounded-xl h-10 w-full sm:w-auto" value={scheduledAt} onChange={e => setScheduledAt(e.target.value)} />
+                        <Input
+                            type="datetime-local"
+                            name="scheduledAt"
+                            className={cn("rounded-xl h-10 w-full sm:w-auto", errors.scheduledAt && "border-red-300")}
+                            value={scheduledAt}
+                            onChange={e => setScheduledAt(e.target.value)}
+                        />
+                        <FormError messages={errors.scheduledAt} />
                         <p className="text-[10px] text-slate-400">設定しない場合は即時配信されます。</p>
                     </div>
                 </CardContent>

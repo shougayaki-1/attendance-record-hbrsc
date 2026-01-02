@@ -2,34 +2,72 @@
 
 import { createClient } from "@/utils/supabase/server";
 import { revalidatePath } from "next/cache";
-import { Role } from "@/lib/permissions";
+import { ROLES } from "@/lib/constants";
 import { calculateGraduationYear } from "@/lib/grade-logic";
 import { memberSchema } from "@/lib/schemas";
+import { z } from "zod";
+
+// レスポンス型の定義
+export type ActionResponse = {
+    success?: boolean;
+    error?: string;
+    fieldErrors?: Record<string, string[]>;
+};
 
 async function checkAdminRole(supabase: any, teamId: string, userId: string) {
     const { data: team } = await supabase.from("teams").select("owner_id").eq("id", teamId).single();
     if (team?.owner_id === userId) return true;
     const { data: admin } = await supabase.from("team_admins").select("role").eq("team_id", teamId).eq("user_id", userId).single();
-    return admin && admin.role === 'admin';
+    return admin && admin.role === ROLES.ADMIN;
 }
 
-export async function upsertGroup(formData: FormData): Promise<{ success?: boolean; error?: string }> {
+// グループ用スキーマ
+const groupSchema = z.object({
+    teamId: z.string().uuid(),
+    name: z.string().min(1, "グループ名を入力してください").max(30, "30文字以内で入力してください"),
+    parentId: z.string().optional(),
+});
+
+export async function upsertGroup(formData: FormData): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { error: "Unauthorized" };
-    const teamId = formData.get("teamId") as string;
-    if (!(await checkAdminRole(supabase, teamId, user.id))) return { error: "権限がありません" };
+
+    const rawData = {
+        teamId: formData.get("teamId"),
+        name: formData.get("name"),
+        parentId: formData.get("parentId"),
+    };
+
+    const validated = groupSchema.safeParse(rawData);
+    if (!validated.success) {
+        return {
+            error: "入力内容に誤りがあります",
+            fieldErrors: validated.error.flatten().fieldErrors as Record<string, string[]>
+        };
+    }
+    const data = validated.data;
+
+    if (!(await checkAdminRole(supabase, data.teamId, user.id))) return { error: "権限がありません" };
+
     const id = formData.get("id") as string;
-    const name = formData.get("name") as string;
-    const parentId = formData.get("parentId") as string;
-    const data = { team_id: teamId, name: name, parent_group_id: (parentId === "none" || !parentId) ? null : parentId };
-    const { error } = id ? await supabase.from("groups").update(data).eq("id", id) : await supabase.from("groups").insert(data);
+    const dbData = {
+        team_id: data.teamId,
+        name: data.name,
+        parent_group_id: (data.parentId === "none" || !data.parentId) ? null : data.parentId
+    };
+
+    const { error } = id
+        ? await supabase.from("groups").update(dbData).eq("id", id)
+        : await supabase.from("groups").insert(dbData);
+
     if (error) return { error: "グループの保存に失敗しました" };
-    revalidatePath(`/teams/${teamId}/members`);
+
+    revalidatePath(`/teams/${data.teamId}/members`);
     return { success: true };
 }
 
-export async function deleteGroup(id: string, teamId: string): Promise<{ success?: boolean; error?: string }> {
+export async function deleteGroup(id: string, teamId: string): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { error: "Unauthorized" };
@@ -50,7 +88,7 @@ async function updateMemberGroups(supabase: any, memberId: string, groupIds: str
     }
 }
 
-export async function addMemberSimple(formData: FormData): Promise<{ success?: boolean; error?: string }> {
+export async function addMemberSimple(formData: FormData): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { error: "Unauthorized" };
@@ -63,10 +101,20 @@ export async function addMemberSimple(formData: FormData): Promise<{ success?: b
     if (gradeOffsetStr !== null && gradeOffsetStr !== "" && gradeOffsetStr !== "none") {
         gradeOffset = parseInt(gradeOffsetStr as string);
     }
+
     const validatedFields = memberSchema.safeParse({
-        teamId: teamId, name: formData.get("name"), birthMonth: parseInt(formData.get("birthMonth") as string), gradeOffset: gradeOffset,
+        teamId: teamId,
+        name: formData.get("name"),
+        birthMonth: parseInt(formData.get("birthMonth") as string),
+        gradeOffset: gradeOffset,
     });
-    if (!validatedFields.success) return { error: validatedFields.error.issues[0].message };
+
+    if (!validatedFields.success) {
+        return {
+            error: "入力内容に誤りがあります",
+            fieldErrors: validatedFields.error.flatten().fieldErrors as Record<string, string[]>
+        };
+    }
     const data = validatedFields.data;
     const avatarUrl = formData.get("avatar_url") as string;
     const groupIds = formData.getAll("groups") as string[];
@@ -79,7 +127,6 @@ export async function addMemberSimple(formData: FormData): Promise<{ success?: b
         graduationYear = calculateGraduationYear(data.gradeOffset, fMonth, fDay);
     }
 
-    // Claim Codeリトライロジック
     let retryCount = 0;
     let insertedId = null;
 
@@ -87,12 +134,17 @@ export async function addMemberSimple(formData: FormData): Promise<{ success?: b
         const claimCode = Math.random().toString(36).substring(2, 8).toUpperCase();
 
         const { data: inserted, error } = await supabase.from("members").insert({
-            team_id: teamId, name: data.name, birth_month: data.birthMonth, graduation_year: graduationYear, avatar_url: avatarUrl || null, claim_code: claimCode,
+            team_id: teamId,
+            name: data.name,
+            birth_month: data.birthMonth,
+            graduation_year: graduationYear,
+            avatar_url: avatarUrl || null,
+            claim_code: claimCode,
         }).select().single();
 
         if (!error && inserted) {
             insertedId = inserted.id;
-        } else if (error && error.code === '23505') { // Unique violation
+        } else if (error && error.code === '23505') {
             retryCount++;
         } else {
             return { error: "メンバー追加に失敗しました: " + (error?.message || "Unknown error") };
@@ -106,7 +158,7 @@ export async function addMemberSimple(formData: FormData): Promise<{ success?: b
     return { success: true };
 }
 
-export async function updateMember(formData: FormData): Promise<{ success?: boolean; error?: string }> {
+export async function updateMember(formData: FormData): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { error: "Unauthorized" };
@@ -120,10 +172,20 @@ export async function updateMember(formData: FormData): Promise<{ success?: bool
     if (gradeOffsetStr !== null && gradeOffsetStr !== "" && gradeOffsetStr !== "none") {
         gradeOffset = parseInt(gradeOffsetStr as string);
     }
+
     const validatedFields = memberSchema.safeParse({
-        teamId: teamId, name: formData.get("name"), birthMonth: parseInt(formData.get("birthMonth") as string), gradeOffset: gradeOffset,
+        teamId: teamId,
+        name: formData.get("name"),
+        birthMonth: parseInt(formData.get("birthMonth") as string),
+        gradeOffset: gradeOffset,
     });
-    if (!validatedFields.success) return { error: validatedFields.error.issues[0].message };
+
+    if (!validatedFields.success) {
+        return {
+            error: "入力内容に誤りがあります",
+            fieldErrors: validatedFields.error.flatten().fieldErrors as Record<string, string[]>
+        };
+    }
     const data = validatedFields.data;
     const avatarUrl = formData.get("avatar_url") as string;
     const groupIds = formData.getAll("groups") as string[];
@@ -136,24 +198,23 @@ export async function updateMember(formData: FormData): Promise<{ success?: bool
         graduationYear = calculateGraduationYear(data.gradeOffset, fMonth, fDay);
     }
 
-    // ★追加: 更新前に現在のメンバー情報を取得し、画像が変わっていれば古い画像を削除
     const { data: currentMember } = await supabase.from("members").select("avatar_url").eq("id", id).single();
 
     if (currentMember?.avatar_url && currentMember.avatar_url !== avatarUrl) {
         try {
-            // 正規表現でパス抽出
             const match = currentMember.avatar_url.match(/\/images\/(.+)$/);
             const path = match ? match[1] : null;
-            if (path) {
-                await supabase.storage.from("images").remove([path]);
-            }
+            if (path) await supabase.storage.from("images").remove([path]);
         } catch (e) {
             console.error("Old avatar cleanup failed:", e);
         }
     }
 
     const { error } = await supabase.from("members").update({
-        name: data.name, birth_month: data.birthMonth, graduation_year: graduationYear, avatar_url: avatarUrl || null
+        name: data.name,
+        birth_month: data.birthMonth,
+        graduation_year: graduationYear,
+        avatar_url: avatarUrl || null
     }).eq("id", id);
 
     if (error) return { error: "更新に失敗しました" };
@@ -162,22 +223,20 @@ export async function updateMember(formData: FormData): Promise<{ success?: bool
     return { success: true };
 }
 
-export async function deleteMember(memberId: string, teamId: string): Promise<{ success?: boolean; error?: string }> {
+export async function deleteMember(memberId: string, teamId: string): Promise<ActionResponse> {
+    // 既存コードと同じだが型定義のため再掲
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { error: "Unauthorized" };
     if (!(await checkAdminRole(supabase, teamId, user.id))) return { error: "権限がありません" };
 
-    // 画像ファイルの物理削除
     const { data: member } = await supabase.from("members").select("avatar_url").eq("id", memberId).single();
     if (member?.avatar_url) {
         try {
             const match = member.avatar_url.match(/\/images\/(.+)$/);
             const path = match ? match[1] : null;
             if (path) await supabase.storage.from("images").remove([path]);
-        } catch (e) {
-            console.error("Failed to delete avatar:", e);
-        }
+        } catch (e) { console.error(e); }
     }
 
     await supabase.from("group_members").delete().eq("member_id", memberId);
@@ -189,7 +248,7 @@ export async function deleteMember(memberId: string, teamId: string): Promise<{ 
     return { success: true };
 }
 
-export async function unarchiveMember(memberId: string, teamId: string): Promise<{ success?: boolean; error?: string }> {
+export async function unarchiveMember(memberId: string, teamId: string): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { error: "Unauthorized" };
@@ -200,7 +259,7 @@ export async function unarchiveMember(memberId: string, teamId: string): Promise
     return { success: true };
 }
 
-export async function updateUserRole(teamId: string, userId: string, newRole: Role): Promise<{ success?: boolean; error?: string }> {
+export async function updateUserRole(teamId: string, userId: string, newRole: string): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { error: "Unauthorized" };
@@ -208,11 +267,11 @@ export async function updateUserRole(teamId: string, userId: string, newRole: Ro
     const { data: team } = await supabase.from("teams").select("owner_id").eq("id", teamId).single();
     if (team?.owner_id === userId) return { error: "オーナーの権限は変更できません" };
 
-    if (newRole === 'general') {
+    if (newRole === ROLES.GENERAL) {
         const { error } = await supabase.from("team_admins").delete().eq("team_id", teamId).eq("user_id", userId);
         if (error) return { error: "権限の削除に失敗しました" };
     } else {
-        const { error } = await supabase.from("team_admins").upsert({ team_id: teamId, user_id: userId, role: newRole }, { onConflict: 'team_id, user_id' });
+        const { error } = await supabase.from("team_admins").upsert({ team_id: teamId, user_id: userId, role: newRole as any }, { onConflict: 'team_id, user_id' });
         if (error) return { error: "権限の更新に失敗しました" };
     }
     revalidatePath(`/teams/${teamId}/members`);

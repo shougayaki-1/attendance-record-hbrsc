@@ -4,31 +4,40 @@ import { createClient } from "@/utils/supabase/server";
 import { revalidatePath } from "next/cache";
 import { announcementSchema } from "@/lib/schemas";
 import { sendNotificationToTeam } from "@/lib/push-notification";
+import { requireManagerRole } from "@/lib/auth-check";
 
-async function checkManagerRole(supabase: any, teamId: string, userId: string) {
-    const { data: team } = await supabase.from("teams").select("owner_id").eq("id", teamId).single();
-    if (team?.owner_id === userId) return true;
-    const { data: admin } = await supabase.from("team_admins").select("role").eq("team_id", teamId).eq("user_id", userId).single();
-    return admin && ['admin', 'manager'].includes(admin.role);
-}
+export type ActionResponse = {
+    success?: boolean;
+    error?: string;
+    fieldErrors?: Record<string, string[]>;
+    id?: string;
+};
 
-export async function createAnnouncement(formData: FormData): Promise<{ success?: boolean; error?: string; id?: string }> {
+export async function createAnnouncement(formData: FormData): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { error: "Unauthorized" };
 
-    const validatedFields = announcementSchema.safeParse({
+    const rawData = {
         teamId: formData.get("teamId"),
         title: formData.get("title"),
         content: formData.get("content"),
         importance: formData.get("importance"),
         scheduledAt: formData.get("scheduledAt"),
-    });
+    };
 
-    if (!validatedFields.success) return { error: validatedFields.error.issues[0].message };
+    const validatedFields = announcementSchema.safeParse(rawData);
+
+    if (!validatedFields.success) {
+        return {
+            error: "入力内容に誤りがあります。",
+            fieldErrors: validatedFields.error.flatten().fieldErrors as Record<string, string[]>
+        };
+    }
+
     const data = validatedFields.data;
 
-    if (!(await checkManagerRole(supabase, data.teamId, user.id))) return { error: "権限がありません" };
+    if (!(await requireManagerRole(supabase, data.teamId, user.id))) return { error: "権限がありません" };
 
     const { data: inserted, error } = await supabase.from("announcements").insert({
         team_id: data.teamId,
@@ -41,9 +50,16 @@ export async function createAnnouncement(formData: FormData): Promise<{ success?
 
     if (error) return { error: "お知らせの作成に失敗しました" };
 
+    // 通知送信処理
     if (!data.scheduledAt || new Date(data.scheduledAt) <= new Date()) {
         const { data: team } = await supabase.from("teams").select("name").eq("id", data.teamId).single();
-        await sendNotificationToTeam(data.teamId, { title: `【${team?.name}】お知らせ`, body: data.title, url: `/information/${inserted.id}` });
+        const teamName = team?.name || "チーム";
+
+        await sendNotificationToTeam(data.teamId, {
+            title: `【${teamName}】お知らせ`,
+            body: data.title,
+            url: `/information/${inserted.id}`
+        });
     }
 
     revalidatePath("/information");
@@ -52,7 +68,7 @@ export async function createAnnouncement(formData: FormData): Promise<{ success?
     return { success: true, id: inserted.id };
 }
 
-export async function updateAnnouncement(formData: FormData) {
+export async function updateAnnouncement(formData: FormData): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { error: "Unauthorized" };
@@ -61,23 +77,33 @@ export async function updateAnnouncement(formData: FormData) {
     const { data: current } = await supabase.from("announcements").select("team_id, title").eq("id", id).single();
     if (!current) return { error: "お知らせが見つかりません" };
 
-    if (!(await checkManagerRole(supabase, current.team_id, user.id))) return { error: "権限がありません" };
+    if (!(await requireManagerRole(supabase, current.team_id, user.id))) return { error: "権限がありません" };
 
     const title = formData.get("title") as string;
     const content = formData.get("content") as string;
     const importance = formData.get("importance") as string;
     const scheduledAt = formData.get("scheduledAt") as string;
 
+    if (!title || !content) {
+        return { error: "タイトルと本文は必須です" };
+    }
+
     const { error } = await supabase.from("announcements").update({ title, content, importance, scheduled_at: scheduledAt || null }).eq("id", id);
     if (error) return { error: "更新に失敗しました" };
 
-    // ★追加: 重要な変更があった場合、既読状況をリセットして再通知
+    // 通知処理（タイトル変更時など）
     if (current.title !== title) {
         await supabase.from("announcement_reads").delete().eq("announcement_id", id);
 
         if (!scheduledAt || new Date(scheduledAt) <= new Date()) {
             const { data: team } = await supabase.from("teams").select("name").eq("id", current.team_id).single();
-            await sendNotificationToTeam(current.team_id, { title: `【${team?.name}】お知らせ(訂正)`, body: title, url: `/information/${id}` });
+            const teamName = team?.name || "チーム";
+
+            await sendNotificationToTeam(current.team_id, {
+                title: `【${teamName}】お知らせ(訂正)`,
+                body: title,
+                url: `/information/${id}`
+            });
         }
     }
 
@@ -92,11 +118,9 @@ export async function markAsRead(announcementId: string) {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
 
-    // ★追加: 所属確認チェック (不正なID送信防止)
     const { data: announcement } = await supabase.from("announcements").select("team_id").eq("id", announcementId).single();
     if (!announcement) return;
 
-    // チーム管理者、またはメンバーの保護者であるか確認
     let allowed = false;
     const { data: team } = await supabase.from("teams").select("owner_id").eq("id", announcement.team_id).single();
     if (team?.owner_id === user.id) allowed = true;
@@ -127,7 +151,7 @@ export async function deleteAnnouncement(id: string) {
     const { data: current } = await supabase.from("announcements").select("team_id").eq("id", id).single();
     if (!current) return { error: "お知らせが見つかりません" };
 
-    if (!(await checkManagerRole(supabase, current.team_id, user.id))) return { error: "権限がありません" };
+    if (!(await requireManagerRole(supabase, current.team_id, user.id))) return { error: "権限がありません" };
 
     await supabase.from("announcement_reads").delete().eq("announcement_id", id);
     const { error } = await supabase.from("announcements").delete().eq("id", id);

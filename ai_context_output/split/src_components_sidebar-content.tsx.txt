@@ -15,34 +15,14 @@ import { signOut } from "@/actions/auth-actions";
 import { GlobalCreateEventDialog } from "./global-create-event-dialog";
 import { GlobalCreateInfoDialog } from "./global-create-info-dialog";
 import { PushNotificationManager } from "./push-notification-manager";
-
-type UserPermissions = {
-    isFamily: boolean;
-    isManager: boolean;
-    isAdmin: boolean;
-};
-
-type Team = {
-    id: string;
-    name: string;
-    logo_url?: string | null;
-};
-
-type GlobalData = {
-    teams: any[];
-    eventTemplates: any[];
-    locationTemplates: any[];
-    descTemplates: any[];
-    announcementTemplates: any[];
-    userAvatarUrl?: string | null;
-    userName?: string | null;
-};
+import { GlobalData, UserPermissions } from "@/types/app";
+import { Team } from "@/types/app";
 
 type Props = {
     email: string;
     permissions: UserPermissions;
     unreadCount?: number;
-    teams?: Team[];
+    teams?: Pick<Team, 'id' | 'name' | 'logo_url'>[];
     globalData: GlobalData;
     onNavClick?: () => void;
 };
@@ -78,9 +58,8 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
     const pathname = usePathname();
     const isActive = (path: string) => pathname === path || pathname.startsWith(path + "/");
 
-    const manageableTeams = teams.filter((t: any) => {
-        const roleMap = (globalData as any).userRolesMap || {};
-        const role = roleMap[t.id];
+    const manageableTeams = globalData.teams.filter((t) => {
+        const role = globalData.userRolesMap[t.id];
         return role === 'owner' || role === 'admin' || role === 'manager';
     });
 
@@ -88,7 +67,6 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
 
     return (
         <div className="flex h-full flex-col bg-white">
-            {/* ヘッダーの余白を px-8 に拡大 */}
             <div className="flex h-16 items-center px-8 border-b">
                 <Link href="/" className="font-display font-bold text-xl tracking-tight text-primary flex items-center gap-2" onClick={onNavClick}>
                     <div className="w-8 h-8 bg-primary rounded-lg flex items-center justify-center text-white">
@@ -99,7 +77,6 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
             </div>
 
             <ScrollArea className="flex-1 py-6">
-                {/* コンテンツエリアの余白を px-8 に拡大 */}
                 <div className="px-8 space-y-8">
                     {canCreate && (
                         <div className="space-y-3">
@@ -192,7 +169,6 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                 </div>
             </ScrollArea>
 
-            {/* フッターの余白を調整 */}
             <div className="p-6 border-t bg-slate-50/50">
                 <div className="flex items-center gap-3 mb-3 px-2">
                     <Avatar className="h-8 w-8 border border-white shadow-md">

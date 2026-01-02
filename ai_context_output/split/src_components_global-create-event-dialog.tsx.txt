@@ -2,16 +2,17 @@
 
 import { useState } from "react";
 import { useParams } from "next/navigation";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from "@/components/ui/dialog"; // ★追加
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Plus, CalendarPlus } from "lucide-react";
 import { CreateEventForm } from "@/components/create-event-form";
+import { GlobalData } from "@/types/app";
 
 type Props = {
-  teams: any[];
-  eventTemplates: any[];
-  locationTemplates: any[];
-  descTemplates: any[];
+  teams: GlobalData['teams'];
+  eventTemplates: GlobalData['eventTemplates'];
+  locationTemplates: GlobalData['locationTemplates'];
+  descTemplates: GlobalData['descTemplates'];
 };
 
 export function GlobalCreateEventDialog({ teams, eventTemplates, locationTemplates, descTemplates }: Props) {
@@ -38,7 +39,6 @@ export function GlobalCreateEventDialog({ teams, eventTemplates, locationTemplat
             </div>
             <DialogTitle className="text-xl">イベントを作成</DialogTitle>
           </div>
-          {/* ★追加 */}
           <DialogDescription className="text-sm text-slate-500 pl-1">
             新しいイベントの予定を作成します。
           </DialogDescription>

@@ -1,10 +1,18 @@
-import { createServerClient } from '@supabase/ssr'
+import { createServerClient, type CookieOptions } from '@supabase/ssr'
 import { cookies } from 'next/headers'
+import { Database } from '@/types/supabase'
+import { SupabaseClient } from '@supabase/supabase-js'
 
-export async function createClient() {
+// アプリ全体で使うクライアントの型定義
+export type TypedSupabaseClient = SupabaseClient<Database>
+
+export async function createClient(): Promise<TypedSupabaseClient> {
   const cookieStore = await cookies()
 
-  return createServerClient(
+  // createServerClientの戻り値を TypedSupabaseClient として強制的にキャストします。
+  // これにより、@supabase/ssr と @supabase/supabase-js の型定義の微妙な差異によるエラーを回避しつつ、
+  // Database型を確実に適用させます。
+  return createServerClient<Database>(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
@@ -12,7 +20,7 @@ export async function createClient() {
         getAll() {
           return cookieStore.getAll()
         },
-        setAll(cookiesToSet) {
+        setAll(cookiesToSet: { name: string; value: string; options: CookieOptions }[]) {
           try {
             cookiesToSet.forEach(({ name, value, options }) =>
               cookieStore.set(name, value, options)
@@ -23,5 +31,5 @@ export async function createClient() {
         },
       },
     }
-  )
+  ) as unknown as TypedSupabaseClient
 }

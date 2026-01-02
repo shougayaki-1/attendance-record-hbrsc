@@ -5,6 +5,7 @@ import { MobileCreateFab } from "./mobile-create-fab";
 import { RealtimeTracker } from "./realtime-tracker";
 import { MobileHeader } from "./mobile-header";
 import { Role } from "@/lib/permissions";
+import { GlobalData } from "@/types/app";
 
 export async function AppLayout({ children }: { children: React.ReactNode }) {
     const supabase = await createClient();
@@ -25,8 +26,8 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
     const userProfile = profileRes.data;
 
     const userRolesMap = new Map<string, Role>();
-    ownedTeams.forEach((t: any) => userRolesMap.set(t.id, 'owner'));
-    adminRoles.forEach((r: any) => {
+    ownedTeams.forEach((t) => userRolesMap.set(t.id, 'owner'));
+    adminRoles.forEach((r) => {
         if (!userRolesMap.has(r.team_id)) userRolesMap.set(r.team_id, r.role as Role);
     });
 
@@ -44,43 +45,21 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
         .filter(([_, role]) => ['owner', 'admin', 'manager'].includes(role))
         .map(([id]) => id);
 
-    const promises: Promise<any>[] = [];
+    // 並列データ取得
+    const [teamsRes, announcementsRes, etRes, ltRes, dtRes, atRes] = await Promise.all([
+        allTeamIds.length > 0
+            ? supabase.from("teams").select("id, name, logo_url, category, event_type_config, grade_config, fiscal_year_start_month, fiscal_year_start_day").in("id", allTeamIds).order("name")
+            : Promise.resolve({ data: [] }),
 
-    if (allTeamIds.length > 0) {
-        promises.push(
-            supabase.from("teams")
-                .select("id, name, logo_url, category, event_type_config, default_event_template_id, grade_config")
-                .in("id", allTeamIds)
-                .order("name") as unknown as Promise<any>
-        );
-    } else {
-        promises.push(Promise.resolve({ data: [] }));
-    }
+        allTeamIds.length > 0
+            ? supabase.from("announcements").select("id").in("team_id", allTeamIds).gte("created_at", new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString())
+            : Promise.resolve({ data: [] }),
 
-    if (allTeamIds.length > 0) {
-        promises.push(
-            supabase.from("announcements")
-                .select("id")
-                .in("team_id", allTeamIds)
-                .gte("created_at", new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString()) as unknown as Promise<any>
-        );
-    } else {
-        promises.push(Promise.resolve({ data: [] }));
-    }
-
-    if (manageableTeamIds.length > 0) {
-        promises.push(supabase.from("event_templates").select("*").in("team_id", manageableTeamIds) as unknown as Promise<any>);
-        promises.push(supabase.from("location_templates").select("*").in("team_id", manageableTeamIds) as unknown as Promise<any>);
-        promises.push(supabase.from("description_templates").select("*").in("team_id", manageableTeamIds) as unknown as Promise<any>);
-        promises.push(supabase.from("announcement_templates").select("*").in("team_id", manageableTeamIds) as unknown as Promise<any>);
-    } else {
-        promises.push(Promise.resolve({ data: [] }));
-        promises.push(Promise.resolve({ data: [] }));
-        promises.push(Promise.resolve({ data: [] }));
-        promises.push(Promise.resolve({ data: [] }));
-    }
-
-    const [teamsRes, announcementsRes, etRes, ltRes, dtRes, atRes] = await Promise.all(promises);
+        manageableTeamIds.length > 0 ? supabase.from("event_templates").select("*").in("team_id", manageableTeamIds) : Promise.resolve({ data: [] }),
+        manageableTeamIds.length > 0 ? supabase.from("location_templates").select("*").in("team_id", manageableTeamIds) : Promise.resolve({ data: [] }),
+        manageableTeamIds.length > 0 ? supabase.from("description_templates").select("*").in("team_id", manageableTeamIds) : Promise.resolve({ data: [] }),
+        manageableTeamIds.length > 0 ? supabase.from("announcement_templates").select("*").in("team_id", manageableTeamIds) : Promise.resolve({ data: [] }),
+    ]);
 
     const myTeams = teamsRes.data || [];
 
@@ -91,12 +70,13 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
             .from("announcement_reads")
             .select("announcement_id")
             .eq("user_id", user.id)
-            .in("announcement_id", recentAnnouncements.map((a: any) => a.id));
+            .in("announcement_id", recentAnnouncements.map((a) => a.id));
         const readIds = new Set(myReads?.map(r => r.announcement_id));
-        unreadCount = recentAnnouncements.filter((a: any) => !readIds.has(a.id)).length;
+        unreadCount = recentAnnouncements.filter((a) => !readIds.has(a.id)).length;
     }
 
-    let globalData = {
+    // GlobalData 型に適合するようにデータを構築
+    const globalData: GlobalData = {
         teams: myTeams,
         eventTemplates: etRes.data || [],
         locationTemplates: ltRes.data || [],
@@ -115,7 +95,6 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
 
     return (
         <div className="flex min-h-screen w-full bg-[#F8F9FA]">
-            {/* サイドバーの幅を w-80 に拡張 */}
             <aside className="hidden md:block w-80 border-r bg-white fixed inset-y-0 z-30 shadow-sm">
                 <SidebarContent
                     email={user.email || ""}
@@ -126,7 +105,6 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
                 />
             </aside>
 
-            {/* メインコンテンツの左マージンを md:pl-80 に拡張 */}
             <div className="flex-1 flex flex-col md:pl-80 mb-16 md:mb-0">
                 <MobileHeader
                     email={user.email || ""}
@@ -151,7 +129,7 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
 
             {manageableTeamIds.length > 0 && (
                 <MobileCreateFab
-                    teams={globalData.teams.filter((t: any) => manageableTeamIds.includes(t.id))}
+                    teams={globalData.teams.filter((t) => manageableTeamIds.includes(t.id))}
                     eventTemplates={globalData.eventTemplates}
                     locationTemplates={globalData.locationTemplates}
                     descTemplates={globalData.descTemplates}

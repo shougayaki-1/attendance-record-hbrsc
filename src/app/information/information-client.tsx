@@ -8,9 +8,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CalendarDays, List, Bell } from "lucide-react";
 import { AnnouncementCard } from "@/components/announcement-card";
+import { AnnouncementWithTeam } from "@/types/app"; // ★追加
 
 type Props = {
-  announcements: any[];
+  announcements: AnnouncementWithTeam[]; // ★型修正
   teams: { id: string; name: string }[];
   currentUserId: string;
 };
@@ -20,33 +21,33 @@ export function InformationClient({ announcements, teams, currentUserId }: Props
   const [viewMode, setViewMode] = useState<"list" | "calendar">("list");
   const [selectedDate, setSelectedDate] = useState<Date | undefined>(new Date());
 
-  const filteredList = announcements.filter((info: any) => {
+  const filteredList = announcements.filter((info) => {
     if (filterTeamId === "all") return true;
     return info.team_id === filterTeamId;
   });
-  const activeDays = filteredList.map((info: any) => parseISO(info.created_at));
-  const selectedDayList = filteredList.filter((info: any) => {
-    if (!selectedDate) return false;
+
+  const activeDays = filteredList.map((info) => parseISO(info.created_at || new Date().toISOString()));
+
+  const selectedDayList = filteredList.filter((info) => {
+    if (!selectedDate || !info.created_at) return false;
     return isSameDay(parseISO(info.created_at), selectedDate);
   });
 
   return (
     <div className="space-y-6 pb-20">
-      {/* コントロールバー */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-4 rounded-2xl border border-slate-100 shadow-soft sticky top-0 z-10 w-full">
         <div className="w-full sm:w-[200px]">
           <Select value={filterTeamId} onValueChange={setFilterTeamId}>
             <SelectTrigger className="rounded-xl border-slate-200 w-full"><SelectValue placeholder="全てのチーム" /></SelectTrigger>
             <SelectContent>
               <SelectItem value="all">全てのチーム</SelectItem>
-              {teams.map((team: any) => (
+              {teams.map((team) => (
                 <SelectItem key={team.id} value={team.id}>{team.name}</SelectItem>
               ))}
             </SelectContent>
           </Select>
         </div>
 
-        {/* スマホ対応: 幅いっぱいに広げる */}
         <Tabs value={viewMode} onValueChange={(v: string) => setViewMode(v as "list" | "calendar")} className="w-full sm:w-auto">
           <TabsList className="bg-slate-100 rounded-xl w-full sm:w-auto grid grid-cols-2 sm:flex">
             <TabsTrigger value="list" className="rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-sm flex items-center gap-2 justify-center">
@@ -62,7 +63,7 @@ export function InformationClient({ announcements, teams, currentUserId }: Props
       {viewMode === "list" ? (
         <div className="space-y-4">
           {filteredList.length > 0 ? (
-            filteredList.map((info: any) => (
+            filteredList.map((info) => (
               <AnnouncementCard key={info.id} announcement={info} currentUserId={currentUserId} />
             ))
           ) : (
@@ -91,7 +92,7 @@ export function InformationClient({ announcements, teams, currentUserId }: Props
             </h3>
             {selectedDayList.length > 0 ? (
               <div className="space-y-4">
-                {selectedDayList.map((info: any) => (
+                {selectedDayList.map((info) => (
                   <AnnouncementCard key={info.id} announcement={info} currentUserId={currentUserId} />
                 ))}
               </div>

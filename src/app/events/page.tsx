@@ -59,16 +59,16 @@ export default async function EventsPage({
     const start = (page - 1) * per_page;
     const end = start + per_page - 1;
 
-    // ★修正: リスト表示は「今日以降」のイベントを対象にする
+    // リスト表示は「今日以降」のイベントを対象にする
     const today = new Date();
-    today.setHours(0, 0, 0, 0); // 今日の0時
+    today.setHours(0, 0, 0, 0);
 
     // 1. リスト表示用
     const listQuery = supabase
       .from("events")
       .select("*, teams(name, logo_url), attendances(status)", { count: "exact" })
       .in("team_id", allTeamIds)
-      .gte("start_at", today.toISOString()) // 今日以降
+      .gte("start_at", today.toISOString())
       .order("start_at", { ascending: true })
       .range(start, end);
 

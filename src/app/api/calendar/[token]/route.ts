@@ -1,7 +1,9 @@
 import { createClient } from "@supabase/supabase-js";
+import { Database } from "@/types/supabase";
 
-// サービスロールを使用して、外部アプリからのアクセス（Cookieなし）でもデータを取得できるようにします
-const supabaseAdmin = createClient(
+// 型定義付きのクライアントを作成
+// 注意: Route Handler内での admin クライアント作成
+const supabaseAdmin = createClient<Database>(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.SUPABASE_SERVICE_ROLE_KEY!
 );
@@ -31,21 +33,21 @@ export async function GET(
     let familyTeamIds: string[] = [];
     if (familyUser) {
         const { data: members } = await supabaseAdmin.from("members").select("team_id").eq("family_id", familyUser.family_id);
-        familyTeamIds = members?.map(m => m.team_id) || [];
+        familyTeamIds = members?.map((m) => m.team_id) || [];
     }
-
-    // 予約投稿（未来の予定）を閲覧できる権限を持つチームID
-    const manageableTeamIds = new Set([
-        ...(owned?.map(t => t.id) || []),
-        ...(adminRoles?.filter(r => ['admin', 'manager'].includes(r.role)).map(r => r.team_id) || [])
-    ]);
 
     // 表示対象となる全チームID
     const allTeamIds = Array.from(new Set([
-        ...(adminRoles?.map(a => a.team_id) || []),
-        ...(owned?.map(t => t.id) || []),
+        ...(adminRoles?.map((a) => a.team_id) || []),
+        ...(owned?.map((t) => t.id) || []),
         ...familyTeamIds
     ]));
+
+    // 管理権限があるチームID（予約投稿を表示するため）
+    const manageableTeamIds = new Set([
+        ...(owned?.map((t) => t.id) || []),
+        ...(adminRoles?.filter((r) => ['admin', 'manager', 'owner'].includes(r.role)).map((r) => r.team_id) || [])
+    ]);
 
     if (allTeamIds.length === 0) {
         return new Response("No Teams Found", { status: 200 });
@@ -55,7 +57,6 @@ export async function GET(
     const startDate = new Date();
     startDate.setMonth(startDate.getMonth() - 3);
 
-    // 未来1年分
     const endDate = new Date();
     endDate.setFullYear(endDate.getFullYear() + 1);
 
@@ -69,9 +70,13 @@ export async function GET(
 
     if (!events) return new Response("No Events", { status: 200 });
 
-    // 4. メモリ上でフィルタリング (予約投稿のセキュリティ対策)
+    // 4. メモリ上でフィルタリング
     const now = new Date();
-    const visibleEvents = events.filter(event => {
+
+    // 型定義: Supabaseの戻り値型を利用
+    type EventRow = typeof events[number];
+
+    const visibleEvents = events.filter((event: EventRow) => {
         // 管理権限があるチームのイベントなら、無条件で表示
         if (manageableTeamIds.has(event.team_id)) return true;
 
@@ -82,13 +87,12 @@ export async function GET(
         return true;
     });
 
-    // 5. iCalendar (.ics) フォーマットの生成 (UTC対応版)
-    // カレンダーアプリでの時間ズレを防ぐため、末尾に 'Z' をつけたUTC形式で出力する
+    // 5. iCalendar (.ics) フォーマットの生成
     const formatICSDate = (dateStr: string) => {
         const date = new Date(dateStr);
-        // DBに保存されているISO文字列(UTC)を元に、
-        // 2023-01-01T09:00:00.000Z -> 20230101T090000Z 形式に変換
-        return date.toISOString().replace(/[-:]/g, "").split(".")[0] + "Z";
+        // UTC文字列 "YYYYMMDDTHHmmSSZ" を生成
+        const pad = (n: number) => n.toString().padStart(2, '0');
+        return `${date.getUTCFullYear()}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}T${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}${pad(date.getUTCSeconds())}Z`;
     };
 
     const nowICS = formatICSDate(new Date().toISOString());
@@ -100,10 +104,13 @@ export async function GET(
         "CALSCALE:GREGORIAN",
         "METHOD:PUBLISH",
         `X-WR-CALNAME:Attendance - 全チーム予定`,
-        // "X-WR-TIMEZONE:Asia/Tokyo" <-- 削除: UTC指定(Z)にするため不要
     ];
 
     visibleEvents.forEach((event) => {
+        // teams は結合されているため、配列か単体かを確認して安全にアクセス
+        const teamData = Array.isArray(event.teams) ? event.teams[0] : event.teams;
+        const teamName = teamData?.name || 'Team';
+
         const start = formatICSDate(event.start_at);
         const end = event.end_at
             ? formatICSDate(event.end_at)
@@ -114,9 +121,8 @@ export async function GET(
         icsLines.push(`DTSTAMP:${nowICS}`);
         icsLines.push(`DTSTART:${start}`);
         icsLines.push(`DTEND:${end}`);
-        icsLines.push(`SUMMARY:[${event.teams.name}] ${event.title}`);
+        icsLines.push(`SUMMARY:[${teamName}] ${event.title}`);
 
-        // エスケープ処理
         if (event.location) {
             icsLines.push(`LOCATION:${event.location.replace(/,/g, "\\,")}`);
         }
@@ -129,7 +135,6 @@ export async function GET(
 
     icsLines.push("END:VCALENDAR");
 
-    // 6. レスポンス（Shift-JISではなくUTF-8で出力）
     return new Response(icsLines.join("\r\n"), {
         headers: {
             "Content-Type": "text/calendar; charset=utf-8",

@@ -10,11 +10,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { format } from "date-fns";
 import { getGradeLabel } from "@/lib/grade-logic";
 import { Filter, TrendingUp, Users, PieChart as PieIcon } from "lucide-react";
+import { EventForStats, Member } from "@/types/app"; // ★追加
 
 type Props = {
     category: "school" | "general";
-    events: any[];
-    members: any[];
+    events: EventForStats[]; // ★型修正
+    members: Member[];
 };
 
 const COLORS = ['#2255CC', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6'];
@@ -47,7 +48,7 @@ export function ChartsClient({ category, events, members }: Props) {
         // 1. 出席率推移
         const trend = events.map(e => {
             if (targetMemberIds.length === 0) return { date: format(new Date(e.start_at), "M/d"), rate: 0 };
-            const presentCount = e.attendances.filter((a: any) => targetMemberIds.includes(a.member_id) && a.status === 'present').length;
+            const presentCount = e.attendances.filter((a) => targetMemberIds.includes(a.member_id) && a.status === 'present').length;
             const rate = Math.round((presentCount / targetMemberIds.length) * 100);
             return { date: format(new Date(e.start_at), "M/d"), rate, name: e.title };
         });
@@ -56,7 +57,7 @@ export function ChartsClient({ category, events, members }: Props) {
         const memberStats: Record<string, number> = {};
         targetMemberIds.forEach(id => memberStats[id] = 0);
         events.forEach(e => {
-            e.attendances.forEach((a: any) => {
+            e.attendances.forEach((a) => {
                 if (targetMemberIds.includes(a.member_id) && a.status === 'present') {
                     memberStats[a.member_id] = (memberStats[a.member_id] || 0) + 1;
                 }
@@ -83,7 +84,6 @@ export function ChartsClient({ category, events, members }: Props) {
 
     return (
         <div className="space-y-6 pb-24">
-            {/* フィルターセクション */}
             <Card className="border-0 shadow-soft rounded-2xl bg-white">
                 <CardContent className="p-4 flex flex-col sm:flex-row gap-4 items-center">
                     <div className="flex items-center gap-2 text-slate-700 font-bold min-w-fit">
@@ -96,7 +96,7 @@ export function ChartsClient({ category, events, members }: Props) {
                                 <SelectTrigger className="w-[140px] rounded-xl"><SelectValue placeholder="全学年" /></SelectTrigger>
                                 <SelectContent>
                                     <SelectItem value="all">全学年</SelectItem>
-                                    {memberGrades.map(g => <SelectItem key={g as string} value={g as string}>{g as string}</SelectItem>)}
+                                    {memberGrades.map(g => <SelectItem key={g} value={g}>{g}</SelectItem>)}
                                 </SelectContent>
                             </Select>
                         )}
@@ -114,7 +114,6 @@ export function ChartsClient({ category, events, members }: Props) {
             </Card>
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                {/* メインチャート: 推移 */}
                 <Card className="lg:col-span-2 border-0 shadow-soft rounded-2xl overflow-hidden">
                     <CardHeader>
                         <CardTitle className="flex items-center gap-2 text-lg">
@@ -135,7 +134,6 @@ export function ChartsClient({ category, events, members }: Props) {
                     </CardContent>
                 </Card>
 
-                {/* 内訳チャート */}
                 <Card className="border-0 shadow-soft rounded-2xl overflow-hidden">
                     <CardHeader>
                         <CardTitle className="flex items-center gap-2 text-lg">
@@ -155,7 +153,6 @@ export function ChartsClient({ category, events, members }: Props) {
                     </CardContent>
                 </Card>
 
-                {/* ランキング */}
                 <Card className="lg:col-span-3 border-0 shadow-soft rounded-2xl overflow-hidden">
                     <CardHeader>
                         <CardTitle className="flex items-center gap-2 text-lg">

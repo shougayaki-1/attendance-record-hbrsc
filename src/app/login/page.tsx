@@ -10,23 +10,29 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, Dialog
 import { toast } from "sonner";
 import { Loader2, Eye, EyeOff } from "lucide-react";
 import { useRouter } from "next/navigation";
-import Link from "next/link"; // ★追加
+import Link from "next/link";
+import { FormError } from "@/components/ui/form-error"; // 追加
+import { cn } from "@/lib/utils";
 
 export default function LoginPage() {
     const router = useRouter();
     const [isLoading, setIsLoading] = useState(false);
     const [isResetOpen, setIsResetOpen] = useState(false);
     const [showPassword, setShowPassword] = useState(false);
+    const [errors, setErrors] = useState<Record<string, string[]>>({}); // エラー状態
 
     const handleAuth = async (formData: FormData, type: 'login' | 'signup') => {
         setIsLoading(true);
+        setErrors({}); // リセット
+
         const action = type === 'login' ? login : signup;
         const res = await action(formData);
 
-        if (res?.error) {
-            toast.error(res.error);
+        if (res?.error || res?.fieldErrors) {
+            if (res.fieldErrors) setErrors(res.fieldErrors);
+            if (res.error) toast.error(res.error);
             setIsLoading(false);
-        } else {
+        } else if (res?.success) {
             toast.success(type === 'login' ? "ログインしました" : "登録しました。メールを確認してください。");
             router.push("/");
             router.refresh();
@@ -35,9 +41,13 @@ export default function LoginPage() {
 
     const handleReset = async (formData: FormData) => {
         setIsLoading(true);
+        // パスワードリセットフォームのエラーはToastで簡易表示（項目が少ないため）
         const res = await forgotPassword(formData);
         setIsLoading(false);
-        if (res?.error) {
+
+        if (res?.fieldErrors?.email) {
+            toast.error(res.fieldErrors.email[0]);
+        } else if (res?.error) {
             toast.error(res.error);
         } else {
             toast.success("リセットメールを送信しました");
@@ -78,10 +88,18 @@ export default function LoginPage() {
                     </div>
 
                     <div className="space-y-4">
-                        <form action={(fd) => handleAuth(fd, 'login')} className="space-y-4">
+                        <form className="space-y-4">
                             <div className="space-y-2">
                                 <Label htmlFor="email">Email</Label>
-                                <Input id="email" name="email" type="email" placeholder="m@example.com" required className="rounded-xl h-11" />
+                                <Input
+                                    id="email"
+                                    name="email"
+                                    type="email"
+                                    placeholder="m@example.com"
+                                    required
+                                    className={cn("rounded-xl h-11", errors.email && "border-red-300")}
+                                />
+                                <FormError messages={errors.email} />
                             </div>
                             <div className="space-y-2">
                                 <div className="flex items-center justify-between">
@@ -116,7 +134,7 @@ export default function LoginPage() {
                                         name="password"
                                         type={showPassword ? "text" : "password"}
                                         required
-                                        className="rounded-xl h-11 pr-10"
+                                        className={cn("rounded-xl h-11 pr-10", errors.password && "border-red-300")}
                                     />
                                     <Button
                                         type="button"
@@ -128,17 +146,23 @@ export default function LoginPage() {
                                         {showPassword ? <EyeOff className="h-4 w-4 text-slate-400" /> : <Eye className="h-4 w-4 text-slate-400" />}
                                     </Button>
                                 </div>
+                                <FormError messages={errors.password} />
                             </div>
 
                             <div className="pt-2 flex flex-col gap-2">
-                                <Button type="submit" className="w-full h-12 rounded-xl bg-primary hover:bg-primary/90 font-bold shadow-md" disabled={isLoading}>
+                                <Button
+                                    formAction={(fd) => handleAuth(fd, 'login')}
+                                    className="w-full h-12 rounded-xl bg-primary hover:bg-primary/90 font-bold shadow-md"
+                                    disabled={isLoading}
+                                >
                                     {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} ログイン
                                 </Button>
-                                <Button onClick={(e) => {
-                                    e.preventDefault();
-                                    const form = e.currentTarget.closest('form');
-                                    if (form) handleAuth(new FormData(form), 'signup');
-                                }} variant="ghost" className="w-full h-12 rounded-xl text-slate-500 font-bold" disabled={isLoading}>
+                                <Button
+                                    formAction={(fd) => handleAuth(fd, 'signup')}
+                                    variant="ghost"
+                                    className="w-full h-12 rounded-xl text-slate-500 font-bold"
+                                    disabled={isLoading}
+                                >
                                     新規登録はこちら
                                 </Button>
                             </div>

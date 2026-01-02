@@ -10,13 +10,14 @@ import {
 } from "@/components/ui/sheet";
 import { SidebarContent } from "./sidebar-content";
 import { useState } from "react";
+import { GlobalData, UserPermissions, Team } from "@/types/app";
 
 type Props = {
     email: string;
-    permissions: any;
+    permissions: UserPermissions;
     unreadCount: number;
-    teams: any[];
-    globalData: any;
+    teams: Pick<Team, 'id' | 'name' | 'logo_url'>[];
+    globalData: GlobalData;
 };
 
 export function MobileNav({ email, permissions, unreadCount, teams, globalData }: Props) {
@@ -28,7 +29,6 @@ export function MobileNav({ email, permissions, unreadCount, teams, globalData }
     return (
         <div className="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 z-50 h-16 pb-safe">
             <div className="grid grid-cols-4 h-full">
-                {/* 1. Home */}
                 <Link
                     href="/"
                     className={cn(
@@ -40,7 +40,6 @@ export function MobileNav({ email, permissions, unreadCount, teams, globalData }
                     <span className="text-[10px] font-bold">Home</span>
                 </Link>
 
-                {/* 2. Calendar */}
                 <Link
                     href="/events"
                     className={cn(
@@ -52,7 +51,6 @@ export function MobileNav({ email, permissions, unreadCount, teams, globalData }
                     <span className="text-[10px] font-bold">Calendar</span>
                 </Link>
 
-                {/* 3. Inbox */}
                 <Link
                     href="/information"
                     className={cn(
@@ -71,7 +69,6 @@ export function MobileNav({ email, permissions, unreadCount, teams, globalData }
                     <span className="text-[10px] font-bold">Inbox</span>
                 </Link>
 
-                {/* 4. Menu (Sidebar sheet) */}
                 <Sheet open={open} onOpenChange={setOpen}>
                     <SheetTrigger className={cn(
                         "flex flex-col items-center justify-center gap-1",
@@ -86,7 +83,6 @@ export function MobileNav({ email, permissions, unreadCount, teams, globalData }
                             <SheetDescription>サイト内の移動用メニュー</SheetDescription>
                         </SheetHeader>
 
-                        {/* サイドバーコンテンツを再利用: onNavClickで閉じる */}
                         <SidebarContent
                             email={email}
                             permissions={permissions}

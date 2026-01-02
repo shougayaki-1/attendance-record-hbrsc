@@ -12,6 +12,8 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Edit, Loader2, CalendarClock } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
+import { FormError } from "@/components/ui/form-error"; // 追加
+import { cn } from "@/lib/utils";
 
 type Props = {
   announcement: {
@@ -24,7 +26,6 @@ type Props = {
   };
 };
 
-// ヘルパー: ローカル時刻文字列生成
 const toLocalISOString = (date: Date) => {
   const pad = (n: number) => n.toString().padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
@@ -33,8 +34,8 @@ const toLocalISOString = (date: Date) => {
 export function EditAnnouncementDialog({ announcement }: Props) {
   const [open, setOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errors, setErrors] = useState<Record<string, string[]>>({}); // エラー状態
 
-  // ★修正: UTC文字列 -> ローカル時間変換
   const initialScheduledAt = announcement.scheduled_at
     ? toLocalISOString(new Date(announcement.scheduled_at))
     : "";
@@ -44,10 +45,11 @@ export function EditAnnouncementDialog({ announcement }: Props) {
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setIsSubmitting(true);
+    setErrors({});
+
     try {
       const formData = new FormData(e.currentTarget);
 
-      // ★修正: ローカル時間 -> UTC ISO文字列変換
       if (scheduledAt) {
         const date = new Date(scheduledAt);
         formData.set("scheduledAt", date.toISOString());
@@ -55,12 +57,19 @@ export function EditAnnouncementDialog({ announcement }: Props) {
         formData.set("scheduledAt", "");
       }
 
-      await updateAnnouncement(formData);
-      setOpen(false);
-      toast.success("更新しました");
+      const res = await updateAnnouncement(formData);
+
+      if (res?.error || res?.fieldErrors) {
+        if (res.fieldErrors) setErrors(res.fieldErrors);
+        if (res.error) toast.error(res.error);
+        setIsSubmitting(false);
+      } else {
+        toast.success("更新しました");
+        setOpen(false);
+        setIsSubmitting(false);
+      }
     } catch (error) {
       toast.error("更新に失敗しました");
-    } finally {
       setIsSubmitting(false);
     }
   };
@@ -103,8 +112,9 @@ export function EditAnnouncementDialog({ announcement }: Props) {
               name="title"
               defaultValue={announcement.title}
               required
-              className="rounded-xl h-10 font-bold"
+              className={cn("rounded-xl h-10 font-bold", errors.title && "border-red-300")}
             />
+            <FormError messages={errors.title} />
           </div>
 
           <div className="space-y-2">
@@ -113,19 +123,21 @@ export function EditAnnouncementDialog({ announcement }: Props) {
               id="content"
               name="content"
               defaultValue={announcement.content}
-              className="min-h-[200px] rounded-xl"
+              className={cn("min-h-[200px] rounded-xl", errors.content && "border-red-300")}
               required
             />
+            <FormError messages={errors.content} />
           </div>
 
           <div className="space-y-2 pt-2 border-t">
             <Label className="flex items-center gap-2 text-slate-700"><CalendarClock className="h-4 w-4" /> 予約投稿日時</Label>
             <Input
               type="datetime-local"
-              className="rounded-xl h-10 w-full sm:w-auto"
+              className={cn("rounded-xl h-10 w-full sm:w-auto", errors.scheduledAt && "border-red-300")}
               value={scheduledAt}
               onChange={e => setScheduledAt(e.target.value)}
             />
+            <FormError messages={errors.scheduledAt} />
             <p className="text-[10px] text-slate-400">設定しない（空欄の）場合は即時公開扱いになります。</p>
           </div>
 

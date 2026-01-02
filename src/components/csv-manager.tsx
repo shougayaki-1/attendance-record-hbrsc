@@ -11,10 +11,25 @@ import { Input } from "@/components/ui/input";
 import { FileDown, FileUp, Loader2, Download, Copy, FileSpreadsheet } from "lucide-react";
 import { bulkInsertMembers } from "@/actions/member-invite-actions";
 import { toast } from "sonner";
+import { Member } from "@/types/app";
 
 type Props = {
     teamId: string;
-    members: any[];
+    members: Member[];
+};
+
+// CSVの行データの型定義
+type CsvRow = {
+    名前?: string;
+    name?: string;
+    生年月日?: string;
+    birthday?: string;
+    保護者メール?: string;
+    parentEmail?: string;
+    email?: string;
+    権限?: string;
+    role?: string;
+    [key: string]: string | undefined; // その他の列を許容
 };
 
 export function CsvManager({ teamId, members }: Props) {
@@ -62,20 +77,28 @@ export function CsvManager({ teamId, members }: Props) {
         if (!file) return;
         setIsImporting(true);
 
-        Papa.parse(file, {
+        Papa.parse<CsvRow>(file, {
             header: true,
             skipEmptyLines: true,
-            complete: async (results: any) => {
+            complete: async (results) => {
                 try {
                     const rows = results.data;
-                    const validRows = rows.map((row: any) => {
+                    const validRows = rows.map((row) => {
+                        // 日本語/英語カラム名の両対応
                         const name = row["名前"] || row["name"] || "";
                         const birthday = row["生年月日"] || row["birthday"] || "";
                         const email = row["保護者メール"] || row["parentEmail"] || row["email"];
                         const role = row["権限"] || row["role"] || "general";
+
                         if (!email) return null;
-                        return { name, birthday, parentEmail: email, role };
-                    }).filter((m: any) => m !== null);
+
+                        return {
+                            name: name.trim(),
+                            birthday: birthday.trim(),
+                            parentEmail: email.trim(),
+                            role: role.trim()
+                        };
+                    }).filter((m): m is { name: string; birthday: string; parentEmail: string; role: string } => m !== null);
 
                     if (validRows.length === 0) {
                         toast.error("有効なデータが見つかりませんでした");
@@ -85,7 +108,6 @@ export function CsvManager({ teamId, members }: Props) {
                     if (confirm(`${validRows.length}行のデータを処理しますか？`)) {
                         const res = await bulkInsertMembers(teamId, validRows, window.location.origin);
 
-                        // res.success の値によって TypeScript が型を絞り込めるようになります
                         if (res.success) {
                             toast.success("処理が完了しました");
                             if (res.invites && res.invites.length > 0) {

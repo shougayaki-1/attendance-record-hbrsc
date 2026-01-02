@@ -11,17 +11,23 @@ import Link from "next/link";
 import { Users, ArrowLeft, Loader2, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
+import { FormError } from "@/components/ui/form-error"; // 追加
+import { cn } from "@/lib/utils";
 
 export default function CreateTeamPage() {
     const router = useRouter();
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [errors, setErrors] = useState<Record<string, string[]>>({});
 
     const handleSubmit = async (formData: FormData) => {
         setIsSubmitting(true);
+        setErrors({});
+
         const res = await createTeam(formData);
 
-        if (res?.error) {
-            toast.error(res.error);
+        if (res?.error || res?.fieldErrors) {
+            if (res.fieldErrors) setErrors(res.fieldErrors);
+            if (res.error) toast.error(res.error);
             setIsSubmitting(false);
         } else if (res?.success) {
             toast.success("チームを作成しました");
@@ -51,8 +57,9 @@ export default function CreateTeamPage() {
                                 name="name"
                                 placeholder="例: ホワイトベアーズ, ○○小学校PTA"
                                 required
-                                className="h-12 rounded-xl text-lg"
+                                className={cn("h-12 rounded-xl text-lg", errors.name && "border-red-300")}
                             />
+                            <FormError messages={errors.name} />
                         </div>
 
                         <div className="space-y-2">

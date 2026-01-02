@@ -2,6 +2,8 @@ import { createClient } from "@/utils/supabase/server";
 import { ChartsClient } from "./charts-client";
 import { redirect } from "next/navigation";
 import { Role, hasRole } from "@/lib/permissions";
+import { ROLES } from "@/lib/constants";
+import { EventForStats } from "@/types/app"; // ★追加
 
 export default async function TeamStatsPage({ params }: { params: Promise<{ id: string }> }) {
     const { id: teamId } = await params;
@@ -17,10 +19,9 @@ export default async function TeamStatsPage({ params }: { params: Promise<{ id: 
 
     if (!team) redirect("/");
 
-    // ★修正: 権限チェック (Manager以上のみ)
-    let role: Role = 'general';
+    let role: Role = ROLES.GENERAL;
     if (team.owner_id === user.id) {
-        role = 'owner';
+        role = ROLES.OWNER;
     } else {
         const { data: admin } = await supabase.from("team_admins").select("role").eq("team_id", teamId).eq("user_id", user.id).single();
         if (admin) role = admin.role as Role;
@@ -30,7 +31,6 @@ export default async function TeamStatsPage({ params }: { params: Promise<{ id: 
         redirect(`/teams/${teamId}/dashboard`);
     }
 
-    // 過去6ヶ月のデータ
     const sixMonthsAgo = new Date();
     sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
 
@@ -43,14 +43,23 @@ export default async function TeamStatsPage({ params }: { params: Promise<{ id: 
 
     const { data: members } = await supabase
         .from("members")
-        .select("id, name, graduation_year")
+        .select("*")
         .eq("team_id", teamId)
         .order("graduation_year", { ascending: false });
+
+    // ★修正: 明示的に型変換を行い、as any を回避
+    const formattedEvents: EventForStats[] = (events || []).map((e) => ({
+        id: e.id,
+        title: e.title,
+        start_at: e.start_at,
+        event_type: e.event_type,
+        attendances: e.attendances || []
+    }));
 
     return (
         <ChartsClient
             category={team.category || "general"}
-            events={events || []}
+            events={formattedEvents}
             members={members || []}
         />
     );

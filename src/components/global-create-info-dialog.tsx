@@ -6,11 +6,11 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, Dialog
 import { Button } from "@/components/ui/button";
 import { Bell } from "lucide-react";
 import { CreateInfoForm } from "@/components/create-info-form";
+import { GlobalData } from "@/types/app";
 
-// ★修正: announcementTemplates を Props に追加
 type Props = {
-    teams: any[];
-    announcementTemplates?: any[];
+    teams: GlobalData['teams'];
+    announcementTemplates?: GlobalData['announcementTemplates'];
 };
 
 export function GlobalCreateInfoDialog({ teams, announcementTemplates = [] }: Props) {
@@ -46,7 +46,7 @@ export function GlobalCreateInfoDialog({ teams, announcementTemplates = [] }: Pr
                     key={formKey}
                     teams={teams}
                     defaultTeamId={contextTeamId}
-                    announcementTemplates={announcementTemplates} // ★追加: 渡す
+                    announcementTemplates={announcementTemplates}
                 />
             </DialogContent>
         </Dialog>

@@ -8,17 +8,18 @@ import {
     DropdownMenuItem,
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog"; // ★追加
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { CreateEventForm } from "@/components/create-event-form";
 import { CreateInfoForm } from "@/components/create-info-form";
+import { GlobalData } from "@/types/app";
 
 type Props = {
-    teams: any[];
-    eventTemplates: any[];
-    locationTemplates: any[];
-    descTemplates: any[];
-    announcementTemplates: any[];
+    teams: GlobalData['teams'];
+    eventTemplates: GlobalData['eventTemplates'];
+    locationTemplates: GlobalData['locationTemplates'];
+    descTemplates: GlobalData['descTemplates'];
+    announcementTemplates: GlobalData['announcementTemplates'];
 };
 
 export function MobileCreateFab({ teams, eventTemplates, locationTemplates, descTemplates, announcementTemplates }: Props) {
@@ -49,31 +50,29 @@ export function MobileCreateFab({ teams, eventTemplates, locationTemplates, desc
                 </DropdownMenu>
             </div>
 
-            {/* イベント作成ダイアログ */}
             <Dialog open={openEvent} onOpenChange={setOpenEvent}>
                 <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto p-0 gap-0">
                     <DialogHeader className="p-6 pb-2 border-b">
                         <DialogTitle>イベント作成</DialogTitle>
-                        {/* ★追加 */}
                         <DialogDescription>
                             新しいイベントの予定を作成します。
                         </DialogDescription>
                     </DialogHeader>
                     <div className="p-6">
                         <CreateEventForm
-                            teams={teams} eventTemplates={eventTemplates}
-                            locationTemplates={locationTemplates} descTemplates={descTemplates}
+                            teams={teams}
+                            eventTemplates={eventTemplates}
+                            locationTemplates={locationTemplates}
+                            descTemplates={descTemplates}
                         />
                     </div>
                 </DialogContent>
             </Dialog>
 
-            {/* お知らせ作成ダイアログ */}
             <Dialog open={openInfo} onOpenChange={setOpenInfo}>
                 <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto p-6">
                     <DialogHeader className="pb-4 border-b mb-4">
                         <DialogTitle>お知らせ配信</DialogTitle>
-                        {/* ★追加 */}
                         <DialogDescription>
                             チームメンバーへのお知らせを作成・配信します。
                         </DialogDescription>

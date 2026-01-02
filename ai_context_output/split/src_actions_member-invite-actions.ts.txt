@@ -3,20 +3,15 @@
 import { createClient } from "@/utils/supabase/server";
 import { revalidatePath } from "next/cache";
 import { calculateGraduationYearFromDob } from "@/lib/grade-logic";
-
-async function checkAdminRole(supabase: any, teamId: string, userId: string) {
-    const { data: team } = await supabase.from("teams").select("owner_id").eq("id", teamId).single();
-    if (team?.owner_id === userId) return true;
-    const { data: admin } = await supabase.from("team_admins").select("role").eq("team_id", teamId).eq("user_id", userId).single();
-    return admin && admin.role === 'admin';
-}
+import { requireAdminRole } from "@/lib/auth-check"; // 共通関数
 
 export async function createMemberInvite(teamId: string, memberIds: string[], role: string = 'general') {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error("Unauthorized");
 
-    if (!(await checkAdminRole(supabase, teamId, user.id))) throw new Error("権限がありません");
+    // ★修正: 共通関数を使用
+    if (!(await requireAdminRole(supabase, teamId, user.id))) throw new Error("権限がありません");
 
     const token = crypto.randomUUID();
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
@@ -28,31 +23,26 @@ export async function createMemberInvite(teamId: string, memberIds: string[], ro
     return token;
 }
 
+// ... acceptMemberInvite (変更なし: 招待を受ける側は権限不要) ...
 export async function acceptMemberInvite(token: string) {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { success: false, message: "ログインしてください" };
-
     const { data: invite } = await supabase.from("member_invitations").select("*").eq("token", token).gt("expires_at", new Date().toISOString()).is("used_at", null).single();
     if (!invite) return { success: false, message: "無効な招待リンクです" };
-
     let { data: familyUser } = await supabase.from("family_users").select("family_id").eq("user_id", user.id).single();
-
     if (!familyUser) {
         const { data: newFamily, error: createError } = await supabase.from("families").insert({ name: "My Family", owner_id: user.id }).select().single();
         if (createError) return { success: false, message: "家族データの作成に失敗しました" };
         await supabase.from("family_users").insert({ family_id: newFamily.id, user_id: user.id });
         familyUser = { family_id: newFamily.id };
     }
-
     if (invite.target_member_ids && invite.target_member_ids.length > 0) {
         await supabase.from("members").update({ family_id: familyUser.family_id }).in("id", invite.target_member_ids);
     }
-
     if (invite.role && invite.role !== 'general') {
-        await supabase.from("team_admins").upsert({ team_id: invite.team_id, user_id: user.id, role: invite.role }, { onConflict: 'team_id, user_id' });
+        await supabase.from("team_admins").upsert({ team_id: invite.team_id, user_id: user.id, role: invite.role as any }, { onConflict: 'team_id, user_id' });
     }
-
     await supabase.from("member_invitations").update({ used_at: new Date().toISOString() }).eq("id", invite.id);
     revalidatePath("/");
     return { success: true };
@@ -66,7 +56,8 @@ export async function bulkInsertMembers(teamId: string, rows: CsvMemberData[], o
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { success: false, message: "Unauthorized" };
 
-    if (!(await checkAdminRole(supabase, teamId, user.id))) return { success: false, message: "権限がありません" };
+    // ★修正: 共通関数を使用
+    if (!(await requireAdminRole(supabase, teamId, user.id))) return { success: false, message: "権限がありません" };
 
     const { data: team, error: teamError } = await supabase.from("teams").select("*").eq("id", teamId).single();
     if (teamError) return { success: false, message: "チーム情報が取得できません" };
@@ -82,7 +73,6 @@ export async function bulkInsertMembers(teamId: string, rows: CsvMemberData[], o
         for (let i = 0; i < rows.length; i++) {
             const row = rows[i];
             if (row.name && row.birthday) {
-                // Claim Code Retry
                 let retryCount = 0;
                 let inserted = null;
                 while (retryCount < 3 && !inserted) {

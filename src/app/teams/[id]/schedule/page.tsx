@@ -3,6 +3,8 @@ import { EventsClient } from "@/app/events/events-client";
 import { PaginationControls } from "@/components/ui/pagination-controls";
 import { redirect } from "next/navigation";
 import { Role, hasRole } from "@/lib/permissions";
+import { ROLES } from "@/lib/constants";
+import { EventWithTeam } from "@/types/app"; // ★追加
 
 export default async function TeamSchedulePage({
     params,
@@ -22,8 +24,8 @@ export default async function TeamSchedulePage({
         supabase.from("team_admins").select("role").eq("team_id", teamId).eq("user_id", user.id).single()
     ]);
 
-    let role: Role = 'general';
-    if (teamRes.data?.owner_id === user.id) role = 'owner';
+    let role: Role = ROLES.GENERAL;
+    if (teamRes.data?.owner_id === user.id) role = ROLES.OWNER;
     else if (adminRes.data) role = adminRes.data.role as Role;
 
     const queryParams = await searchParams;
@@ -33,7 +35,7 @@ export default async function TeamSchedulePage({
     const start = (page - 1) * per_page;
     const end = start + per_page - 1;
 
-    // ★修正: 「今日以降」のイベントを取得
+    // 「今日以降」のイベントを取得
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
@@ -42,7 +44,7 @@ export default async function TeamSchedulePage({
         .from("events")
         .select("*, teams(name, logo_url), attendances(status)", { count: "exact" })
         .eq("team_id", teamId)
-        .gte("start_at", today.toISOString()) // 今日以降
+        .gte("start_at", today.toISOString())
         .order("start_at", { ascending: true })
         .range(start, end);
 
@@ -66,13 +68,26 @@ export default async function TeamSchedulePage({
     const now = new Date();
     const isManager = hasRole(role, 'manager');
 
-    const events = rawEvents.filter(e => {
+    // ★修正: 型変換関数。Supabaseの戻り値をアプリ内型にマップする。
+    const formatEvents = (eventList: typeof rawEvents): EventWithTeam[] => {
+        return eventList.map(e => {
+            const teamData = Array.isArray(e.teams) ? e.teams[0] : e.teams;
+
+            return {
+                ...e,
+                teams: teamData ? { name: teamData.name, logo_url: teamData.logo_url } : null,
+                attendances: e.attendances || []
+            };
+        });
+    };
+
+    const events = formatEvents(rawEvents).filter(e => {
         if (isManager) return true;
         if (e.scheduled_at && new Date(e.scheduled_at) > now) return false;
         return true;
     });
 
-    const calendarEvents = rawCalendarEvents.filter(e => {
+    const calendarEvents = rawCalendarEvents.filter((e) => {
         if (isManager) return true;
         if (e.scheduled_at && new Date(e.scheduled_at) > now) return false;
         return true;
@@ -81,9 +96,9 @@ export default async function TeamSchedulePage({
     return (
         <div className="space-y-6">
             <EventsClient
-                events={events}
+                events={events} // 型一致により as any 不要
                 calendarEvents={calendarEvents}
-                teams={[]}
+                teams={[]} // チームコンテキスト内なので空でOK
                 isTeamContext={true}
             />
 

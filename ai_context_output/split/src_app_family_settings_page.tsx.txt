@@ -1,15 +1,14 @@
 import { createClient } from "@/utils/supabase/server";
 import { redirect } from "next/navigation";
-import { Card, CardHeader, CardTitle, CardContent, CardDescription, CardFooter } from "@/components/ui/card";
+import { Card, CardHeader, CardTitle, CardContent, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import { updateFamilyNameAction, createFamilyAction, deleteFamilyAction, unlinkMemberAction } from "@/actions/family-actions"; // ★追加
+import { createFamilyAction, deleteFamilyAction, unlinkMemberAction } from "@/actions/family-actions";
 import { InviteButton } from "./invite-button";
 import { ClaimMemberDialog } from "@/app/family/claim-dialog";
-import { Users, Smile, Home, Trash2, Unlink } from "lucide-react"; // Unlink追加
+import { Users, Smile, Home, Trash2, Unlink } from "lucide-react";
 import { DeleteAccountSection } from "./delete-account-section";
+import { FamilyNameForm } from "./family-name-form"; // 新規
 
 export default async function FamilySettingsPage() {
     const supabase = await createClient();
@@ -19,7 +18,6 @@ export default async function FamilySettingsPage() {
     const { data: familyUser } = await supabase.from("family_users").select("family_id, families(id, name, owner_id)").eq("user_id", user.id).single();
 
     if (!familyUser) {
-        // ... (未作成時の表示: 変更なし) ...
         return (
             <div className="max-w-2xl mx-auto space-y-8 pb-20 p-4 md:p-8">
                 <div className="bg-white p-6 rounded-2xl shadow-soft border-0">
@@ -66,18 +64,7 @@ export default async function FamilySettingsPage() {
                     <CardTitle className="text-lg text-slate-800">基本設定</CardTitle>
                     <CardDescription>アプリ内での家族表示名を設定します。</CardDescription>
                 </CardHeader>
-                <form action={updateFamilyNameAction}>
-                    <CardContent>
-                        <input type="hidden" name="familyId" value={family.id} />
-                        <div className="space-y-2">
-                            <Label>家族名</Label>
-                            <Input name="name" defaultValue={family.name} placeholder="例: 佐藤家" className="rounded-xl h-11" />
-                        </div>
-                    </CardContent>
-                    <CardFooter className="bg-slate-50/50 rounded-b-2xl p-4 flex justify-end">
-                        <Button type="submit" className="bg-primary hover:bg-primary/90 font-bold rounded-xl px-6">保存する</Button>
-                    </CardFooter>
-                </form>
+                <FamilyNameForm familyId={family.id} initialName={family.name || ""} />
             </Card>
 
             {/* 2. 子供の連携 */}
@@ -100,7 +87,6 @@ export default async function FamilySettingsPage() {
                                             {child.teams?.name}
                                         </Badge>
                                     </div>
-                                    {/* ★追加: 連携解除ボタン */}
                                     <form action={async () => {
                                         "use server";
                                         await unlinkMemberAction(child.id);

@@ -2,6 +2,7 @@ import { createClient } from "@/utils/supabase/server";
 import { redirect } from "next/navigation";
 import { InformationClient } from "./information-client";
 import { PaginationControls } from "@/components/ui/pagination-controls";
+import { ROLES } from "@/lib/constants";
 
 export default async function InformationListPage({
     searchParams,
@@ -16,7 +17,6 @@ export default async function InformationListPage({
     const page = typeof params.page === "string" ? Number(params.page) : 1;
     const per_page = typeof params.per_page === "string" ? Number(params.per_page) : 10;
 
-    // 権限情報の取得
     const [{ data: adminRoles }, { data: familyMembers }] = await Promise.all([
         supabase.from("team_admins").select("team_id, role, teams(id, name, owner_id)").eq("user_id", user.id),
         supabase.from("members").select("team_id, teams(id, name, owner_id), family_users!inner(user_id)").eq("family_users.user_id", user.id)
@@ -27,7 +27,7 @@ export default async function InformationListPage({
 
     adminRoles?.forEach((t: any) => {
         teamsMap.set(t.teams.id, t.teams);
-        if (['admin', 'manager'].includes(t.role)) manageableTeamIds.add(t.team_id);
+        if ([ROLES.ADMIN, ROLES.MANAGER].includes(t.role)) manageableTeamIds.add(t.team_id);
         if (t.teams.owner_id === user.id) manageableTeamIds.add(t.team_id);
     });
 
@@ -57,7 +57,6 @@ export default async function InformationListPage({
         const rawData = data || [];
         totalCount = count || 0;
 
-        // ★修正: 予約投稿フィルタリング
         const now = new Date();
         announcements = rawData.filter(item => {
             if (manageableTeamIds.has(item.team_id)) return true;

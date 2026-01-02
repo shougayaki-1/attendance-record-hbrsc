@@ -7,18 +7,113 @@ export type Json =
   | Json[]
 
 export type Database = {
-  // Allows to automatically instantiate createClient with right options
-  // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
-  __InternalSupabase: {
-    PostgrestVersion: "14.1"
-  }
   public: {
     Tables: {
+      announcement_reads: {
+        Row: {
+          announcement_id: string
+          read_at: string | null
+          user_id: string
+        }
+        Insert: {
+          announcement_id: string
+          read_at?: string | null
+          user_id: string
+        }
+        Update: {
+          announcement_id?: string
+          read_at?: string | null
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "announcement_reads_announcement_id_fkey"
+            columns: ["announcement_id"]
+            isOneToOne: false
+            referencedRelation: "announcements"
+            referencedColumns: ["id"]
+          }
+        ]
+      }
+      announcement_templates: {
+        Row: {
+          content: string
+          created_at: string | null
+          id: string
+          team_id: string
+          title: string
+        }
+        Insert: {
+          content: string
+          created_at?: string | null
+          id?: string
+          team_id: string
+          title: string
+        }
+        Update: {
+          content?: string
+          created_at?: string | null
+          id?: string
+          team_id?: string
+          title?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "announcement_templates_team_id_fkey"
+            columns: ["team_id"]
+            isOneToOne: false
+            referencedRelation: "teams"
+            referencedColumns: ["id"]
+          }
+        ]
+      }
+      announcements: {
+        Row: {
+          content: string
+          created_at: string | null
+          created_by: string | null
+          id: string
+          importance: string | null
+          scheduled_at: string | null
+          team_id: string
+          title: string
+        }
+        Insert: {
+          content: string
+          created_at?: string | null
+          created_by?: string | null
+          id?: string
+          importance?: string | null
+          scheduled_at?: string | null
+          team_id: string
+          title: string
+        }
+        Update: {
+          content?: string
+          created_at?: string | null
+          created_by?: string | null
+          id?: string
+          importance?: string | null
+          scheduled_at?: string | null
+          team_id?: string
+          title?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "announcements_team_id_fkey"
+            columns: ["team_id"]
+            isOneToOne: false
+            referencedRelation: "teams"
+            referencedColumns: ["id"]
+          }
+        ]
+      }
       attendances: {
         Row: {
           created_at: string | null
           event_id: string
           id: string
+          is_verified: boolean | null
           member_id: string
           note: string | null
           status: Database["public"]["Enums"]["attendance_status"]
@@ -28,6 +123,7 @@ export type Database = {
           created_at?: string | null
           event_id: string
           id?: string
+          is_verified?: boolean | null
           member_id: string
           note?: string | null
           status?: Database["public"]["Enums"]["attendance_status"]
@@ -37,6 +133,7 @@ export type Database = {
           created_at?: string | null
           event_id?: string
           id?: string
+          is_verified?: boolean | null
           member_id?: string
           note?: string | null
           status?: Database["public"]["Enums"]["attendance_status"]
@@ -56,7 +153,89 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "members"
             referencedColumns: ["id"]
-          },
+          }
+        ]
+      }
+      description_templates: {
+        Row: {
+          content: string
+          created_at: string | null
+          id: string
+          team_id: string
+          title: string
+        }
+        Insert: {
+          content: string
+          created_at?: string | null
+          id?: string
+          team_id: string
+          title: string
+        }
+        Update: {
+          content?: string
+          created_at?: string | null
+          id?: string
+          team_id?: string
+          title?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "description_templates_team_id_fkey"
+            columns: ["team_id"]
+            isOneToOne: false
+            referencedRelation: "teams"
+            referencedColumns: ["id"]
+          }
+        ]
+      }
+      event_templates: {
+        Row: {
+          created_at: string | null
+          description: string | null
+          end_time: string | null
+          event_type: string | null
+          id: string
+          location: string | null
+          name: string
+          start_time: string | null
+          target_weekday: number | null
+          team_id: string
+          title: string
+        }
+        Insert: {
+          created_at?: string | null
+          description?: string | null
+          end_time?: string | null
+          event_type?: string | null
+          id?: string
+          location?: string | null
+          name: string
+          start_time?: string | null
+          target_weekday?: number | null
+          team_id: string
+          title: string
+        }
+        Update: {
+          created_at?: string | null
+          description?: string | null
+          end_time?: string | null
+          event_type?: string | null
+          id?: string
+          location?: string | null
+          name?: string
+          start_time?: string | null
+          target_weekday?: number | null
+          team_id?: string
+          title?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "event_templates_team_id_fkey"
+            columns: ["team_id"]
+            isOneToOne: false
+            referencedRelation: "teams"
+            referencedColumns: ["id"]
+          }
         ]
       }
       events: {
@@ -64,8 +243,11 @@ export type Database = {
           created_at: string | null
           description: string | null
           end_at: string | null
+          event_type: string | null
           id: string
           location: string | null
+          location_url: string | null
+          scheduled_at: string | null
           start_at: string
           target_grad_years: number[] | null
           team_id: string
@@ -75,8 +257,11 @@ export type Database = {
           created_at?: string | null
           description?: string | null
           end_at?: string | null
+          event_type?: string | null
           id?: string
           location?: string | null
+          location_url?: string | null
+          scheduled_at?: string | null
           start_at: string
           target_grad_years?: number[] | null
           team_id: string
@@ -86,8 +271,11 @@ export type Database = {
           created_at?: string | null
           description?: string | null
           end_at?: string | null
+          event_type?: string | null
           id?: string
           location?: string | null
+          location_url?: string | null
+          scheduled_at?: string | null
           start_at?: string
           target_grad_years?: number[] | null
           team_id?: string
@@ -100,7 +288,7 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "teams"
             referencedColumns: ["id"]
-          },
+          }
         ]
       }
       families: {
@@ -108,16 +296,19 @@ export type Database = {
           created_at: string | null
           id: string
           name: string | null
+          owner_id: string | null
         }
         Insert: {
           created_at?: string | null
           id?: string
           name?: string | null
+          owner_id?: string | null
         }
         Update: {
           created_at?: string | null
           id?: string
           name?: string | null
+          owner_id?: string | null
         }
         Relationships: []
       }
@@ -156,7 +347,7 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "families"
             referencedColumns: ["id"]
-          },
+          }
         ]
       }
       family_users: {
@@ -182,13 +373,155 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "families"
             referencedColumns: ["id"]
+          }
+        ]
+      }
+      group_members: {
+        Row: {
+          created_at: string | null
+          group_id: string
+          member_id: string
+        }
+        Insert: {
+          created_at?: string | null
+          group_id: string
+          member_id: string
+        }
+        Update: {
+          created_at?: string | null
+          group_id?: string
+          member_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "group_members_group_id_fkey"
+            columns: ["group_id"]
+            isOneToOne: false
+            referencedRelation: "groups"
+            referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "group_members_member_id_fkey"
+            columns: ["member_id"]
+            isOneToOne: false
+            referencedRelation: "members"
+            referencedColumns: ["id"]
+          }
+        ]
+      }
+      groups: {
+        Row: {
+          created_at: string | null
+          id: string
+          name: string
+          parent_group_id: string | null
+          team_id: string
+        }
+        Insert: {
+          created_at?: string | null
+          id?: string
+          name: string
+          parent_group_id?: string | null
+          team_id: string
+        }
+        Update: {
+          created_at?: string | null
+          id?: string
+          name?: string
+          parent_group_id?: string | null
+          team_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "groups_team_id_fkey"
+            columns: ["team_id"]
+            isOneToOne: false
+            referencedRelation: "teams"
+            referencedColumns: ["id"]
+          }
+        ]
+      }
+      location_templates: {
+        Row: {
+          created_at: string | null
+          id: string
+          name: string
+          team_id: string
+          url: string | null
+        }
+        Insert: {
+          created_at?: string | null
+          id?: string
+          name: string
+          team_id: string
+          url?: string | null
+        }
+        Update: {
+          created_at?: string | null
+          id?: string
+          name?: string
+          team_id?: string
+          url?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "location_templates_team_id_fkey"
+            columns: ["team_id"]
+            isOneToOne: false
+            referencedRelation: "teams"
+            referencedColumns: ["id"]
+          }
+        ]
+      }
+      member_invitations: {
+        Row: {
+          created_at: string | null
+          created_by: string | null
+          expires_at: string
+          id: string
+          role: string | null
+          target_member_ids: string[]
+          team_id: string
+          token: string
+          used_at: string | null
+        }
+        Insert: {
+          created_at?: string | null
+          created_by?: string | null
+          expires_at?: string
+          id?: string
+          role?: string | null
+          target_member_ids: string[]
+          team_id: string
+          token: string
+          used_at?: string | null
+        }
+        Update: {
+          created_at?: string | null
+          created_by?: string | null
+          expires_at?: string
+          id?: string
+          role?: string | null
+          target_member_ids?: string[]
+          team_id?: string
+          token?: string
+          used_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "member_invitations_team_id_fkey"
+            columns: ["team_id"]
+            isOneToOne: false
+            referencedRelation: "teams"
+            referencedColumns: ["id"]
+          }
         ]
       }
       members: {
         Row: {
+          avatar_url: string | null
           birth_month: number
-          claim_code: string
+          claim_code: string | null
           created_at: string | null
           family_id: string | null
           graduation_year: number | null
@@ -198,8 +531,9 @@ export type Database = {
           team_id: string
         }
         Insert: {
+          avatar_url?: string | null
           birth_month: number
-          claim_code: string
+          claim_code?: string | null
           created_at?: string | null
           family_id?: string | null
           graduation_year?: number | null
@@ -209,8 +543,9 @@ export type Database = {
           team_id: string
         }
         Update: {
+          avatar_url?: string | null
           birth_month?: number
-          claim_code?: string
+          claim_code?: string | null
           created_at?: string | null
           family_id?: string | null
           graduation_year?: number | null
@@ -233,8 +568,82 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "teams"
             referencedColumns: ["id"]
-          },
+          }
         ]
+      }
+      profiles: {
+        Row: {
+          agreed_at: string | null
+          avatar_url: string | null
+          calendar_token: string | null
+          created_at: string | null
+          email: string | null
+          id: string
+          is_agreed: boolean | null
+          name: string | null
+          organization_id: string | null
+          role: string | null
+        }
+        Insert: {
+          agreed_at?: string | null
+          avatar_url?: string | null
+          calendar_token?: string | null
+          created_at?: string | null
+          email?: string | null
+          id: string
+          is_agreed?: boolean | null
+          name?: string | null
+          organization_id?: string | null
+          role?: string | null
+        }
+        Update: {
+          agreed_at?: string | null
+          avatar_url?: string | null
+          calendar_token?: string | null
+          created_at?: string | null
+          email?: string | null
+          id?: string
+          is_agreed?: boolean | null
+          name?: string | null
+          organization_id?: string | null
+          role?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "profiles_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "teams"
+            referencedColumns: ["id"]
+          }
+        ]
+      }
+      push_subscriptions: {
+        Row: {
+          auth_key: string
+          created_at: string | null
+          endpoint: string
+          id: string
+          p256dh: string
+          user_id: string
+        }
+        Insert: {
+          auth_key: string
+          created_at?: string | null
+          endpoint: string
+          id?: string
+          p256dh: string
+          user_id: string
+        }
+        Update: {
+          auth_key?: string
+          created_at?: string | null
+          endpoint?: string
+          id?: string
+          p256dh?: string
+          user_id?: string
+        }
+        Relationships: []
       }
       team_admins: {
         Row: {
@@ -263,31 +672,67 @@ export type Database = {
             referencedRelation: "teams"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "team_admins_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          }
         ]
       }
       teams: {
         Row: {
+          base_graduation_age: number | null
           category: Database["public"]["Enums"]["team_category"]
           created_at: string | null
+          default_event_template_id: string | null
+          event_type_config: string[] | null
+          fiscal_year_start_day: number | null
+          fiscal_year_start_month: number | null
+          grade_config: Json | null
           id: string
+          logo_url: string | null
           name: string
           owner_id: string
         }
         Insert: {
+          base_graduation_age?: number | null
           category?: Database["public"]["Enums"]["team_category"]
           created_at?: string | null
+          default_event_template_id?: string | null
+          event_type_config?: string[] | null
+          fiscal_year_start_day?: number | null
+          fiscal_year_start_month?: number | null
+          grade_config?: Json | null
           id?: string
+          logo_url?: string | null
           name: string
           owner_id: string
         }
         Update: {
+          base_graduation_age?: number | null
           category?: Database["public"]["Enums"]["team_category"]
           created_at?: string | null
+          default_event_template_id?: string | null
+          event_type_config?: string[] | null
+          fiscal_year_start_day?: number | null
+          fiscal_year_start_month?: number | null
+          grade_config?: Json | null
           id?: string
+          logo_url?: string | null
           name?: string
           owner_id?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "teams_default_event_template_id_fkey"
+            columns: ["default_event_template_id"]
+            isOneToOne: false
+            referencedRelation: "event_templates"
+            referencedColumns: ["id"]
+          }
+        ]
       }
     }
     Views: {
@@ -295,25 +740,16 @@ export type Database = {
     }
     Functions: {
       claim_member: {
-        Args: { p_birth_month: number; p_claim_code: string }
+        Args: {
+          p_claim_code: string
+          p_birth_month: number
+        }
         Returns: boolean
       }
-      get_my_family_ids: {
-        Args: never
-        Returns: {
-          family_id: string
-        }[]
-      }
-      is_team_admin: { Args: { p_team_id: string }; Returns: boolean }
     }
     Enums: {
-      admin_role: "owner" | "coach" | "manager"
-      attendance_status:
-        | "present"
-        | "absent"
-        | "late"
-        | "early_leave"
-        | "undecided"
+      admin_role: "owner" | "coach" | "manager" | "admin"
+      attendance_status: "present" | "absent" | "late" | "early_leave" | "undecided"
       member_status: "active" | "archived"
       team_category: "school" | "general"
     }
@@ -322,137 +758,3 @@ export type Database = {
     }
   }
 }
-
-type DatabaseWithoutInternals = Omit<Database, "__InternalSupabase">
-
-type DefaultSchema = DatabaseWithoutInternals[Extract<keyof Database, "public">]
-
-export type Tables<
-  DefaultSchemaTableNameOrOptions extends
-    | keyof (DefaultSchema["Tables"] & DefaultSchema["Views"])
-    | { schema: keyof DatabaseWithoutInternals },
-  TableName extends DefaultSchemaTableNameOrOptions extends {
-    schema: keyof DatabaseWithoutInternals
-  }
-    ? keyof (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"] &
-        DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Views"])
-    : never = never,
-> = DefaultSchemaTableNameOrOptions extends {
-  schema: keyof DatabaseWithoutInternals
-}
-  ? (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"] &
-      DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Views"])[TableName] extends {
-      Row: infer R
-    }
-    ? R
-    : never
-  : DefaultSchemaTableNameOrOptions extends keyof (DefaultSchema["Tables"] &
-        DefaultSchema["Views"])
-    ? (DefaultSchema["Tables"] &
-        DefaultSchema["Views"])[DefaultSchemaTableNameOrOptions] extends {
-        Row: infer R
-      }
-      ? R
-      : never
-    : never
-
-export type TablesInsert<
-  DefaultSchemaTableNameOrOptions extends
-    | keyof DefaultSchema["Tables"]
-    | { schema: keyof DatabaseWithoutInternals },
-  TableName extends DefaultSchemaTableNameOrOptions extends {
-    schema: keyof DatabaseWithoutInternals
-  }
-    ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
-    : never = never,
-> = DefaultSchemaTableNameOrOptions extends {
-  schema: keyof DatabaseWithoutInternals
-}
-  ? DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"][TableName] extends {
-      Insert: infer I
-    }
-    ? I
-    : never
-  : DefaultSchemaTableNameOrOptions extends keyof DefaultSchema["Tables"]
-    ? DefaultSchema["Tables"][DefaultSchemaTableNameOrOptions] extends {
-        Insert: infer I
-      }
-      ? I
-      : never
-    : never
-
-export type TablesUpdate<
-  DefaultSchemaTableNameOrOptions extends
-    | keyof DefaultSchema["Tables"]
-    | { schema: keyof DatabaseWithoutInternals },
-  TableName extends DefaultSchemaTableNameOrOptions extends {
-    schema: keyof DatabaseWithoutInternals
-  }
-    ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
-    : never = never,
-> = DefaultSchemaTableNameOrOptions extends {
-  schema: keyof DatabaseWithoutInternals
-}
-  ? DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"][TableName] extends {
-      Update: infer U
-    }
-    ? U
-    : never
-  : DefaultSchemaTableNameOrOptions extends keyof DefaultSchema["Tables"]
-    ? DefaultSchema["Tables"][DefaultSchemaTableNameOrOptions] extends {
-        Update: infer U
-      }
-      ? U
-      : never
-    : never
-
-export type Enums<
-  DefaultSchemaEnumNameOrOptions extends
-    | keyof DefaultSchema["Enums"]
-    | { schema: keyof DatabaseWithoutInternals },
-  EnumName extends DefaultSchemaEnumNameOrOptions extends {
-    schema: keyof DatabaseWithoutInternals
-  }
-    ? keyof DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"]
-    : never = never,
-> = DefaultSchemaEnumNameOrOptions extends {
-  schema: keyof DatabaseWithoutInternals
-}
-  ? DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"][EnumName]
-  : DefaultSchemaEnumNameOrOptions extends keyof DefaultSchema["Enums"]
-    ? DefaultSchema["Enums"][DefaultSchemaEnumNameOrOptions]
-    : never
-
-export type CompositeTypes<
-  PublicCompositeTypeNameOrOptions extends
-    | keyof DefaultSchema["CompositeTypes"]
-    | { schema: keyof DatabaseWithoutInternals },
-  CompositeTypeName extends PublicCompositeTypeNameOrOptions extends {
-    schema: keyof DatabaseWithoutInternals
-  }
-    ? keyof DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"]
-    : never = never,
-> = PublicCompositeTypeNameOrOptions extends {
-  schema: keyof DatabaseWithoutInternals
-}
-  ? DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"][CompositeTypeName]
-  : PublicCompositeTypeNameOrOptions extends keyof DefaultSchema["CompositeTypes"]
-    ? DefaultSchema["CompositeTypes"][PublicCompositeTypeNameOrOptions]
-    : never
-
-export const Constants = {
-  public: {
-    Enums: {
-      admin_role: ["owner", "coach", "manager"],
-      attendance_status: [
-        "present",
-        "absent",
-        "late",
-        "early_leave",
-        "undecided",
-      ],
-      member_status: ["active", "archived"],
-      team_category: ["school", "general"],
-    },
-  },
-} as const
