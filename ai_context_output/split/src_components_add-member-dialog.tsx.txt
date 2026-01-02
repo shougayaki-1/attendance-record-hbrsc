@@ -8,9 +8,9 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DEFAULT_GRADE_CONFIG } from "@/lib/grade-logic";
-import { UserPlus, Loader2 } from "lucide-react";
+import { UserPlus, Loader2, Shield } from "lucide-react";
 import { toast } from "sonner";
-import { FormError } from "@/components/ui/form-error"; // 追加
+import { FormError } from "@/components/ui/form-error";
 import { cn } from "@/lib/utils";
 
 export function AddMemberDialog({ teamId, category }: { teamId: string; category: "school" | "general" }) {
@@ -49,7 +49,7 @@ export function AddMemberDialog({ teamId, category }: { teamId: string; category
                         メンバー登録
                     </DialogTitle>
                     <DialogDescription>
-                        選手の名前と誕生月を入力してください。登録後に連携コードが発行されます。
+                        名前と情報を入力してください。登録後に連携コードが発行されます。
                     </DialogDescription>
                 </DialogHeader>
 
@@ -68,35 +68,54 @@ export function AddMemberDialog({ teamId, category }: { teamId: string; category
                         <FormError messages={errors.name} />
                     </div>
 
-                    {category === "school" && (
+                    <div className="grid grid-cols-2 gap-4">
+                        {category === "school" && (
+                            <div className="space-y-2">
+                                <Label>学年 (今年度)</Label>
+                                <Select name="gradeOffset" defaultValue="0">
+                                    <SelectTrigger className="rounded-xl h-11"><SelectValue /></SelectTrigger>
+                                    <SelectContent>
+                                        {DEFAULT_GRADE_CONFIG.map((opt) => (
+                                            <SelectItem key={opt.offset} value={opt.offset.toString()}>
+                                                {opt.label}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                            </div>
+                        )}
+
                         <div className="space-y-2">
-                            <Label>学年 (今年度)</Label>
-                            <Select name="gradeOffset" required defaultValue="0">
+                            <Label>誕生月</Label>
+                            <Select name="birthMonth" required defaultValue="4">
                                 <SelectTrigger className="rounded-xl h-11"><SelectValue /></SelectTrigger>
                                 <SelectContent>
-                                    {DEFAULT_GRADE_CONFIG.map((opt) => (
-                                        <SelectItem key={opt.offset} value={opt.offset.toString()}>
-                                            {opt.label}
+                                    {Array.from({ length: 12 }, (_, i) => i + 1).map((month) => (
+                                        <SelectItem key={month} value={month.toString()}>
+                                            {month}月
                                         </SelectItem>
                                     ))}
                                 </SelectContent>
                             </Select>
+                            <FormError messages={errors.birthMonth} />
                         </div>
-                    )}
+                    </div>
 
-                    <div className="space-y-2">
-                        <Label>誕生月</Label>
-                        <Select name="birthMonth" required defaultValue="4">
+                    {/* ★追加: 権限選択 */}
+                    <div className="space-y-2 pt-2 border-t">
+                        <Label className="flex items-center gap-1"><Shield className="h-3 w-3" /> 予定される権限</Label>
+                        <Select name="role" defaultValue="general">
                             <SelectTrigger className="rounded-xl h-11"><SelectValue /></SelectTrigger>
                             <SelectContent>
-                                {Array.from({ length: 12 }, (_, i) => i + 1).map((month) => (
-                                    <SelectItem key={month} value={month.toString()}>
-                                        {month}月
-                                    </SelectItem>
-                                ))}
+                                <SelectItem value="general">選手/一般 (デフォルト)</SelectItem>
+                                <SelectItem value="coach">コーチ (Coach)</SelectItem>
+                                <SelectItem value="manager">運営 (Manager)</SelectItem>
+                                <SelectItem value="admin">管理者 (Admin)</SelectItem>
                             </SelectContent>
                         </Select>
-                        <FormError messages={errors.birthMonth} />
+                        <p className="text-[10px] text-slate-400">
+                            コーチ等を選択すると、このメンバーと連携したアカウントに自動的に権限が付与されます。
+                        </p>
                     </div>
 
                     <DialogFooter className="pt-4">

@@ -11,39 +11,46 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { format } from "date-fns";
+import { format, addDays, getDay } from "date-fns";
 import { ja } from "date-fns/locale";
-import { CalendarIcon, Loader2, Plus, CalendarClock, Repeat, Copy, MapPin } from "lucide-react";
+import { CalendarIcon, Loader2, Plus, CalendarClock, Repeat, Copy, MapPin, Target } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { DEFAULT_GRADE_CONFIG, GradeConfig } from "@/lib/grade-logic";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 import { FormError } from "@/components/ui/form-error";
 import { GlobalData } from "@/types/app";
+import { TEAM_CATEGORY } from "@/lib/constants";
+import { GroupTreeSelect } from "@/components/group-tree-select"; // ★追加
 
-// グレードコンフィグの型定義（JSONBからの変換用）
 type GradeOption = { offset: number; label: string; };
 
 type Props = {
     teams: GlobalData['teams'];
+    groups: GlobalData['groups'];
     eventTemplates: GlobalData['eventTemplates'];
     locationTemplates: GlobalData['locationTemplates'];
     descTemplates: GlobalData['descTemplates'];
 };
 
-export function CreateEventForm({ teams, eventTemplates = [], locationTemplates = [], descTemplates = [] }: Props) {
+export function CreateEventForm({ teams, groups, eventTemplates = [], locationTemplates = [], descTemplates = [] }: Props) {
     const router = useRouter();
     const [isRecurring, setIsRecurring] = useState(false);
     const [selectedTeamId, setSelectedTeamId] = useState<string>(teams[0]?.id || "");
     const [date, setDate] = useState<Date | undefined>(new Date());
     const [isSubmitting, setIsSubmitting] = useState(false);
 
+    const [targetType, setTargetType] = useState<"all" | "select">("all");
+    // ★追加: グループ選択状態
+    const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
+
     const [errors, setErrors] = useState<Record<string, string[]>>({});
 
     const currentTeam = teams.find(t => t.id === selectedTeamId);
     const eventTypes: string[] = currentTeam?.event_type_config || ['練習', '試合', 'その他'];
-    // JSON型をGradeConfig型にキャスト
     const gradeOptions: GradeOption[] = (currentTeam?.grade_config as unknown as GradeOption[]) || DEFAULT_GRADE_CONFIG;
+
+    const currentGroups = groups.filter(g => g.team_id === selectedTeamId);
 
     const myEventTemplates = eventTemplates.filter(t => t.team_id === selectedTeamId);
     const myLocTemplates = locationTemplates.filter(t => t.team_id === selectedTeamId);
@@ -53,7 +60,9 @@ export function CreateEventForm({ teams, eventTemplates = [], locationTemplates 
         title: "", eventType: eventTypes[0] || "練習", startTime: "09:00", endTime: "", location: "", locationUrl: "", description: "", scheduledAt: ""
     });
 
+    // チーム変更時にグループ選択をリセット
     useEffect(() => {
+        setSelectedGroupIds([]);
         if (currentTeam?.event_type_config && currentTeam.event_type_config.length > 0) {
             setFormData(prev => ({ ...prev, eventType: currentTeam.event_type_config![0] }));
         }
@@ -71,13 +80,31 @@ export function CreateEventForm({ teams, eventTemplates = [], locationTemplates 
         const tpl = myEventTemplates.find(t => t.id === templateId);
         if (!tpl) return;
 
-        setFormData(prev => ({
-            ...prev,
+        const newFormData = {
+            ...formData,
             title: tpl.title,
-            startTime: tpl.start_time || prev.startTime,
-            endTime: tpl.end_time || prev.endTime,
-            location: tpl.location || prev.location,
-        }));
+            startTime: tpl.start_time || formData.startTime,
+            endTime: tpl.end_time || formData.endTime,
+            location: tpl.location || formData.location,
+            description: tpl.description || formData.description,
+        };
+
+        if (tpl.target_weekday !== null && tpl.target_weekday !== undefined && !isRecurring) {
+            const targetDay = tpl.target_weekday;
+            const today = new Date();
+            let nextDate = today;
+            for (let i = 0; i < 7; i++) {
+                const d = addDays(today, i);
+                if (getDay(d) === targetDay) {
+                    nextDate = d;
+                    break;
+                }
+            }
+            setDate(nextDate);
+            newFormData.title = `${format(nextDate, "M/d", { locale: ja })} ${tpl.title}`;
+        }
+
+        setFormData(newFormData);
         toast.success("雛形を適用しました");
     };
 
@@ -104,6 +131,15 @@ export function CreateEventForm({ teams, eventTemplates = [], locationTemplates 
         if (formData.scheduledAt) {
             const scheduledDate = new Date(formData.scheduledAt);
             fd.set("scheduledAt", scheduledDate.toISOString());
+        }
+
+        if (targetType === "all") {
+            fd.delete("targetGradYears");
+            fd.delete("targetGroupIds");
+        } else {
+            // ★追加: 選択されたグループIDをFormDataに追加
+            fd.delete("targetGroupIds"); //念のため
+            selectedGroupIds.forEach(id => fd.append("targetGroupIds", id));
         }
 
         const startDateTime = new Date(isRecurring ? (fd.get("repeatStartDate") as string) : date!);
@@ -165,6 +201,7 @@ export function CreateEventForm({ teams, eventTemplates = [], locationTemplates 
                 </Select>
             </div>
 
+            {/* ... (テンプレート選択等は変更なしのため省略、CreateEventForm全文を正しく反映) ... */}
             {!isRecurring && myEventTemplates.length > 0 && (
                 <div className="bg-slate-50 p-3 rounded-xl border border-dashed border-slate-300 flex items-center gap-2">
                     <Copy className="h-4 w-4 text-primary" />
@@ -295,8 +332,76 @@ export function CreateEventForm({ teams, eventTemplates = [], locationTemplates 
                 )}
             </div>
 
+            <div className="space-y-3 pt-2 border-t">
+                <Label className="flex items-center gap-2 text-sm font-bold text-slate-700">
+                    <Target className="h-4 w-4" /> 対象メンバー
+                </Label>
+
+                <div className="flex gap-4">
+                    <div className="flex items-center gap-2">
+                        <input
+                            type="radio"
+                            id="target-all"
+                            name="targetType"
+                            value="all"
+                            checked={targetType === "all"}
+                            onChange={() => setTargetType("all")}
+                            className="w-4 h-4 text-primary focus:ring-primary"
+                        />
+                        <Label htmlFor="target-all" className="font-normal cursor-pointer">全員</Label>
+                    </div>
+                    <div className="flex items-center gap-2">
+                        <input
+                            type="radio"
+                            id="target-select"
+                            name="targetType"
+                            value="select"
+                            checked={targetType === "select"}
+                            onChange={() => setTargetType("select")}
+                            className="w-4 h-4 text-primary focus:ring-primary"
+                        />
+                        <Label htmlFor="target-select" className="font-normal cursor-pointer">条件を指定</Label>
+                    </div>
+                </div>
+
+                {targetType === "select" && (
+                    <div className="p-4 bg-slate-50 rounded-xl border space-y-4 animate-in slide-in-from-top-2 fade-in">
+                        {/* 学年選択 (学校の場合のみ) */}
+                        {currentTeam?.category === TEAM_CATEGORY.SCHOOL && (
+                            <div className="space-y-2">
+                                <Label className="text-xs font-bold text-slate-500">学年</Label>
+                                <div className="grid grid-cols-3 gap-2">
+                                    {gradeOptions.map(opt => (
+                                        <div key={opt.offset} className="flex items-center gap-2">
+                                            <Checkbox name="targetGradYears" value={opt.offset.toString()} id={`g-${opt.offset}`} className="rounded-md" />
+                                            <Label htmlFor={`g-${opt.offset}`} className="text-xs font-medium cursor-pointer">{opt.label}</Label>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+
+                        {/* グループ選択 (ツリー形式に修正) */}
+                        {currentGroups.length > 0 && (
+                            <div className="space-y-2">
+                                <Label className="text-xs font-bold text-slate-500">グループ</Label>
+                                <GroupTreeSelect
+                                    groups={currentGroups}
+                                    selectedIds={selectedGroupIds}
+                                    onChange={setSelectedGroupIds}
+                                />
+                            </div>
+                        )}
+
+                        {(currentGroups.length === 0 && currentTeam?.category !== TEAM_CATEGORY.SCHOOL) && (
+                            <p className="text-xs text-slate-400">選択できる条件がありません（グループを作成してください）</p>
+                        )}
+                    </div>
+                )}
+            </div>
+
             {!isRecurring && (
-                <div className="bg-slate-100 p-4 rounded-2xl border border-slate-200 space-y-2">
+                <div className="bg-slate-100 p-4 rounded-2xl border border-slate-200 space-y-2 mt-4">
                     <Label className="flex items-center gap-2 text-sm font-bold text-slate-700">
                         <CalendarClock className="h-4 w-4 text-primary" /> 予約投稿 (任意)
                     </Label>
@@ -311,18 +416,6 @@ export function CreateEventForm({ teams, eventTemplates = [], locationTemplates 
                     <p className="text-[10px] text-slate-400">指定した日時になるまで一般メンバーには表示されません。</p>
                 </div>
             )}
-
-            <div className="space-y-2">
-                <Label>対象学年（未選択なら全員）</Label>
-                <div className="grid grid-cols-3 gap-2 p-3 bg-slate-50 rounded-2xl border">
-                    {gradeOptions.map(opt => (
-                        <div key={opt.offset} className="flex items-center gap-2">
-                            <Checkbox name="gradeOffsets" value={opt.offset.toString()} id={`g-${opt.offset}`} className="rounded-md" />
-                            <Label htmlFor={`g-${opt.offset}`} className="text-xs font-medium cursor-pointer">{opt.label}</Label>
-                        </div>
-                    ))}
-                </div>
-            </div>
 
             <Button type="submit" disabled={isSubmitting} className="w-full h-14 rounded-2xl bg-primary hover:bg-primary/90 font-bold text-lg shadow-lg transition-all active:scale-[0.98]">
                 {isSubmitting ? <Loader2 className="animate-spin mr-2 h-5 w-5" /> : <Plus className="mr-2 h-5 w-5" />}

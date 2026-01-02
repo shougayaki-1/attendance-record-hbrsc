@@ -37,10 +37,14 @@ export function getGradeLabel(
     const currentFY = getCurrentFiscalYear(startMonth, startDay);
     const diff = graduationYear - currentFY;
 
+    // ★修正: 設定リストにある場合はそれを最優先で返す（マイナス値でも設定があれば有効）
+    const match = config.find((c) => c.offset === diff);
+    if (match) return match.label;
+
+    // 設定になく、かつマイナスの場合はOB/OG
     if (diff < 0) return "OB/OG";
 
-    const match = config.find((c) => c.offset === diff);
-    return match ? match.label : `${graduationYear}卒`;
+    return `${graduationYear}卒`;
 }
 
 export const DEFAULT_GRADE_CONFIG: GradeConfig[] = [
@@ -52,12 +56,43 @@ export const DEFAULT_GRADE_CONFIG: GradeConfig[] = [
     { label: "小1", offset: 5 },
 ];
 
-// ★修正: 生年月日から卒業年度を算出 (フォーマット柔軟化)
+// プリセット定義 (GradeConfigEditorで使用)
+export const GRADE_PRESETS = {
+    kindergarten: [
+        { label: "年長", offset: 0 },
+        { label: "年中", offset: 1 },
+        { label: "年少", offset: 2 },
+    ],
+    elementary: [
+        { label: "小6", offset: 0 },
+        { label: "小5", offset: 1 },
+        { label: "小4", offset: 2 },
+        { label: "小3", offset: 3 },
+        { label: "小2", offset: 4 },
+        { label: "小1", offset: 5 },
+    ],
+    juniorHigh: [
+        { label: "中3", offset: 0 },
+        { label: "中2", offset: 1 },
+        { label: "中1", offset: 2 },
+    ],
+    highSchool: [
+        { label: "高3", offset: 0 },
+        { label: "高2", offset: 1 },
+        { label: "高1", offset: 2 },
+    ],
+    university: [
+        { label: "大4", offset: 0 },
+        { label: "大3", offset: 1 },
+        { label: "大2", offset: 2 },
+        { label: "大1", offset: 3 },
+    ],
+};
+
+// 生年月日から卒業年度を算出
 export function calculateGraduationYearFromDob(dobStr: string, baseAge: number = 12, startMonth: number = 4, startDay: number = 1): number {
     if (!dobStr) return 0;
 
-    // YYYY-MM-DD または YYYY/MM/DD に対応
-    // まず区切り文字を統一
     const normalized = dobStr.replace(/\//g, "-");
     const parts = normalized.split("-");
 
@@ -68,9 +103,6 @@ export function calculateGraduationYearFromDob(dobStr: string, baseAge: number =
         month = parseInt(parts[1], 10);
         day = parseInt(parts[2], 10);
     } else {
-        // パースできない形式の場合は Date.parse を試みる
-        // ただし、Date.parseはローカルタイムゾーンの影響を受ける可能性があるため注意が必要
-        // ここではあくまでバックアップ手段
         const d = new Date(dobStr);
         if (isNaN(d.getTime())) return 0;
         year = d.getFullYear();
@@ -80,8 +112,6 @@ export function calculateGraduationYearFromDob(dobStr: string, baseAge: number =
 
     if (isNaN(year) || isNaN(month) || isNaN(day)) return 0;
 
-    // 生まれた年度の計算
-    // 指定された年度開始日より前なら「早生まれ」扱いで前年度とする
     let birthFy = year;
     if (month < startMonth || (month === startMonth && day < startDay)) {
         birthFy = year - 1;

@@ -7,6 +7,9 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ROLES } from "@/lib/constants";
 import { toast } from "sonner";
+import { Database } from "@/types/supabase";
+
+type AdminRole = Database['public']['Enums']['admin_role'];
 
 type Props = {
     open: boolean;
@@ -18,7 +21,7 @@ type Props = {
 export function RoleDialog({ open, onOpenChange, user, teamId }: Props) {
     if (!user) return null;
 
-    const handleUpdate = async (newRole: any) => {
+    const handleUpdate = async (newRole: AdminRole) => {
         const res = await updateUserRole(teamId, user.id, newRole);
         if (res?.error) {
             toast.error(res.error);
@@ -30,7 +33,8 @@ export function RoleDialog({ open, onOpenChange, user, teamId }: Props) {
 
     const handleDelete = async () => {
         if (!confirm("本当にスタッフから削除しますか？")) return;
-        await handleUpdate(ROLES.GENERAL);
+        await updateUserRole(teamId, user.id, ROLES.GENERAL);
+        onOpenChange(false);
     };
 
     return (

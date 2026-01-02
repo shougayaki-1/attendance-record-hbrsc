@@ -8,10 +8,9 @@ import { Label } from "@/components/ui/label";
 import {
     Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
 } from "@/components/ui/dialog";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
-import { UserPlus, Loader2 } from "lucide-react";
-import { FormError } from "@/components/ui/form-error"; // 追加
+import { UserPlus, Loader2, KeyRound } from "lucide-react";
+import { FormError } from "@/components/ui/form-error";
 import { cn } from "@/lib/utils";
 
 export function ClaimMemberDialog({ children }: { children?: React.ReactNode }) {
@@ -19,22 +18,26 @@ export function ClaimMemberDialog({ children }: { children?: React.ReactNode }) 
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [errors, setErrors] = useState<Record<string, string[]>>({});
 
-    async function handleSubmit(formData: FormData) {
+    const handleAction = async (formData: FormData) => {
         setIsSubmitting(true);
         setErrors({});
 
-        const res = await claimMemberAction(formData);
+        try {
+            const res = await claimMemberAction(formData);
 
-        if (res.error || res.fieldErrors) {
-            if (res.fieldErrors) setErrors(res.fieldErrors);
-            if (res.error) toast.error(res.error);
-            setIsSubmitting(false);
-        } else {
-            toast.success("連携に成功しました！");
-            setOpen(false);
+            if (res.error || res.fieldErrors) {
+                if (res.fieldErrors) setErrors(res.fieldErrors);
+                if (res.error) toast.error(res.error);
+            } else {
+                toast.success("連携に成功しました！");
+                setOpen(false);
+            }
+        } catch (e) {
+            toast.error("予期せぬエラーが発生しました");
+        } finally {
             setIsSubmitting(false);
         }
-    }
+    };
 
     return (
         <Dialog open={open} onOpenChange={setOpen}>
@@ -49,48 +52,27 @@ export function ClaimMemberDialog({ children }: { children?: React.ReactNode }) 
                 <DialogHeader>
                     <DialogTitle>メンバー連携</DialogTitle>
                     <DialogDescription>
-                        チームから配布された「6桁のコード」を入力してください。
+                        チームから配布された「6桁の連携コード」を入力してください。
                     </DialogDescription>
                 </DialogHeader>
 
-                <form action={handleSubmit} className="grid gap-6 py-4">
-
-                    <div className="grid grid-cols-4 items-center gap-4">
-                        <Label htmlFor="code" className="text-right font-bold text-slate-700">
-                            コード
+                <form action={handleAction} className="grid gap-6 py-4">
+                    <div className="space-y-2">
+                        <Label htmlFor="code" className="text-left font-bold text-slate-700 flex items-center gap-2">
+                            <KeyRound className="h-4 w-4" /> 連携コード
                         </Label>
-                        <div className="col-span-3">
-                            <Input
-                                id="code"
-                                name="code"
-                                placeholder="A1B2C3"
-                                className={cn("font-mono uppercase text-lg tracking-widest rounded-xl h-12 text-center", errors.code && "border-red-300")}
-                                maxLength={6}
-                                required
-                            />
-                            <FormError messages={errors.code} />
-                        </div>
-                    </div>
-
-                    <div className="grid grid-cols-4 items-center gap-4">
-                        <Label htmlFor="birthMonth" className="text-right font-bold text-slate-700">
-                            誕生月
-                        </Label>
-                        <div className="col-span-3">
-                            <Select name="birthMonth" required>
-                                <SelectTrigger className={cn("rounded-xl h-12", errors.birthMonth && "border-red-300")}>
-                                    <SelectValue placeholder="月を選択" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {Array.from({ length: 12 }, (_, i) => i + 1).map((month) => (
-                                        <SelectItem key={month} value={month.toString()}>
-                                            {month}月
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                            <FormError messages={errors.birthMonth} />
-                        </div>
+                        <Input
+                            id="code"
+                            name="code"
+                            placeholder="A1B2C3"
+                            className={cn("font-mono uppercase text-2xl tracking-widest rounded-xl h-14 text-center font-bold", errors.code && "border-red-300")}
+                            maxLength={6}
+                            required
+                        />
+                        <FormError messages={errors.code} />
+                        <p className="text-xs text-slate-400 text-center">
+                            ※大文字・小文字は区別されません
+                        </p>
                     </div>
 
                     <DialogFooter>

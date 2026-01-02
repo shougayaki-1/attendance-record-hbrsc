@@ -1,4 +1,5 @@
 import { createClient } from "@/utils/supabase/server";
+import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { notFound, redirect } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle, CardFooter } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -6,13 +7,14 @@ import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { format } from "date-fns";
 import { ja } from "date-fns/locale";
-import { ArrowLeft, CalendarClock, AlertCircle, Eye } from "lucide-react";
+import { ArrowLeft, CalendarClock, AlertCircle } from "lucide-react";
 import { MarkReadTrigger } from "./mark-read-trigger";
 import { DeleteAnnouncementButton } from "./delete-button";
 import { EditAnnouncementDialog } from "./edit-announcement-dialog";
 import { LinkifiedText } from "@/components/linkified-text";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { ReadStats } from "./read-stats";
 import { Role, hasRole } from "@/lib/permissions";
+import { Database } from "@/types/supabase";
 
 export default async function InformationDetailPage({
     params,
@@ -24,6 +26,12 @@ export default async function InformationDetailPage({
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) redirect("/login");
 
+    const supabaseAdmin = createSupabaseClient<Database>(
+        process.env.NEXT_PUBLIC_SUPABASE_URL!,
+        process.env.SUPABASE_SERVICE_ROLE_KEY!,
+        { auth: { persistSession: false } }
+    );
+
     const { data: info } = await supabase
         .from("announcements")
         .select("*, teams(name, id, owner_id)")
@@ -32,9 +40,11 @@ export default async function InformationDetailPage({
 
     if (!info) notFound();
 
-    // 権限チェック
+    const teamData = Array.isArray(info.teams) ? info.teams[0] : info.teams;
+    if (!teamData) notFound();
+
     let userRole: Role = 'general';
-    if (info.teams.owner_id === user.id) {
+    if (teamData.owner_id === user.id) {
         userRole = 'owner';
     } else {
         const { data: admin } = await supabase
@@ -46,21 +56,77 @@ export default async function InformationDetailPage({
         if (admin) userRole = admin.role as Role;
     }
 
-    // ★修正: 編集・削除権限は Manager 以上
     const canManage = hasRole(userRole, 'manager');
 
-    // ★修正: 予約投稿の閲覧ガード
-    // Manager権限がない場合、未来の投稿は見せない
     const now = new Date();
-    const scheduledDate = info.scheduled_at ? new Date(info.scheduled_at) : new Date(info.created_at);
+    const scheduledDate = info.scheduled_at ? new Date(info.scheduled_at) : new Date(info.created_at || now);
     const isScheduled = scheduledDate > now;
 
     if (isScheduled && !canManage) notFound();
 
-    const { data: readUsers } = await supabase
+    // --- 集計ロジックの修正 ---
+    let targetUsers: any[] = [];
+    let readRecords: any[] = [];
+
+    // 1. 対象となる全ユーザーIDを収集 (Setで重複排除)
+    const targetUserIds = new Set<string>();
+
+    // A. チームオーナー
+    if (info.teams && !Array.isArray(info.teams) && info.teams.owner_id) {
+        targetUserIds.add(info.teams.owner_id);
+    }
+
+    // B. チーム管理者・スタッフ
+    const { data: admins } = await supabaseAdmin
+        .from("team_admins")
+        .select("user_id")
+        .eq("team_id", info.team_id);
+    admins?.forEach(a => targetUserIds.add(a.user_id));
+
+    // C. メンバーの保護者 (有効なメンバーのみ)
+    const { data: members } = await supabaseAdmin
+        .from("members")
+        .select("family_id")
+        .eq("team_id", info.team_id)
+        .eq("status", "active");
+
+    const familyIds = members?.map(m => m.family_id).filter(Boolean) as string[];
+
+    if (familyIds.length > 0) {
+        const { data: families } = await supabaseAdmin
+            .from("family_users")
+            .select("user_id")
+            .in("family_id", familyIds);
+        families?.forEach(f => targetUserIds.add(f.user_id));
+    }
+
+    // 2. ユーザー情報を一括取得
+    if (targetUserIds.size > 0) {
+        const { data: users } = await supabaseAdmin
+            .from("profiles")
+            .select("id, name, email, avatar_url")
+            .in("id", Array.from(targetUserIds));
+
+        targetUsers = users || [];
+    }
+
+    // 3. 既読データを取得
+    const { data: reads } = await supabaseAdmin
         .from("announcement_reads")
-        .select("read_at, users:profiles(name, email)")
+        .select("user_id, read_at")
         .eq("announcement_id", id);
+
+    readRecords = reads || [];
+    // ------------------------
+
+    const announcementForEdit = {
+        id: info.id,
+        title: info.title,
+        content: info.content,
+        importance: info.importance || "normal",
+        scheduled_at: info.scheduled_at || undefined,
+        created_at: info.created_at || new Date().toISOString()
+    };
 
     return (
         <div className="max-w-3xl mx-auto space-y-6 p-4 md:p-8">
@@ -72,16 +138,16 @@ export default async function InformationDetailPage({
                 </Button>
                 {canManage && (
                     <div className="flex gap-2">
-                        <EditAnnouncementDialog announcement={info} />
+                        <EditAnnouncementDialog announcement={announcementForEdit} />
                         <DeleteAnnouncementButton id={id} />
                     </div>
                 )}
             </div>
 
-            <Card className="border-0 shadow-soft rounded-2xl overflow-hidden">
+            <Card className="border-0 shadow-soft rounded-2xl overflow-hidden bg-white">
                 <CardHeader className="border-b bg-slate-50/50 pb-4 px-6 pt-6">
                     <div className="flex flex-wrap items-center gap-2 mb-3">
-                        <Badge variant="outline" className="bg-white border-slate-200">{(info.teams as any).name}</Badge>
+                        <Badge variant="outline" className="bg-white border-slate-200">{teamData.name}</Badge>
                         <span className="text-sm text-slate-500">{format(scheduledDate, "yyyy年M月d日(E) HH:mm", { locale: ja })}</span>
                         {isScheduled && <Badge variant="outline" className="text-orange-600 border-orange-200 bg-orange-50 gap-1"><CalendarClock className="h-3 w-3" /> 予約中</Badge>}
                         {info.importance === "high" && <Badge variant="destructive" className="gap-1 bg-red-500 hover:bg-red-600 border-none"><AlertCircle className="h-3 w-3" /> 重要</Badge>}
@@ -98,34 +164,9 @@ export default async function InformationDetailPage({
                 </CardFooter>
             </Card>
 
-            {/* 既読状況は管理者(Manager以上)のみ表示 */}
-            {canManage && (
-                <Card className="border-0 shadow-soft rounded-2xl overflow-hidden mt-6">
-                    <CardHeader className="border-b bg-slate-50/50 pb-4 px-6 pt-6 flex flex-row items-center justify-between">
-                        <CardTitle className="text-lg font-bold text-slate-800 flex items-center gap-2">
-                            <Eye className="h-5 w-5 text-slate-400" />
-                            既読状況 ({readUsers?.length || 0})
-                        </CardTitle>
-                    </CardHeader>
-                    <CardContent className="p-0">
-                        {readUsers && readUsers.length > 0 ? (
-                            <ul className="divide-y divide-slate-100 max-h-[300px] overflow-y-auto">
-                                {readUsers.map((r: any) => (
-                                    <li key={r.users?.email} className="flex items-center justify-between p-4">
-                                        <div className="flex items-center gap-3">
-                                            <Avatar className="h-8 w-8"><AvatarFallback className="text-xs bg-slate-100 text-slate-500">{r.users?.name?.[0]}</AvatarFallback></Avatar>
-                                            <span className="text-sm font-bold text-slate-700">{r.users?.name}</span>
-                                        </div>
-                                        <span className="text-[10px] text-slate-400 font-mono">{format(new Date(r.read_at), "M/d HH:mm")}</span>
-                                    </li>
-                                ))}
-                            </ul>
-                        ) : (
-                            <p className="p-10 text-center text-sm text-slate-400">まだ誰も読んでいません</p>
-                        )}
-                    </CardContent>
-                </Card>
-            )}
+            <div className="mt-8">
+                <ReadStats targetUsers={targetUsers} readRecords={readRecords} teamId={info.team_id} />
+            </div>
         </div>
     );
 }

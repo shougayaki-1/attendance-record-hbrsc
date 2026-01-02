@@ -11,7 +11,6 @@ type Props = {
     params: Promise<{ token: string }>;
 };
 
-// ★追加: 動的OGP生成
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
     const { token } = await params;
     const supabase = await createClient();
@@ -27,11 +26,6 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     return {
         title: `${teamName} からの招待 | Attendance`,
         description: `${teamName} のメンバーとして招待されています。リンクを開いて参加してください。`,
-        openGraph: {
-            title: `${teamName} に参加しよう`,
-            description: "スポーツチーム・部活動の出欠管理アプリ Attendance",
-            images: ["/og-invite.png"], // publicフォルダにデフォルト画像を置くとベスト
-        },
     };
 }
 
@@ -68,6 +62,9 @@ export default async function MemberInvitePage({ params }: Props) {
     const { data: targets } = await supabase.from("members").select("name").in("id", invite.target_member_ids);
     const memberNames = targets?.map(m => m.name).join("、") || "スタッフとしての参加";
 
+    // ★修正: null の場合は 'general' として扱う
+    const roleLabel = (invite.role || 'general').toUpperCase();
+
     return (
         <div className="min-h-screen flex items-center justify-center bg-[#F8F9FA] p-4">
             <Card className="w-full max-w-md border-0 shadow-soft rounded-[2rem] overflow-hidden">
@@ -82,7 +79,11 @@ export default async function MemberInvitePage({ params }: Props) {
                     <div className="bg-slate-50 p-5 rounded-2xl border border-slate-100 text-center space-y-1">
                         <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">対象メンバー / 権限</p>
                         <p className="text-lg font-bold text-slate-800">{memberNames}</p>
-                        {invite.role !== 'general' && <p className="text-xs text-primary font-bold bg-primary/10 py-1 px-2 rounded-lg inline-block mt-1">{invite.role.toUpperCase()}</p>}
+                        {invite.role && invite.role !== 'general' && (
+                            <p className="text-xs text-primary font-bold bg-primary/10 py-1 px-2 rounded-lg inline-block mt-1">
+                                {roleLabel}
+                            </p>
+                        )}
                     </div>
 
                     <form action={async () => {

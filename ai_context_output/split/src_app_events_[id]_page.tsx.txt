@@ -4,14 +4,15 @@ import { format } from "date-fns";
 import { ja } from "date-fns/locale";
 import { MapPin, Clock, Smile } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle, CardFooter } from "@/components/ui/card";
 import { AttendanceList } from "./attendance-list";
 import { EditEventDialog } from "./edit-event-dialog";
 import { AddToCalendarButton } from "@/components/add-to-calendar";
 import { LinkifiedText } from "@/components/linkified-text";
 import { AttendanceToggle } from "@/app/family/attendance-toggle";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
-import { Role } from "@/lib/permissions";
+import { Role, hasRole } from "@/lib/permissions";
+import { safeParseGradeConfig } from "@/lib/type-guards";
 
 export default async function EventDetailPage({ params }: { params: Promise<{ id: string }> }) {
     const { id } = await params;
@@ -32,6 +33,7 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
 
     const fMonth = teamData.fiscal_year_start_month || 4;
     const fDay = teamData.fiscal_year_start_day || 1;
+    const gradeConfig = safeParseGradeConfig(teamData.grade_config);
 
     let userRole: Role = 'general';
     if (teamData.owner_id === user.id) {
@@ -48,7 +50,18 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
     const [lt, dt, rawMembers, attendances, familyUser] = await Promise.all([
         supabase.from("location_templates").select("*").eq("team_id", event.team_id),
         supabase.from("description_templates").select("*").eq("team_id", event.team_id),
-        supabase.from("members").select("id, name, graduation_year, avatar_url, status, family_id, teams(category)").eq("team_id", event.team_id).order("graduation_year", { ascending: true }).order("name", { ascending: true }),
+        // ★修正: グループ情報も取得する
+        supabase.from("members")
+            .select(`
+                id, name, graduation_year, avatar_url, status, family_id,
+                teams(category),
+                group_members(
+                    groups(id, name)
+                )
+            `)
+            .eq("team_id", event.team_id)
+            .order("graduation_year", { ascending: true })
+            .order("name", { ascending: true }),
         supabase.from("attendances").select("*").eq("event_id", id),
         supabase.from("family_users").select("family_id").eq("user_id", user.id).single()
     ]);
@@ -73,10 +86,26 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
 
     const attendedMemberIds = new Set(attendances.data?.map(a => a.member_id));
 
-    const members = (rawMembers.data || []).map((m: any) => ({
-        ...m,
-        teams: Array.isArray(m.teams) ? m.teams[0] : m.teams
-    })).filter((m: any) => {
+    // ★修正: データ整形と型変換
+    const members: any[] = (rawMembers.data || []).map((m: any) => {
+        const t = Array.isArray(m.teams) ? m.teams[0] : m.teams;
+        // group_members -> groups の整形
+        const groups = m.group_members?.map((gm: any) => {
+            const g = Array.isArray(gm.groups) ? gm.groups[0] : gm.groups;
+            return g ? { id: g.id, name: g.name } : null;
+        }).filter(Boolean) || [];
+
+        return {
+            id: m.id,
+            name: m.name,
+            graduation_year: m.graduation_year,
+            avatar_url: m.avatar_url,
+            status: m.status,
+            family_id: m.family_id,
+            teams: t ? { category: t.category } : null,
+            groups: groups
+        };
+    }).filter(m => {
         const isActiveOrAttended = m.status === 'active' || attendedMemberIds.has(m.id);
         if (!isActiveOrAttended) return false;
 
@@ -90,6 +119,10 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
 
     let myChildren: any[] = [];
     if (familyUser.data) {
+        // ここは別途取得せず、整形済みmembersから探す方が効率的だが、
+        // 既存ロジック(対象外の子供も表示するかどうか等)への影響を最小限にするため、
+        // ここでは自分の子供を表示するロジックは維持しつつ、membersデータを使用する形にはしないでおく
+        // (ただし、実際の運用ではmembersからフィルタリングしたほうが整合性が高い)
         const { data: children } = await supabase.from("members").select("id, name, avatar_url, graduation_year, family_id").eq("family_id", familyUser.data.family_id).eq("team_id", event.team_id);
 
         myChildren = (children || []).filter(child => {
@@ -183,6 +216,8 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
                 userRole={userRole}
                 fMonth={fMonth}
                 fDay={fDay}
+                gradeConfig={gradeConfig}
+                teamCategory={teamData.category}
             />
         </div>
     );

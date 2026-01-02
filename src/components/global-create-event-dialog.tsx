@@ -10,12 +10,13 @@ import { GlobalData } from "@/types/app";
 
 type Props = {
   teams: GlobalData['teams'];
+  groups: GlobalData['groups']; // ★追加
   eventTemplates: GlobalData['eventTemplates'];
   locationTemplates: GlobalData['locationTemplates'];
   descTemplates: GlobalData['descTemplates'];
 };
 
-export function GlobalCreateEventDialog({ teams, eventTemplates, locationTemplates, descTemplates }: Props) {
+export function GlobalCreateEventDialog({ teams, groups, eventTemplates, locationTemplates, descTemplates }: Props) {
   const [open, setOpen] = useState(false);
   const params = useParams();
   const contextTeamId = params?.id as string;
@@ -48,6 +49,7 @@ export function GlobalCreateEventDialog({ teams, eventTemplates, locationTemplat
           <CreateEventForm
             key={formKey}
             teams={contextTeamId ? [...teams.filter(t => t.id === contextTeamId), ...teams.filter(t => t.id !== contextTeamId)] : teams}
+            groups={groups} // ★追加
             eventTemplates={eventTemplates}
             locationTemplates={locationTemplates}
             descTemplates={descTemplates}

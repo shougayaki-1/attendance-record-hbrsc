@@ -7,11 +7,12 @@ import { sendAttendanceReminder } from "@/actions/event-actions";
 import { toast } from "sonner";
 import { Role, hasRole } from "@/lib/permissions";
 import { ROLES, ATTENDANCE_STATUS } from "@/lib/constants";
+import { Attendance } from "@/types/app";
 
 type Props = {
     eventId: string;
     totalMembers: number;
-    attendances: { status: string }[];
+    attendances: Attendance[];
     userRole: Role;
 };
 
@@ -19,10 +20,8 @@ export function AttendanceSummary({ eventId, totalMembers, attendances, userRole
     const [isReminding, setIsReminding] = useState(false);
 
     const presentCount = attendances.filter(a => a.status === ATTENDANCE_STATUS.PRESENT).length;
-    const undecidedCount = totalMembers - attendances.length; // レコードがない場合も未回答扱いとする場合など調整が必要だが、通常はattendancesの数=回答数ではない
-
-    // 実際には attendances 配列には回答済みのものしか入っていないケースと、全員分入っているケースがある。
-    // 親コンポーネントのロジックに依存するが、ここでは「status === present」の数をカウントする。
+    // undecidedCount は実際のメンバー数とattendancesレコードの差分等も考慮が必要だが、
+    // ここではシンプルに出席数のみを表示
 
     const handleReminder = async () => {
         if (!confirm("未回答のメンバー全員にプッシュ通知を送りますか？")) return;

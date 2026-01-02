@@ -46,7 +46,7 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
         .map(([id]) => id);
 
     // 並列データ取得
-    const [teamsRes, announcementsRes, etRes, ltRes, dtRes, atRes] = await Promise.all([
+    const [teamsRes, announcementsRes, etRes, ltRes, dtRes, atRes, groupsRes] = await Promise.all([
         allTeamIds.length > 0
             ? supabase.from("teams").select("id, name, logo_url, category, event_type_config, grade_config, fiscal_year_start_month, fiscal_year_start_day").in("id", allTeamIds).order("name")
             : Promise.resolve({ data: [] }),
@@ -59,6 +59,8 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
         manageableTeamIds.length > 0 ? supabase.from("location_templates").select("*").in("team_id", manageableTeamIds) : Promise.resolve({ data: [] }),
         manageableTeamIds.length > 0 ? supabase.from("description_templates").select("*").in("team_id", manageableTeamIds) : Promise.resolve({ data: [] }),
         manageableTeamIds.length > 0 ? supabase.from("announcement_templates").select("*").in("team_id", manageableTeamIds) : Promise.resolve({ data: [] }),
+        // ★追加: 管理対象チームのグループを取得
+        manageableTeamIds.length > 0 ? supabase.from("groups").select("*").in("team_id", manageableTeamIds).order("name") : Promise.resolve({ data: [] }),
     ]);
 
     const myTeams = teamsRes.data || [];
@@ -75,9 +77,9 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
         unreadCount = recentAnnouncements.filter((a) => !readIds.has(a.id)).length;
     }
 
-    // GlobalData 型に適合するようにデータを構築
     const globalData: GlobalData = {
         teams: myTeams,
+        groups: groupsRes.data || [], // ★追加
         eventTemplates: etRes.data || [],
         locationTemplates: ltRes.data || [],
         descTemplates: dtRes.data || [],
@@ -130,6 +132,7 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
             {manageableTeamIds.length > 0 && (
                 <MobileCreateFab
                     teams={globalData.teams.filter((t) => manageableTeamIds.includes(t.id))}
+                    groups={globalData.groups} // ★追加
                     eventTemplates={globalData.eventTemplates}
                     locationTemplates={globalData.locationTemplates}
                     descTemplates={globalData.descTemplates}

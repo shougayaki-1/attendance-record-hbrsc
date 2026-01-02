@@ -47,6 +47,7 @@ export async function createEvent(formData: FormData): Promise<ActionResponse> {
         startAt: formData.get("startAt"),
         endAt: formData.get("endAt"),
         scheduledAt: formData.get("scheduledAt"),
+        targetGroupIds: formData.getAll("targetGroupIds"),
     };
 
     const gradeOffsets = formData.getAll("gradeOffsets").map(v => parseInt(v as string));
@@ -55,7 +56,19 @@ export async function createEvent(formData: FormData): Promise<ActionResponse> {
         targetGradYears = gradeOffsets.map(offset => calculateGraduationYear(offset, fMonth, fDay));
     }
 
-    const validatedFields = eventSchema.safeParse({ ...rawData, targetGradYears });
+    // お知らせ・イベントフォームの学年選択 (targetGradYears) も同様に変換
+    const formGradOffsets = formData.getAll("targetGradYears").map(v => parseInt(v as string));
+    if (formGradOffsets.length > 0) {
+        // 重複する可能性があるのでマージまたは優先順位を考慮
+        // ここではCreateEventFormの実装に合わせて、targetGradYearsを使用
+        targetGradYears = formGradOffsets.map(offset => calculateGraduationYear(offset, fMonth, fDay));
+    }
+
+    const validatedFields = eventSchema.safeParse({
+        ...rawData,
+        targetGradYears,
+        targetGroupIds: rawData.targetGroupIds
+    });
 
     if (!validatedFields.success) {
         return {
@@ -75,6 +88,7 @@ export async function createEvent(formData: FormData): Promise<ActionResponse> {
         description: validatedFields.data.description || null,
         scheduled_at: validatedFields.data.scheduledAt || null,
         target_grad_years: validatedFields.data.targetGradYears || null,
+        target_group_ids: validatedFields.data.targetGroupIds || null,
     }).select().single();
 
     if (error) return { error: "作成に失敗しました: " + error.message };
@@ -84,7 +98,9 @@ export async function createEvent(formData: FormData): Promise<ActionResponse> {
         await sendNotificationToTeam(teamId, {
             title: `【${team?.name}】新しい予定`,
             body: `${dateStr} ${validatedFields.data.title}`,
-            url: `/events/${insertedEvent.id}`
+            url: `/events/${insertedEvent.id}`,
+            targetGradYears: insertedEvent.target_grad_years,
+            targetGroupIds: insertedEvent.target_group_ids,
         });
     }
 
@@ -134,10 +150,17 @@ export async function createRecurringEvents(formData: FormData): Promise<ActionR
     if (selectedDays.length === 0) return { error: "曜日を1つ以上選択してください" };
     if (isBefore(endDate, startDate)) return { error: "終了日は開始日以降にしてください" };
 
-    const gradeOffsets = formData.getAll("gradeOffsets").map(v => parseInt(v as string));
+    // 学年指定 (gradeOffsets または targetGradYears)
+    let gradeOffsets = formData.getAll("gradeOffsets").map(v => parseInt(v as string));
+    if (gradeOffsets.length === 0) {
+        gradeOffsets = formData.getAll("targetGradYears").map(v => parseInt(v as string));
+    }
+
     const targetGradYears = gradeOffsets.length > 0
         ? gradeOffsets.map(offset => calculateGraduationYear(offset, fMonth, fDay))
         : null;
+
+    const targetGroupIds = formData.getAll("targetGroupIds") as string[] || null;
 
     const eventsToInsert = [];
     const anchorDate = new Date(anchorDateStr);
@@ -177,6 +200,7 @@ export async function createRecurringEvents(formData: FormData): Promise<ActionR
                 start_at: newStart.toISOString(),
                 end_at: newEnd ? newEnd.toISOString() : null,
                 target_grad_years: targetGradYears,
+                target_group_ids: targetGroupIds && targetGroupIds.length > 0 ? targetGroupIds : null,
             });
         }
         currentDate.setUTCDate(currentDate.getUTCDate() + 1);
@@ -191,7 +215,9 @@ export async function createRecurringEvents(formData: FormData): Promise<ActionR
     await sendNotificationToTeam(teamId, {
         title: `【${team?.name}】予定の一括追加`,
         body: `${eventsToInsert.length}件の予定（${title}）が追加されました`,
-        url: `/events`
+        url: `/events`,
+        targetGradYears: targetGradYears,
+        targetGroupIds: targetGroupIds && targetGroupIds.length > 0 ? targetGroupIds : null
     });
 
     revalidatePath(`/teams/${teamId}`);
@@ -225,6 +251,7 @@ export async function updateEvent(formData: FormData): Promise<ActionResponse> {
         startAt: formData.get("startAt"),
         endAt: formData.get("endAt"),
         scheduledAt: formData.get("scheduledAt"),
+        targetGroupIds: formData.getAll("targetGroupIds"),
     };
 
     const gradeOffsets = formData.getAll("gradeOffsets").map(v => parseInt(v as string));
@@ -232,10 +259,16 @@ export async function updateEvent(formData: FormData): Promise<ActionResponse> {
     if (gradeOffsets.length > 0) {
         targetGradYears = gradeOffsets.map(offset => calculateGraduationYear(offset, fMonth, fDay));
     } else {
+        // 更新時は空配列が「全員」を意味する場合と「変更なし」を意味する場合があるが、
+        // ここではフォームから送信された場合はそれを優先する
         targetGradYears = undefined;
     }
 
-    const validatedFields = eventSchema.safeParse({ ...rawData, targetGradYears });
+    const validatedFields = eventSchema.safeParse({
+        ...rawData,
+        targetGradYears,
+        targetGroupIds: rawData.targetGroupIds
+    });
 
     if (!validatedFields.success) {
         return {
@@ -254,6 +287,7 @@ export async function updateEvent(formData: FormData): Promise<ActionResponse> {
         end_at: validatedFields.data.endAt || null,
         scheduled_at: validatedFields.data.scheduledAt || null,
         target_grad_years: targetGradYears === undefined ? null : targetGradYears,
+        target_group_ids: validatedFields.data.targetGroupIds || null,
     };
 
     const { error } = await supabase.from("events").update(updates).eq("id", eventId);
@@ -266,7 +300,6 @@ export async function updateEvent(formData: FormData): Promise<ActionResponse> {
     if ((!updates.scheduled_at || new Date(updates.scheduled_at) <= new Date()) && (isTitleChanged || isTimeChanged || isLocationChanged)) {
         const dateStr = formatJst(updates.start_at, "M/d(E) HH:mm");
 
-        // 配列か単体かの判定を安全に行う
         const teamName = Array.isArray(currentEvent.teams)
             ? currentEvent.teams[0]?.name
             : currentEvent.teams?.name;
@@ -274,7 +307,9 @@ export async function updateEvent(formData: FormData): Promise<ActionResponse> {
         await sendNotificationToTeam(currentEvent.team_id, {
             title: `【${teamName}】予定の変更`,
             body: `${dateStr} ${updates.title} に変更されました`,
-            url: `/events/${eventId}`
+            url: `/events/${eventId}`,
+            targetGradYears: updates.target_grad_years,
+            targetGroupIds: updates.target_group_ids
         });
     }
 
@@ -320,21 +355,43 @@ export async function sendAttendanceReminder(eventId: string): Promise<ActionRes
 
     if (!(await requireManagerRole(supabase, event.team_id, user.id))) return { error: "権限がありません" };
 
-    const { data: members } = await supabase.from("members").select("id, family_id, graduation_year, status").eq("team_id", event.team_id);
+    // メンバー取得時にグループ情報も含める
+    const { data: members } = await supabase.from("members")
+        .select("id, family_id, graduation_year, status, group_members(group_id)")
+        .eq("team_id", event.team_id);
+
     const { data: attendances } = await supabase.from("attendances").select("member_id").eq("event_id", eventId);
 
     const answeredIds = new Set(attendances?.map(a => a.member_id));
 
     const targetFamilyIds = Array.from(new Set(
-        members?.filter(m => {
+        members?.filter((m: any) => {
             if (answeredIds.has(m.id)) return false;
             if (m.status === 'archived') return false;
-            if (event.target_grad_years && event.target_grad_years.length > 0) {
-                if (!m.graduation_year) return false;
-                if (!event.target_grad_years.includes(m.graduation_year)) return false;
+
+            // ターゲット絞り込みロジック
+            let isTarget = true;
+            if ((event.target_grad_years && event.target_grad_years.length > 0) || (event.target_group_ids && event.target_group_ids.length > 0)) {
+                isTarget = false;
+
+                // 学年チェック
+                if (event.target_grad_years && event.target_grad_years.length > 0) {
+                    if (m.graduation_year && event.target_grad_years.includes(m.graduation_year)) {
+                        isTarget = true;
+                    }
+                }
+
+                // グループチェック
+                if (!isTarget && event.target_group_ids && event.target_group_ids.length > 0 && m.group_members) {
+                    const myGroups = m.group_members.map((gm: any) => gm.group_id);
+                    if (myGroups.some((gid: string) => event.target_group_ids!.includes(gid))) {
+                        isTarget = true;
+                    }
+                }
             }
-            return true;
-        }).map(m => m.family_id).filter(Boolean)
+
+            return isTarget;
+        }).map((m: any) => m.family_id).filter(Boolean)
     )) as string[];
 
     if (targetFamilyIds.length === 0) return { success: true };
@@ -350,7 +407,6 @@ export async function sendAttendanceReminder(eventId: string): Promise<ActionRes
 
     const dateStr = formatJst(event.start_at, "M/d(E)");
 
-    // teamsは結合リレーション。配列または単体。
     const teamName = Array.isArray(event.teams)
         ? event.teams[0]?.name
         : (event.teams as any)?.name;

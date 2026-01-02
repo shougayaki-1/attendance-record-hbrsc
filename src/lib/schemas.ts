@@ -15,6 +15,7 @@ export const eventSchema = z.object({
     endAt: z.string().datetime().optional().nullable().or(z.literal("")),
     scheduledAt: z.string().datetime().optional().nullable().or(z.literal("")),
     targetGradYears: z.array(z.number()).optional(),
+    targetGroupIds: z.array(z.string().uuid()).optional(),
 });
 
 // --- お知らせ用 ---
@@ -24,17 +25,30 @@ export const announcementSchema = z.object({
     content: z.string().min(1, "本文を入力してください").max(5000, "本文は5000文字以内で入力してください"),
     importance: z.enum(["normal", "high"]),
     scheduledAt: z.string().datetime().optional().nullable().or(z.literal("")),
+    targetGradYears: z.array(z.number()).optional(),
+    targetGroupIds: z.array(z.string().uuid()).optional(),
 });
 
 // --- メンバー用 ---
+// ★修正: birthMonthをoptionalにし、birthdayを追加。roleの判定を緩める（サーバー側で制御するため）
 export const memberSchema = z.object({
     teamId: z.string().uuid(),
     name: z.string().min(1, "名前を入力してください").max(50, "名前は50文字以内で入力してください"),
-    birthMonth: z.number().min(1).max(12),
+    birthMonth: z.number().min(1).max(12).optional(),
+    birthday: z.string().optional(),
     gradeOffset: z.number().optional(),
+    role: z.string().optional(),
 });
 
-// --- チーム設定用 (新規追加) ---
+// --- グループ用 ---
+export const groupSchema = z.object({
+    teamId: z.string().uuid(),
+    name: z.string().min(1, "グループ名を入力してください").max(30, "30文字以内で入力してください"),
+    parentId: z.string().optional(),
+    targetGradOffsets: z.array(z.number()).optional(),
+});
+
+// --- チーム設定用 ---
 export const teamConfigSchema = z.object({
     teamId: z.string().uuid(),
     name: z.string().min(1, "チーム名を入力してください").max(50, "チーム名は50文字以内で入力してください"),
@@ -42,23 +56,32 @@ export const teamConfigSchema = z.object({
     logoUrl: z.string().optional(),
     fiscalMonth: z.number().min(1).max(12),
     fiscalDay: z.number().min(1).max(31),
+    gradeConfig: z.string().optional().refine((val) => {
+        if (!val) return true;
+        try {
+            const parsed = JSON.parse(val);
+            return Array.isArray(parsed) && parsed.every(i => 'label' in i && 'offset' in i);
+        } catch {
+            return false;
+        }
+    }, "学年設定の形式が正しくありません"),
 });
 
-// --- テンプレート共通 (新規追加) ---
-// 各テンプレートで共通の構造を持ちつつ、必須項目が異なるため柔軟に定義
+// --- テンプレート共通 ---
 export const templateSchema = z.object({
     teamId: z.string().uuid(),
-    name: z.string().max(50, "50文字以内で入力してください").optional(),
-    title: z.string().max(100, "100文字以内で入力してください").optional(),
-    content: z.string().max(2000, "2000文字以内で入力してください").optional(),
-    url: z.string().url("正しいURL形式で入力してください").optional().or(z.literal("")),
-    startTime: z.string().optional(),
-    endTime: z.string().optional(),
-    location: z.string().max(100, "100文字以内で入力してください").optional(),
+    name: z.string().max(50, "50文字以内で入力してください").nullable().optional(),
+    title: z.string().max(100, "100文字以内で入力してください").nullable().optional(),
+    content: z.string().max(2000, "2000文字以内で入力してください").nullable().optional(),
+    description: z.string().max(2000, "2000文字以内で入力してください").nullable().optional(),
+    url: z.string().url("正しいURL形式で入力してください").nullable().optional().or(z.literal("")),
+    startTime: z.string().nullable().optional(),
+    endTime: z.string().nullable().optional(),
+    location: z.string().max(100, "100文字以内で入力してください").nullable().optional(),
+    targetWeekday: z.string().nullable().optional(),
 });
 
-
-// --- チーム作成用 (teamConfigSchemaとほぼ同じだが、ID不要) ---
+// --- チーム作成用 ---
 export const createTeamSchema = z.object({
     name: z.string().min(1, "チーム名を入力してください").max(50, "チーム名は50文字以内で入力してください"),
     category: z.enum(["school", "general"]),

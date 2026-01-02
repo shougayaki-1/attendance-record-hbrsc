@@ -1,13 +1,12 @@
 import { createClient } from "@/utils/supabase/server";
 import { redirect } from "next/navigation";
 import Link from "next/link";
-import { CalendarDays, Bell, ArrowRight, Clock, MapPin, Plus, UserPlus, Sparkles } from "lucide-react";
+import { CalendarDays, Bell, ArrowRight, Clock } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { AnnouncementCard } from "@/components/announcement-card";
 import { AttendanceToggle } from "@/app/family/attendance-toggle";
-import { ClaimMemberDialog } from "@/app/family/claim-dialog";
 import { formatJst } from "@/lib/date-utils";
 import { EventWithTeam, AnnouncementWithTeam } from "@/types/app";
 
@@ -33,21 +32,16 @@ export default async function OverviewPage() {
     ...(ownedTeams?.map(t => t.id) || [])
   ]));
 
+  // ★修正: チーム未所属の場合はOnboardingへリダイレクト
   if (allTeamIds.length === 0) {
-    return (
-      <div className="max-w-4xl mx-auto py-20 px-4 text-center">
-        <div className="bg-white p-12 rounded-[2.5rem] shadow-soft border border-slate-100 space-y-8">
-          <Sparkles className="h-16 w-16 text-primary mx-auto" />
-          <h1 className="text-3xl font-extrabold">Welcome to Attendance!</h1>
-          <p className="text-slate-500 max-w-md mx-auto">チームの活動、出欠確認、連絡事項をすべて一箇所で管理。まずは参加しましょう。</p>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4">
-            <Button asChild size="lg" className="rounded-xl font-bold h-14"><Link href="/teams/create"><Plus className="mr-2" /> チームを作成</Link></Button>
-            <ClaimMemberDialog><Button variant="outline" size="lg" className="rounded-xl font-bold h-14"><UserPlus className="mr-2" /> 子供を登録</Button></ClaimMemberDialog>
-          </div>
-        </div>
-      </div>
-    );
+    redirect("/onboarding");
   }
+
+  // 管理権限を持つチームIDを特定（予約投稿の表示可否判定用）
+  const manageableTeamIds = new Set([
+    ...(ownedTeams?.map((t) => t.id) || []),
+    ...(adminRoles?.filter((r) => ['admin', 'manager', 'owner'].includes(r.role)).map((r) => r.team_id) || [])
+  ]);
 
   const now = new Date();
 
@@ -58,33 +52,69 @@ export default async function OverviewPage() {
     .in("team_id", allTeamIds)
     .gte("start_at", now.toISOString())
     .order("start_at", { ascending: true })
-    .limit(5);
+    .limit(10);
 
   const announcementsRes = await supabase
     .from("announcements")
     .select("*, teams(name, logo_url), announcement_reads(user_id)")
     .in("team_id", allTeamIds)
     .order("created_at", { ascending: false })
-    .limit(5);
+    .limit(10);
 
-  // 型変換
-  const events: EventWithTeam[] = (eventsRes.data || []).map(e => {
-    const team = Array.isArray(e.teams) ? e.teams[0] : e.teams;
-    return {
-      ...e,
-      teams: team ? { name: team.name, logo_url: null } : null,
-      attendances: e.attendances || []
-    };
-  });
+  // 型変換とフィルタリング
+  const events: EventWithTeam[] = (eventsRes.data || [])
+    .map(e => {
+      const team = Array.isArray(e.teams) ? e.teams[0] : e.teams;
+      return {
+        ...e,
+        teams: team ? { name: team.name, logo_url: null } : null,
+        attendances: e.attendances || []
+      };
+    })
+    .filter(e => {
+      // 管理権限があれば全て表示
+      if (manageableTeamIds.has(e.team_id)) return true;
+      // 予約日時が未来なら非表示
+      if (e.scheduled_at && new Date(e.scheduled_at) > now) return false;
+      return true;
+    })
+    .slice(0, 5);
 
-  const announcements: AnnouncementWithTeam[] = (announcementsRes.data || []).map(a => {
-    const team = Array.isArray(a.teams) ? a.teams[0] : a.teams;
-    return {
-      ...a,
-      teams: team ? { name: team.name, logo_url: team.logo_url } : null,
-      announcement_reads: a.announcement_reads || []
-    };
-  });
+  const announcements: AnnouncementWithTeam[] = (announcementsRes.data || [])
+    .map(a => {
+      const team = Array.isArray(a.teams) ? a.teams[0] : a.teams;
+      return {
+        ...a,
+        teams: team ? { name: team.name, logo_url: team.logo_url } : null,
+        announcement_reads: a.announcement_reads || []
+      };
+    })
+    .filter(a => {
+      // ★追加: 既読済みなら非表示
+      const isRead = a.announcement_reads.some(r => r.user_id === user.id);
+      if (isRead) return false;
+
+      // 管理権限があれば全て表示
+      if (manageableTeamIds.has(a.team_id)) return true;
+      // 予約日時が未来なら非表示
+      if (a.scheduled_at && new Date(a.scheduled_at) > now) return false;
+      return true;
+    })
+    .slice(0, 5);
+
+  // 表示するイベントに関連する、自分の子供の出欠情報を取得
+  const eventIds = events.map(e => e.id);
+  const familyMemberIds = familyMembers.map(m => m.id);
+
+  let myAttendances: any[] = [];
+  if (eventIds.length > 0 && familyMemberIds.length > 0) {
+    const { data } = await supabase
+      .from("attendances")
+      .select("event_id, member_id, status, note")
+      .in("event_id", eventIds)
+      .in("member_id", familyMemberIds);
+    myAttendances = data || [];
+  }
 
   return (
     <div className="max-w-6xl mx-auto space-y-8 pb-24 p-4 md:p-8">
@@ -112,12 +142,23 @@ export default async function OverviewPage() {
                   </div>
                 </div>
               </Link>
-              {familyMembers.filter((m: any) => m.team_id === event.team_id).map((child: any) => (
-                <div key={child.id} className="bg-slate-50/80 p-4 border-t space-y-2">
-                  <span className="text-xs font-bold text-slate-600">{child.name}の出欠</span>
-                  <AttendanceToggle eventId={event.id} memberId={child.id} initialStatus="undecided" initialNote="" />
-                </div>
-              ))}
+              {familyMembers.filter((m: any) => m.team_id === event.team_id).map((child: any) => {
+                const att = myAttendances.find(a => a.event_id === event.id && a.member_id === child.id);
+                const status = att?.status || "undecided";
+                const note = att?.note || "";
+
+                return (
+                  <div key={child.id} className="bg-slate-50/80 p-4 border-t space-y-2">
+                    <span className="text-xs font-bold text-slate-600">{child.name}の出欠</span>
+                    <AttendanceToggle
+                      eventId={event.id}
+                      memberId={child.id}
+                      initialStatus={status}
+                      initialNote={note}
+                    />
+                  </div>
+                );
+              })}
             </Card>
           )) : <div className="p-10 bg-white rounded-3xl border-2 border-dashed text-center text-slate-400">予定はありません</div>}
         </section>

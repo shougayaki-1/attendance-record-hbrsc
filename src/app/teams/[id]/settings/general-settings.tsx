@@ -4,8 +4,6 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Team, StaffCandidate } from "./types";
 import { updateTeamConfig, transferTeamOwnership, deleteTeam } from "@/actions/team-actions";
-// ★修正: member-actions からインポート
-import { archiveGraduatedMembers } from "@/actions/member-actions";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,12 +12,15 @@ import { Textarea } from "@/components/ui/textarea";
 import { Separator } from "@/components/ui/separator";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ImageUpload } from "@/components/ui/image-upload";
-import { CalendarClock, FileText, GraduationCap, Loader2, UserCheck, Trash2 } from "lucide-react";
+import { CalendarClock, FileText, GraduationCap, Loader2, UserCheck, Trash2, Library } from "lucide-react";
 import { toast } from "sonner";
-import { ROLES } from "@/lib/constants";
+import { ROLES, TEAM_CATEGORY } from "@/lib/constants";
 import { FormError } from "@/components/ui/form-error";
 import { cn } from "@/lib/utils";
-import { isStringArray } from "@/lib/type-guards";
+import { isStringArray, safeParseGradeConfig } from "@/lib/type-guards";
+import { GradeConfigEditor } from "./grade-config-editor";
+import { GradeConfig, getCurrentFiscalYear } from "@/lib/grade-logic";
+import { ArchiveMembersDialog } from "./archive-members-dialog";
 
 type Props = {
     team: Team;
@@ -30,16 +31,22 @@ type Props = {
 export function GeneralSettings({ team, userRole, staffCandidates }: Props) {
     const router = useRouter();
     const [logoUrl, setLogoUrl] = useState(team.logo_url || "");
-    const [isArchiving, setIsArchiving] = useState(false);
     const [isTransferring, setIsTransferring] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
     const [selectedNewOwner, setSelectedNewOwner] = useState("");
     const [errors, setErrors] = useState<Record<string, string[]>>({});
 
+    const [gradeConfig, setGradeConfig] = useState<GradeConfig[]>(safeParseGradeConfig(team.grade_config));
+    const [baseAge, setBaseAge] = useState<number>(team.base_graduation_age || 12);
+
     const isOwner = userRole === ROLES.OWNER;
+    const currentFY = getCurrentFiscalYear(team.fiscal_year_start_month || 4, team.fiscal_year_start_day || 1);
 
     const handleUpdateConfig = async (formData: FormData) => {
         setErrors({});
+        formData.set("grade_config", JSON.stringify(gradeConfig));
+        formData.set("base_graduation_age", baseAge.toString());
+
         const res = await updateTeamConfig(formData);
 
         if (res.error || res.fieldErrors) {
@@ -48,15 +55,6 @@ export function GeneralSettings({ team, userRole, staffCandidates }: Props) {
         } else {
             toast.success("設定を保存しました");
         }
-    };
-
-    const handleArchive = async () => {
-        if (!confirm("現在の年度設定に基づき、卒業年度を過ぎたメンバーを一括でアーカイブ（OB/OG化）します。\nよろしいですか？")) return;
-        setIsArchiving(true);
-        const res = await archiveGraduatedMembers(team.id);
-        setIsArchiving(false);
-        if (res.error) toast.error(res.error);
-        else { toast.success(`${res.count}名のメンバーをアーカイブしました`); router.refresh(); }
     };
 
     const handleTransfer = async () => {
@@ -88,6 +86,7 @@ export function GeneralSettings({ team, userRole, staffCandidates }: Props) {
                 <form action={handleUpdateConfig}>
                     <input type="hidden" name="teamId" value={team.id} />
                     <input type="hidden" name="logo_url" value={logoUrl} />
+
                     <CardContent className="space-y-8 pt-6">
                         <div className="space-y-4">
                             <Label className="text-base font-bold">チームロゴ</Label>
@@ -104,34 +103,54 @@ export function GeneralSettings({ team, userRole, staffCandidates }: Props) {
                             />
                             <FormError messages={errors.name} />
                         </div>
-                        <Separator />
-                        <div className="space-y-4">
-                            <div className="flex items-center gap-2 text-primary">
-                                <CalendarClock className="h-5 w-5" /><Label className="text-base font-bold">年度更新の基準日</Label>
-                            </div>
-                            <div className="flex gap-4">
-                                <div className="flex-1 space-y-1">
-                                    <Label className="text-[10px]">月</Label>
-                                    <Select name="fiscal_year_start_month" defaultValue={(team.fiscal_year_start_month || 4).toString()}>
-                                        <SelectTrigger className="rounded-xl h-11"><SelectValue /></SelectTrigger>
-                                        <SelectContent>{Array.from({ length: 12 }, (_, i) => i + 1).map(m => <SelectItem key={m} value={m.toString()}>{m}月</SelectItem>)}</SelectContent>
-                                    </Select>
+
+                        {/* ★修正: 学校カテゴリの場合のみ表示 */}
+                        {team.category === TEAM_CATEGORY.SCHOOL && (
+                            <>
+                                <Separator />
+                                <div className="space-y-4">
+                                    <div className="flex items-center gap-2 text-primary">
+                                        <CalendarClock className="h-5 w-5" /><Label className="text-base font-bold">年度更新の基準日</Label>
+                                    </div>
+                                    <div className="flex gap-4">
+                                        <div className="flex-1 space-y-1">
+                                            <Label className="text-[10px]">月</Label>
+                                            <Select name="fiscal_year_start_month" defaultValue={(team.fiscal_year_start_month || 4).toString()}>
+                                                <SelectTrigger className="rounded-xl h-11"><SelectValue /></SelectTrigger>
+                                                <SelectContent>{Array.from({ length: 12 }, (_, i) => i + 1).map(m => <SelectItem key={m} value={m.toString()}>{m}月</SelectItem>)}</SelectContent>
+                                            </Select>
+                                        </div>
+                                        <div className="flex-1 space-y-1">
+                                            <Label className="text-[10px]">日</Label>
+                                            <Select name="fiscal_year_start_day" defaultValue={(team.fiscal_year_start_day || 1).toString()}>
+                                                <SelectTrigger className="rounded-xl h-11"><SelectValue /></SelectTrigger>
+                                                <SelectContent>{Array.from({ length: 31 }, (_, i) => i + 1).map(d => <SelectItem key={d} value={d.toString()}>{d}日</SelectItem>)}</SelectContent>
+                                            </Select>
+                                        </div>
+                                    </div>
                                 </div>
-                                <div className="flex-1 space-y-1">
-                                    <Label className="text-[10px]">日</Label>
-                                    <Select name="fiscal_year_start_day" defaultValue={(team.fiscal_year_start_day || 1).toString()}>
-                                        <SelectTrigger className="rounded-xl h-11"><SelectValue /></SelectTrigger>
-                                        <SelectContent>{Array.from({ length: 31 }, (_, i) => i + 1).map(d => <SelectItem key={d} value={d.toString()}>{d}日</SelectItem>)}</SelectContent>
-                                    </Select>
+                                <Separator />
+                                <div className="space-y-4">
+                                    <div className="flex items-center gap-2 text-primary">
+                                        <Library className="h-5 w-5" /><Label className="text-base font-bold">学年設定</Label>
+                                    </div>
+                                    <GradeConfigEditor
+                                        initialConfig={gradeConfig}
+                                        onChange={setGradeConfig}
+                                        baseAge={baseAge}
+                                        onChangeBaseAge={setBaseAge}
+                                        currentFY={currentFY}
+                                    />
+                                    <FormError messages={errors.gradeConfig} />
                                 </div>
-                            </div>
-                        </div>
+                            </>
+                        )}
+
                         <Separator />
                         <div className="space-y-4">
                             <div className="flex items-center gap-2 text-primary">
                                 <FileText className="h-5 w-5" /><Label className="text-base font-bold">イベント種別設定</Label>
                             </div>
-                            <p className="text-xs text-slate-500">1行に1つ入力してください（例: 練習, 試合）。</p>
                             <Textarea
                                 name="event_type_config"
                                 defaultValue={eventTypeConfig}
@@ -146,13 +165,18 @@ export function GeneralSettings({ team, userRole, staffCandidates }: Props) {
                 </form>
             </Card>
 
-            <Card className="border-0 shadow-soft rounded-3xl bg-blue-50/30 border-2 border-blue-100">
-                <CardHeader>
-                    <CardTitle className="text-blue-700 flex items-center gap-2"><GraduationCap className="h-6 w-6" /> 卒業・進級の整理</CardTitle>
-                    <CardDescription>年度設定を過ぎたメンバーをアーカイブします。</CardDescription>
-                </CardHeader>
-                <CardFooter><Button onClick={handleArchive} disabled={isArchiving} className="w-full h-12 rounded-xl font-bold bg-blue-600 hover:bg-blue-700 shadow-md text-white">{isArchiving ? <Loader2 className="animate-spin mr-2" /> : <GraduationCap className="mr-2" />} 卒業生を一括アーカイブする</Button></CardFooter>
-            </Card>
+            {/* ★修正: 学校カテゴリの場合のみアーカイブ機能を表示 */}
+            {team.category === TEAM_CATEGORY.SCHOOL && (
+                <Card className="border-0 shadow-soft rounded-3xl bg-blue-50/30 border-2 border-blue-100">
+                    <CardHeader>
+                        <CardTitle className="text-blue-700 flex items-center gap-2"><GraduationCap className="h-6 w-6" /> 卒業・進級の整理</CardTitle>
+                        <CardDescription>年度設定を過ぎたメンバーをアーカイブします。</CardDescription>
+                    </CardHeader>
+                    <CardFooter>
+                        <ArchiveMembersDialog teamId={team.id} />
+                    </CardFooter>
+                </Card>
+            )}
 
             {isOwner && (
                 <>

@@ -1,19 +1,13 @@
 import { Database } from "@/types/supabase";
 import { Role } from "@/lib/permissions";
+import {
+    EventTemplate,
+    LocationTemplate,
+    DescriptionTemplate,
+    AnnouncementTemplate
+} from "@/types/app";
 
 export type Team = Database['public']['Tables']['teams']['Row'];
-export type Template = {
-    id: string;
-    team_id: string;
-    // テンプレートによって異なるフィールドを持つためUnion型にする
-    name?: string; // location, event
-    title?: string; // event, desc, announcement
-    content?: string; // desc, announcement
-    url?: string; // location
-    start_time?: string | null; // event
-    end_time?: string | null; // event
-    location?: string | null; // event
-};
 
 export type StaffCandidate = {
     id: string;
@@ -22,10 +16,10 @@ export type StaffCandidate = {
 
 export type SettingsProps = {
     team: Team;
-    eventTemplates: Template[];
-    locationTemplates: Template[];
-    descTemplates: Template[];
-    announcementTemplates: Template[];
+    eventTemplates: EventTemplate[];
+    locationTemplates: LocationTemplate[];
+    descTemplates: DescriptionTemplate[];
+    announcementTemplates: AnnouncementTemplate[];
     userRole: Role;
     staffCandidates: StaffCandidate[];
 };

@@ -3,8 +3,8 @@ import { Inter, Poppins, Noto_Sans_JP } from "next/font/google";
 import "./globals.css";
 import { AppLayout } from "@/components/app-layout";
 import { Toaster } from "@/components/ui/sonner";
-import { ThemeProvider } from "@/components/theme-provider";
-import { OfflineIndicator } from "@/components/offline-indicator"; // ★追加
+// ThemeProvider のインポートを削除
+import { OfflineIndicator } from "@/components/offline-indicator";
 import Script from "next/script";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
@@ -34,22 +34,15 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="ja" suppressHydrationWarning>
+    <html lang="ja">
       <body className={`${inter.variable} ${poppins.variable} ${notoSansJP.variable} font-sans bg-background text-foreground antialiased`}>
-        <ThemeProvider
-          attribute="class"
-          defaultTheme="system"
-          enableSystem
-          disableTransitionOnChange
-        >
-          <AppLayout>
-            {children}
-          </AppLayout>
+        {/* ThemeProvider を削除 */}
+        <AppLayout>
+          {children}
+        </AppLayout>
 
-          <Toaster />
-          <OfflineIndicator /> {/* ★追加: ここに配置 */}
-
-        </ThemeProvider>
+        <Toaster />
+        <OfflineIndicator />
 
         <Script id="register-sw" strategy="afterInteractive">
           {`

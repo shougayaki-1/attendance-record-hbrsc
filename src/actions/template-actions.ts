@@ -23,10 +23,12 @@ async function validateTemplateRequest(formData: FormData) {
         name: formData.get("name"),
         title: formData.get("title"),
         content: formData.get("content"),
+        description: formData.get("description"),
         url: formData.get("url"),
         startTime: formData.get("start_time"),
         endTime: formData.get("end_time"),
         location: formData.get("location"),
+        targetWeekday: formData.get("target_weekday"),
     };
 
     const validated = templateSchema.safeParse(rawData);
@@ -41,7 +43,6 @@ async function validateTemplateRequest(formData: FormData) {
     }
 
     const data = validated.data;
-    // data.teamId は schema で uuid 検証済みなので安全
     if (!(await requireManagerRole(supabase, data.teamId!, user.id))) {
         return { error: "権限がありません", user: null, data: null, supabase };
     }
@@ -56,6 +57,12 @@ export async function upsertEventTemplate(formData: FormData): Promise<ActionRes
     if (!data || !supabase) return { error: "Unexpected error" };
 
     const id = formData.get("id") as string;
+
+    // ★修正: "-1" が来た場合は null に変換して保存する
+    const targetWeekday = (data.targetWeekday && data.targetWeekday !== "-1")
+        ? parseInt(data.targetWeekday)
+        : null;
+
     const dbData = {
         team_id: data.teamId!,
         name: data.name!,
@@ -63,6 +70,8 @@ export async function upsertEventTemplate(formData: FormData): Promise<ActionRes
         start_time: data.startTime || null,
         end_time: data.endTime || null,
         location: data.location || null,
+        description: data.description || null,
+        target_weekday: targetWeekday,
     };
 
     const query = supabase.from("event_templates");

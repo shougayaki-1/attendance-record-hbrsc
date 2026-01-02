@@ -19,20 +19,16 @@ import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 import { Checkbox } from "@/components/ui/checkbox";
-import { DEFAULT_GRADE_CONFIG, getCurrentFiscalYear } from "@/lib/grade-logic";
-import { FormError } from "@/components/ui/form-error"; // 追加
+import { DEFAULT_GRADE_CONFIG, getCurrentFiscalYear, GradeConfig } from "@/lib/grade-logic";
+import { FormError } from "@/components/ui/form-error";
+import { Event, Team, LocationTemplate, DescriptionTemplate } from "@/types/app";
 
 type Props = {
-    event: any;
+    event: Event;
     teamConfig: string[] | null;
-    locationTemplates: any[];
-    descriptionTemplates: any[];
-    team: {
-        fiscal_year_start_month: number;
-        fiscal_year_start_day: number;
-        grade_config: any[];
-        category: string;
-    };
+    locationTemplates: LocationTemplate[];
+    descriptionTemplates: DescriptionTemplate[];
+    team: Pick<Team, 'fiscal_year_start_month' | 'fiscal_year_start_day' | 'grade_config' | 'category'>;
 };
 
 const toLocalISOString = (date: Date) => {
@@ -45,7 +41,7 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
     const [open, setOpen] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
-    const [errors, setErrors] = useState<Record<string, string[]>>({}); // エラー状態
+    const [errors, setErrors] = useState<Record<string, string[]>>({});
 
     const startDate = new Date(event.start_at);
     const endDate = event.end_at ? new Date(event.end_at) : null;
@@ -75,7 +71,7 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
     });
 
     const eventTypes = teamConfig || ['練習', '試合', 'その他'];
-    const gradeOptions = team?.grade_config || DEFAULT_GRADE_CONFIG;
+    const gradeOptions = (team.grade_config as unknown as GradeConfig[]) || DEFAULT_GRADE_CONFIG;
 
     const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault();

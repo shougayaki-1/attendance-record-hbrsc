@@ -9,28 +9,43 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Card, CardContent, CardFooter } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
-import { Loader2, Send, CalendarClock, Copy } from "lucide-react";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Loader2, Send, CalendarClock, Copy, Target } from "lucide-react";
 import { toast } from "sonner";
-import { FormError } from "@/components/ui/form-error"; // 追加
+import { FormError } from "@/components/ui/form-error";
 import { cn } from "@/lib/utils";
+import { GlobalData } from "@/types/app";
+import { DEFAULT_GRADE_CONFIG, GradeConfig } from "@/lib/grade-logic";
+import { TEAM_CATEGORY } from "@/lib/constants";
+import { GroupTreeSelect } from "@/components/group-tree-select"; // ★追加
+
+type GradeOption = { offset: number; label: string; };
 
 type Props = {
-    teams: { id: string; name: string }[];
+    teams: GlobalData['teams'];
+    groups?: GlobalData['groups'];
     defaultTeamId?: string;
     announcementTemplates?: any[];
 };
 
-export function CreateInfoForm({ teams, defaultTeamId, announcementTemplates = [] }: Props) {
+export function CreateInfoForm({ teams, groups = [], defaultTeamId, announcementTemplates = [] }: Props) {
     const [isSubmitting, setIsSubmitting] = useState(false);
-    const [errors, setErrors] = useState<Record<string, string[]>>({}); // エラー状態
+    const [errors, setErrors] = useState<Record<string, string[]>>({});
 
+    const [selectedTeamId, setSelectedTeamId] = useState<string>(
+        defaultTeamId && teams.some(t => t.id === defaultTeamId) ? defaultTeamId : teams[0]?.id || ""
+    );
     const [title, setTitle] = useState("");
     const [content, setContent] = useState("");
     const [scheduledAt, setScheduledAt] = useState("");
+    const [targetType, setTargetType] = useState<"all" | "select">("all");
 
-    const initialTeamId = defaultTeamId && teams.some(t => t.id === defaultTeamId)
-        ? defaultTeamId
-        : teams[0]?.id;
+    // ★追加: グループ選択状態
+    const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
+
+    const currentTeam = teams.find(t => t.id === selectedTeamId);
+    const gradeOptions: GradeOption[] = (currentTeam?.grade_config as unknown as GradeOption[]) || DEFAULT_GRADE_CONFIG;
+    const currentGroups = groups.filter(g => g.team_id === selectedTeamId);
 
     const handleTemplateSelect = (tplId: string) => {
         const tpl = announcementTemplates.find(t => t.id === tplId);
@@ -43,7 +58,7 @@ export function CreateInfoForm({ teams, defaultTeamId, announcementTemplates = [
     const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault();
         setIsSubmitting(true);
-        setErrors({}); // エラーリセット
+        setErrors({});
 
         try {
             const formData = new FormData(e.currentTarget);
@@ -56,6 +71,16 @@ export function CreateInfoForm({ teams, defaultTeamId, announcementTemplates = [
             if (title) formData.set("title", title);
             if (content) formData.set("content", content);
 
+            // ターゲット指定がない場合は削除
+            if (targetType === "all") {
+                formData.delete("targetGradYears");
+                formData.delete("targetGroupIds");
+            } else {
+                // ★追加: グループIDをセット
+                formData.delete("targetGroupIds");
+                selectedGroupIds.forEach(id => formData.append("targetGroupIds", id));
+            }
+
             const res = await createAnnouncement(formData);
 
             if (res.error || res.fieldErrors) {
@@ -64,9 +89,12 @@ export function CreateInfoForm({ teams, defaultTeamId, announcementTemplates = [
                 setIsSubmitting(false);
             } else {
                 toast.success(scheduledAt ? "予約投稿を保存しました" : "お知らせを配信しました");
+                // Reset form
                 setTitle("");
                 setContent("");
                 setScheduledAt("");
+                setTargetType("all");
+                setSelectedGroupIds([]);
                 setIsSubmitting(false);
             }
         } catch {
@@ -81,13 +109,14 @@ export function CreateInfoForm({ teams, defaultTeamId, announcementTemplates = [
                 <CardContent className="space-y-6 p-0">
                     <div className="space-y-2">
                         <Label>配信するチーム</Label>
-                        <Select name="teamId" required defaultValue={initialTeamId}>
+                        <Select name="teamId" required value={selectedTeamId} onValueChange={(val) => { setSelectedTeamId(val); setSelectedGroupIds([]); }}>
                             <SelectTrigger className="rounded-xl h-10"><SelectValue placeholder="チームを選択" /></SelectTrigger>
                             <SelectContent>{teams.map((team) => (<SelectItem key={team.id} value={team.id}>{team.name}</SelectItem>))}</SelectContent>
                         </Select>
                         <FormError messages={errors.teamId} />
                     </div>
 
+                    {/* ... (テンプレート選択UIは変更なし) ... */}
                     {announcementTemplates.length > 0 && (
                         <div className="bg-slate-50 p-3 rounded-xl border border-dashed border-slate-300 flex items-center gap-2">
                             <Copy className="h-4 w-4 text-primary" />
@@ -98,6 +127,7 @@ export function CreateInfoForm({ teams, defaultTeamId, announcementTemplates = [
                         </div>
                     )}
 
+                    {/* ... (重要度、タイトル、本文は変更なし) ... */}
                     <div className="space-y-2">
                         <Label>重要度</Label>
                         <RadioGroup name="importance" defaultValue="normal" className="flex gap-4 p-1">
@@ -131,6 +161,69 @@ export function CreateInfoForm({ teams, defaultTeamId, announcementTemplates = [
                             required
                         />
                         <FormError messages={errors.content} />
+                    </div>
+
+                    {/* ターゲット選択UI */}
+                    <div className="space-y-3 pt-2 border-t border-b pb-4">
+                        <Label className="flex items-center gap-2 text-sm font-bold text-slate-700">
+                            <Target className="h-4 w-4" /> 配信対象
+                        </Label>
+
+                        <div className="flex gap-4">
+                            <div className="flex items-center gap-2">
+                                <input
+                                    type="radio"
+                                    id="info-target-all"
+                                    name="targetType"
+                                    value="all"
+                                    checked={targetType === "all"}
+                                    onChange={() => setTargetType("all")}
+                                    className="w-4 h-4 text-primary focus:ring-primary"
+                                />
+                                <Label htmlFor="info-target-all" className="font-normal cursor-pointer">全員</Label>
+                            </div>
+                            <div className="flex items-center gap-2">
+                                <input
+                                    type="radio"
+                                    id="info-target-select"
+                                    name="targetType"
+                                    value="select"
+                                    checked={targetType === "select"}
+                                    onChange={() => setTargetType("select")}
+                                    className="w-4 h-4 text-primary focus:ring-primary"
+                                />
+                                <Label htmlFor="info-target-select" className="font-normal cursor-pointer">条件を指定</Label>
+                            </div>
+                        </div>
+
+                        {targetType === "select" && (
+                            <div className="p-4 bg-slate-50 rounded-xl border space-y-4 animate-in slide-in-from-top-2 fade-in">
+                                {currentTeam?.category === TEAM_CATEGORY.SCHOOL && (
+                                    <div className="space-y-2">
+                                        <Label className="text-xs font-bold text-slate-500">学年</Label>
+                                        <div className="grid grid-cols-3 gap-2">
+                                            {gradeOptions.map(opt => (
+                                                <div key={opt.offset} className="flex items-center gap-2">
+                                                    <Checkbox name="targetGradYears" value={opt.offset.toString()} id={`ig-${opt.offset}`} className="rounded-md" />
+                                                    <Label htmlFor={`ig-${opt.offset}`} className="text-xs font-medium cursor-pointer">{opt.label}</Label>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                )}
+
+                                {currentGroups.length > 0 && (
+                                    <div className="space-y-2">
+                                        <Label className="text-xs font-bold text-slate-500">グループ</Label>
+                                        <GroupTreeSelect
+                                            groups={currentGroups}
+                                            selectedIds={selectedGroupIds}
+                                            onChange={setSelectedGroupIds}
+                                        />
+                                    </div>
+                                )}
+                            </div>
+                        )}
                     </div>
 
                     <div className="space-y-2 pt-2 border-t">

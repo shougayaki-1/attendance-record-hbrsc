@@ -3,14 +3,15 @@
 import { createClient } from "@/utils/supabase/server";
 import { revalidatePath } from "next/cache";
 import { calculateGraduationYearFromDob } from "@/lib/grade-logic";
-import { requireAdminRole } from "@/lib/auth-check"; // 共通関数
+import { requireAdminRole } from "@/lib/auth-check";
+// ★追加: 同期処理をインポート
+import { ensureDefaultGroups, syncMemberGroups } from "@/actions/member-actions";
 
 export async function createMemberInvite(teamId: string, memberIds: string[], role: string = 'general') {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error("Unauthorized");
 
-    // ★修正: 共通関数を使用
     if (!(await requireAdminRole(supabase, teamId, user.id))) throw new Error("権限がありません");
 
     const token = crypto.randomUUID();
@@ -23,26 +24,32 @@ export async function createMemberInvite(teamId: string, memberIds: string[], ro
     return token;
 }
 
-// ... acceptMemberInvite (変更なし: 招待を受ける側は権限不要) ...
 export async function acceptMemberInvite(token: string) {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { success: false, message: "ログインしてください" };
+
     const { data: invite } = await supabase.from("member_invitations").select("*").eq("token", token).gt("expires_at", new Date().toISOString()).is("used_at", null).single();
+
     if (!invite) return { success: false, message: "無効な招待リンクです" };
+
     let { data: familyUser } = await supabase.from("family_users").select("family_id").eq("user_id", user.id).single();
+
     if (!familyUser) {
         const { data: newFamily, error: createError } = await supabase.from("families").insert({ name: "My Family", owner_id: user.id }).select().single();
         if (createError) return { success: false, message: "家族データの作成に失敗しました" };
         await supabase.from("family_users").insert({ family_id: newFamily.id, user_id: user.id });
         familyUser = { family_id: newFamily.id };
     }
+
     if (invite.target_member_ids && invite.target_member_ids.length > 0) {
         await supabase.from("members").update({ family_id: familyUser.family_id }).in("id", invite.target_member_ids);
     }
+
     if (invite.role && invite.role !== 'general') {
         await supabase.from("team_admins").upsert({ team_id: invite.team_id, user_id: user.id, role: invite.role as any }, { onConflict: 'team_id, user_id' });
     }
+
     await supabase.from("member_invitations").update({ used_at: new Date().toISOString() }).eq("id", invite.id);
     revalidatePath("/");
     return { success: true };
@@ -56,37 +63,50 @@ export async function bulkInsertMembers(teamId: string, rows: CsvMemberData[], o
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { success: false, message: "Unauthorized" };
 
-    // ★修正: 共通関数を使用
     if (!(await requireAdminRole(supabase, teamId, user.id))) return { success: false, message: "権限がありません" };
 
     const { data: team, error: teamError } = await supabase.from("teams").select("*").eq("id", teamId).single();
-    if (teamError) return { success: false, message: "チーム情報が取得できません" };
+    if (teamError || !team) return { success: false, message: "チーム情報が取得できません" };
 
-    const baseAge = (team as any).base_graduation_age || 12;
-    const fMonth = team.fiscal_year_start_month || 4;
-    const fDay = team.fiscal_year_start_day || 1;
+    const baseAge = team.base_graduation_age ?? 12;
+    const fMonth = team.fiscal_year_start_month ?? 4;
+    const fDay = team.fiscal_year_start_day ?? 1;
     const isSchool = team.category === 'school';
 
     const insertedMembersMap: Record<number, string> = {};
 
     try {
+        // ★追加: 最初にデフォルトグループを確保
+        await ensureDefaultGroups(teamId);
+
         for (let i = 0; i < rows.length; i++) {
             const row = rows[i];
-            if (row.name && row.birthday) {
+            if (row.name) {
                 let retryCount = 0;
                 let inserted = null;
                 while (retryCount < 3 && !inserted) {
-                    const gradYear = isSchool ? calculateGraduationYearFromDob(row.birthday, baseAge, fMonth, fDay) : null;
+                    const gradYear = (isSchool && row.birthday)
+                        ? calculateGraduationYearFromDob(row.birthday, baseAge, fMonth, fDay)
+                        : null;
+
+                    const birthMonth = row.birthday
+                        ? new Date(row.birthday).getMonth() + 1
+                        : 4;
+
                     const { data, error } = await supabase.from("members").insert({
                         team_id: teamId,
                         name: row.name,
-                        birth_month: new Date(row.birthday).getMonth() + 1,
+                        birth_month: isNaN(birthMonth) ? 4 : birthMonth,
+                        birthday: row.birthday || null,
                         graduation_year: gradYear,
                         claim_code: Math.random().toString(36).substring(2, 8).toUpperCase(),
+                        role: row.role || 'general',
                     }).select("id").single();
 
                     if (!error && data) {
                         inserted = data;
+                        // ★追加: 追加されたメンバーに対してグループ同期を実行
+                        await syncMemberGroups(teamId, inserted.id);
                     } else if (error && error.code === '23505') {
                         retryCount++;
                     } else {

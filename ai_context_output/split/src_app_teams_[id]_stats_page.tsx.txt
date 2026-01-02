@@ -3,6 +3,7 @@ import { ChartsClient } from "./charts-client";
 import { redirect } from "next/navigation";
 import { Role, hasRole } from "@/lib/permissions";
 import { ROLES } from "@/lib/constants";
+import { EventForStats } from "@/types/app"; // ★追加
 
 export default async function TeamStatsPage({ params }: { params: Promise<{ id: string }> }) {
     const { id: teamId } = await params;
@@ -46,11 +47,12 @@ export default async function TeamStatsPage({ params }: { params: Promise<{ id: 
         .eq("team_id", teamId)
         .order("graduation_year", { ascending: false });
 
-    // 型不一致を防ぐためのアサーション（ChartsClient側で定義した型に合わせる）
-    // Supabaseの型推論とUIの型定義の間のブリッジ
-    const formattedEvents = (events || []).map((e: any) => ({
-        ...e,
-        // ネストしたattendances配列が正しく渡されるようにする
+    // ★修正: 明示的に型変換を行い、as any を回避
+    const formattedEvents: EventForStats[] = (events || []).map((e) => ({
+        id: e.id,
+        title: e.title,
+        start_at: e.start_at,
+        event_type: e.event_type,
         attendances: e.attendances || []
     }));
 

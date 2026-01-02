@@ -82,12 +82,14 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                         <div className="space-y-3">
                             <GlobalCreateEventDialog
                                 teams={manageableTeams}
+                                groups={globalData.groups}
                                 eventTemplates={globalData.eventTemplates}
                                 locationTemplates={globalData.locationTemplates}
                                 descTemplates={globalData.descTemplates}
                             />
                             <GlobalCreateInfoDialog
                                 teams={manageableTeams}
+                                groups={globalData.groups}
                                 announcementTemplates={globalData.announcementTemplates}
                             />
                         </div>
@@ -95,16 +97,16 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
 
                     <div>
                         <h3 className="mb-2 px-2 text-[11px] font-bold text-slate-400 uppercase tracking-wider font-display">
-                            Personal
+                            メニュー
                         </h3>
                         <div className="space-y-0.5">
-                            <NavItem href="/" icon={LayoutDashboard} label="Home" isActive={pathname === "/"} onClick={onNavClick} />
-                            <NavItem href="/events" icon={Calendar} label="Calendar" isActive={isActive("/events")} onClick={onNavClick} />
-                            <NavItem href="/information" icon={Bell} label="Inbox" badgeCount={unreadCount} isActive={isActive("/information")} onClick={onNavClick} />
-                            <NavItem href="/profile" icon={User} label="Account" isActive={isActive("/profile")} onClick={onNavClick} />
+                            <NavItem href="/" icon={LayoutDashboard} label="ホーム" isActive={pathname === "/"} onClick={onNavClick} />
+                            <NavItem href="/events" icon={Calendar} label="カレンダー" isActive={isActive("/events")} onClick={onNavClick} />
+                            <NavItem href="/information" icon={Bell} label="お知らせ" badgeCount={unreadCount} isActive={isActive("/information")} onClick={onNavClick} />
+                            <NavItem href="/profile" icon={User} label="アカウント設定" isActive={isActive("/profile")} onClick={onNavClick} />
 
                             {permissions.isFamily && (
-                                <NavItem href="/family/settings" icon={Settings} label="Family Settings" isActive={isActive("/family/settings")} onClick={onNavClick} />
+                                <NavItem href="/family/settings" icon={Settings} label="家族設定" isActive={isActive("/family/settings")} onClick={onNavClick} />
                             )}
                         </div>
                         <div className="mt-4 px-2">
@@ -114,7 +116,7 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
 
                     <div>
                         <h3 className="mb-2 px-2 text-[11px] font-bold text-slate-400 uppercase tracking-wider font-display">
-                            My Teams
+                            参加チーム
                         </h3>
                         <div className="space-y-1">
                             {teams.length > 0 ? (
@@ -161,7 +163,7 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                                     <div className="w-8 h-8 rounded-full border-2 border-dashed border-slate-300 flex items-center justify-center">
                                         <PlusCircle className="h-4 w-4" />
                                     </div>
-                                    <span className="text-sm font-medium">Create Team</span>
+                                    <span className="text-sm font-medium">チームを作成</span>
                                 </Link>
                             </Button>
                         </div>
@@ -191,7 +193,7 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                 <form action={signOut}>
                     <Button variant="outline" size="sm" className="w-full gap-2 text-text-sub hover:text-red-600 hover:bg-red-50 border-slate-200">
                         <LogOut className="h-3 w-3" />
-                        Sign out
+                        ログアウト
                     </Button>
                 </form>
             </div>

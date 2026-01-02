@@ -10,10 +10,11 @@ import { GlobalData } from "@/types/app";
 
 type Props = {
     teams: GlobalData['teams'];
+    groups: GlobalData['groups']; // ★追加
     announcementTemplates?: GlobalData['announcementTemplates'];
 };
 
-export function GlobalCreateInfoDialog({ teams, announcementTemplates = [] }: Props) {
+export function GlobalCreateInfoDialog({ teams, groups, announcementTemplates = [] }: Props) {
     const [open, setOpen] = useState(false);
     const params = useParams();
     const contextTeamId = params?.id as string;
@@ -45,6 +46,7 @@ export function GlobalCreateInfoDialog({ teams, announcementTemplates = [] }: Pr
                 <CreateInfoForm
                     key={formKey}
                     teams={teams}
+                    groups={groups} // ★追加
                     defaultTeamId={contextTeamId}
                     announcementTemplates={announcementTemplates}
                 />

@@ -4,10 +4,13 @@ import { TeamUser } from "./types";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Settings } from "lucide-react";
+import { Settings, Copy } from "lucide-react"; // Copy追加
 import { getRoleLabel } from "@/lib/permissions";
 import { ROLES } from "@/lib/constants";
 import { cn } from "@/lib/utils";
+import { MemberDetailModal } from "@/components/member-detail-modal";
+import { useParams } from "next/navigation";
+import { toast } from "sonner"; // 追加
 
 type Props = {
     users: TeamUser[];
@@ -16,31 +19,65 @@ type Props = {
 };
 
 export function TeamUserList({ users, currentUserId, onEditRole }: Props) {
+    const params = useParams();
+    const teamId = params?.id as string;
+
     if (users.length === 0) return <div className="text-center py-10 text-slate-400">スタッフが見つかりません</div>;
+
+    const copyCode = (code: string) => {
+        navigator.clipboard.writeText(code);
+        toast.success("連携コードをコピーしました");
+    };
 
     return (
         <div className="space-y-2">
             {users.map((u) => {
                 const isMe = u.id === currentUserId;
                 const isOwner = u.role === ROLES.OWNER;
-                const canEdit = !isMe && !isOwner;
+                // pending状態なら編集させない（連携後に編集）
+                const canEdit = !isMe && !isOwner && !u.is_pending;
 
                 return (
                     <div key={u.id} className="bg-white p-4 rounded-xl border shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                         <div className="flex items-center gap-3">
-                            <Avatar className="h-10 w-10 border shadow-sm">
-                                <AvatarFallback className="bg-slate-100 text-slate-600 font-bold">
-                                    {u.name[0]}
-                                </AvatarFallback>
-                            </Avatar>
+                            {u.is_pending ? (
+                                <Avatar className="h-10 w-10 border border-dashed border-slate-300 opacity-70">
+                                    <AvatarFallback className="bg-slate-50 text-slate-400 font-bold">{u.name[0]}</AvatarFallback>
+                                </Avatar>
+                            ) : (
+                                <MemberDetailModal teamId={teamId} targetId={u.id} type="user">
+                                    <Avatar className="h-10 w-10 border shadow-sm cursor-pointer hover:opacity-80">
+                                        <AvatarFallback className="bg-slate-100 text-slate-600 font-bold">
+                                            {u.name[0]}
+                                        </AvatarFallback>
+                                    </Avatar>
+                                </MemberDetailModal>
+                            )}
+
                             <div>
-                                <div className="font-bold text-sm text-slate-800 flex items-center gap-2">
-                                    {u.name}
+                                <div className="flex items-center gap-2">
+                                    <span className={cn("font-bold text-sm", u.is_pending ? "text-slate-500" : "text-slate-800")}>
+                                        {u.name}
+                                    </span>
                                     {isMe && <Badge variant="secondary" className="text-[10px] h-5">YOU</Badge>}
+                                    {u.is_pending && <Badge variant="outline" className="text-[10px] h-5 bg-yellow-50 text-yellow-700 border-yellow-200">未連携</Badge>}
                                 </div>
-                                <div className="text-xs text-slate-400">{u.email}</div>
+                                <div className="text-xs text-slate-400">
+                                    {u.email || (u.is_pending && u.claim_code ? (
+                                        <span className="flex items-center gap-1 font-mono text-slate-500">
+                                            コード: {u.claim_code}
+                                            <Copy
+                                                size={12}
+                                                className="cursor-pointer hover:text-primary"
+                                                onClick={() => copyCode(u.claim_code!)}
+                                            />
+                                        </span>
+                                    ) : "")}
+                                </div>
                             </div>
                         </div>
+
+                        {/* ... (Role Badge & Edit Button) */}
                         <div className="flex items-center gap-2 self-end sm:self-auto">
                             <Badge
                                 variant="outline"

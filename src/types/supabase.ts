@@ -77,6 +77,8 @@ export type Database = {
           scheduled_at: string | null
           team_id: string
           title: string
+          target_grad_years: number[] | null
+          target_group_ids: string[] | null
         }
         Insert: {
           content: string
@@ -87,6 +89,8 @@ export type Database = {
           scheduled_at?: string | null
           team_id: string
           title: string
+          target_grad_years?: number[] | null
+          target_group_ids?: string[] | null
         }
         Update: {
           content?: string
@@ -97,6 +101,8 @@ export type Database = {
           scheduled_at?: string | null
           team_id?: string
           title?: string
+          target_grad_years?: number[] | null
+          target_group_ids?: string[] | null
         }
         Relationships: [
           {
@@ -250,6 +256,7 @@ export type Database = {
           scheduled_at: string | null
           start_at: string
           target_grad_years: number[] | null
+          target_group_ids: string[] | null
           team_id: string
           title: string
         }
@@ -264,6 +271,7 @@ export type Database = {
           scheduled_at?: string | null
           start_at: string
           target_grad_years?: number[] | null
+          target_group_ids?: string[] | null
           team_id: string
           title: string
         }
@@ -278,6 +286,7 @@ export type Database = {
           scheduled_at?: string | null
           start_at?: string
           target_grad_years?: number[] | null
+          target_group_ids?: string[] | null
           team_id?: string
           title?: string
         }
@@ -415,6 +424,7 @@ export type Database = {
           id: string
           name: string
           parent_group_id: string | null
+          target_grad_offsets: number[] | null
           team_id: string
         }
         Insert: {
@@ -422,6 +432,7 @@ export type Database = {
           id?: string
           name: string
           parent_group_id?: string | null
+          target_grad_offsets?: number[] | null
           team_id: string
         }
         Update: {
@@ -429,6 +440,7 @@ export type Database = {
           id?: string
           name?: string
           parent_group_id?: string | null
+          target_grad_offsets?: number[] | null
           team_id?: string
         }
         Relationships: [
@@ -484,6 +496,8 @@ export type Database = {
           team_id: string
           token: string
           used_at: string | null
+          email: string | null
+          code: string | null
         }
         Insert: {
           created_at?: string | null
@@ -495,6 +509,8 @@ export type Database = {
           team_id: string
           token: string
           used_at?: string | null
+          email?: string | null
+          code?: string | null
         }
         Update: {
           created_at?: string | null
@@ -506,6 +522,8 @@ export type Database = {
           team_id?: string
           token?: string
           used_at?: string | null
+          email?: string | null
+          code?: string | null
         }
         Relationships: [
           {
@@ -529,6 +547,8 @@ export type Database = {
           name: string
           status: Database["public"]["Enums"]["member_status"]
           team_id: string
+          role: string | null
+          birthday: string | null
         }
         Insert: {
           avatar_url?: string | null
@@ -541,6 +561,8 @@ export type Database = {
           name: string
           status?: Database["public"]["Enums"]["member_status"]
           team_id: string
+          role?: string | null
+          birthday?: string | null
         }
         Update: {
           avatar_url?: string | null
@@ -553,6 +575,8 @@ export type Database = {
           name?: string
           status?: Database["public"]["Enums"]["member_status"]
           team_id?: string
+          role?: string | null
+          birthday?: string | null
         }
         Relationships: [
           {
@@ -721,7 +745,7 @@ export type Database = {
           grade_config?: Json | null
           id?: string
           logo_url?: string | null
-          name?: string
+          name: string
           owner_id?: string
         }
         Relationships: [
@@ -742,7 +766,6 @@ export type Database = {
       claim_member: {
         Args: {
           p_claim_code: string
-          p_birth_month: number
         }
         Returns: boolean
       }

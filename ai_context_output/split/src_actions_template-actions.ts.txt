@@ -4,7 +4,6 @@ import { createClient } from "@/utils/supabase/server";
 import { revalidatePath } from "next/cache";
 import { templateSchema } from "@/lib/schemas";
 import { requireManagerRole } from "@/lib/auth-check";
-import { Database } from "@/types/supabase";
 
 export type ActionResponse = {
     success?: boolean;
@@ -12,7 +11,7 @@ export type ActionResponse = {
     fieldErrors?: Record<string, string[]>;
 };
 
-// 共通バリデーションロジックだけ抽出（DB操作は含まない）
+// 共通バリデーションロジック
 async function validateTemplateRequest(formData: FormData) {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -24,10 +23,12 @@ async function validateTemplateRequest(formData: FormData) {
         name: formData.get("name"),
         title: formData.get("title"),
         content: formData.get("content"),
+        description: formData.get("description"),
         url: formData.get("url"),
         startTime: formData.get("start_time"),
         endTime: formData.get("end_time"),
         location: formData.get("location"),
+        targetWeekday: formData.get("target_weekday"),
     };
 
     const validated = templateSchema.safeParse(rawData);
@@ -53,16 +54,24 @@ async function validateTemplateRequest(formData: FormData) {
 export async function upsertEventTemplate(formData: FormData): Promise<ActionResponse> {
     const { error, fieldErrors, data, supabase } = await validateTemplateRequest(formData);
     if (error) return { error, fieldErrors };
-    if (!data) return { error: "Unexpected error" };
+    if (!data || !supabase) return { error: "Unexpected error" };
 
     const id = formData.get("id") as string;
+
+    // ★修正: "-1" が来た場合は null に変換して保存する
+    const targetWeekday = (data.targetWeekday && data.targetWeekday !== "-1")
+        ? parseInt(data.targetWeekday)
+        : null;
+
     const dbData = {
-        team_id: data.teamId!, // schemaでチェック済みなので ! でアサート可
+        team_id: data.teamId!,
         name: data.name!,
         title: data.title!,
         start_time: data.startTime || null,
         end_time: data.endTime || null,
         location: data.location || null,
+        description: data.description || null,
+        target_weekday: targetWeekday,
     };
 
     const query = supabase.from("event_templates");
@@ -79,7 +88,7 @@ export async function upsertEventTemplate(formData: FormData): Promise<ActionRes
 export async function upsertLocationTemplate(formData: FormData): Promise<ActionResponse> {
     const { error, fieldErrors, data, supabase } = await validateTemplateRequest(formData);
     if (error) return { error, fieldErrors };
-    if (!data) return { error: "Unexpected error" };
+    if (!data || !supabase) return { error: "Unexpected error" };
 
     const id = formData.get("id") as string;
     const dbData = {
@@ -102,7 +111,7 @@ export async function upsertLocationTemplate(formData: FormData): Promise<Action
 export async function upsertDescriptionTemplate(formData: FormData): Promise<ActionResponse> {
     const { error, fieldErrors, data, supabase } = await validateTemplateRequest(formData);
     if (error) return { error, fieldErrors };
-    if (!data) return { error: "Unexpected error" };
+    if (!data || !supabase) return { error: "Unexpected error" };
 
     const id = formData.get("id") as string;
     const dbData = {
@@ -125,7 +134,7 @@ export async function upsertDescriptionTemplate(formData: FormData): Promise<Act
 export async function upsertAnnouncementTemplate(formData: FormData): Promise<ActionResponse> {
     const { error, fieldErrors, data, supabase } = await validateTemplateRequest(formData);
     if (error) return { error, fieldErrors };
-    if (!data) return { error: "Unexpected error" };
+    if (!data || !supabase) return { error: "Unexpected error" };
 
     const id = formData.get("id") as string;
     const dbData = {
@@ -145,28 +154,6 @@ export async function upsertAnnouncementTemplate(formData: FormData): Promise<Ac
 }
 
 // --- 削除系アクション ---
-// ここもテーブル名を型引数で受け取るようにし、switch文等は使わず個別に定義するほうが安全です。
-// ただし、削除処理はロジックが単純なのでジェネリクスを活用する手もありますが、
-// 今回は「any排除」を最優先し、冗長でも安全な個別実装にします。
-
-async function deleteItem(
-    id: string,
-    table: keyof Database['public']['Tables']
-): Promise<ActionResponse> {
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return { error: "Unauthorized" };
-
-    // ここでテーブル名を指定してクエリビルダを取得
-    const query = supabase.from(table);
-
-    // select('team_id') は全テーブル共通ではない可能性があるため、
-    // ここでは単純な共通化が難しいです。
-    // そのため、以下のように個別の関数として実装し直します。
-    return { error: "Not implemented" };
-}
-
-// 個別実装版
 export async function deleteEventTemplate(id: string) {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();

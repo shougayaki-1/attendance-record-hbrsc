@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
-import { Loader2, User, LogOut, ArrowLeft, Sun, Calendar, Copy, Check, Lock, RefreshCw } from "lucide-react";
+import { User, LogOut, ArrowLeft, Sun, Calendar, Copy, Check, Lock, RefreshCw, Bell } from "lucide-react";
 import { toast } from "sonner";
 import { useTheme } from "next-themes";
 import { cn } from "@/lib/utils";
@@ -16,13 +16,15 @@ import { ImageUpload } from "@/components/ui/image-upload";
 import { updateEmail, updatePassword, updateProfile } from "@/actions/auth-actions";
 import { regenerateCalendarToken } from "@/actions/user-actions";
 import { FormError } from "@/components/ui/form-error";
+import { LoadingScreen } from "@/components/ui/loading-screen";
+// ★追加: PushNotificationManagerをインポート
+import { PushNotificationManager } from "@/components/push-notification-manager";
 
 export default function ProfilePage() {
     const router = useRouter();
-    // createClient() が正しい型を返すようになったため、ここは引数なし・キャストなしでOK
     const supabase = createClient();
-    const { setTheme, theme } = useTheme();
 
+    // ... (既存のstate定義などはそのまま) ...
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [isCopied, setIsCopied] = useState(false);
@@ -55,7 +57,6 @@ export default function ProfilePage() {
             }
             setEmail(user.email || "");
 
-            // 型推論が正しく機能し、profile は Database['public']['Tables']['profiles']['Row'] 型になります
             const { data: profile } = await supabase
                 .from("profiles")
                 .select("*")
@@ -66,14 +67,7 @@ export default function ProfilePage() {
                 setName(profile.name || "");
                 setAvatarUrl(profile.avatar_url || "");
                 setCurrentAvatarUrl(profile.avatar_url || "");
-
-                if (profile.calendar_token) {
-                    setCalendarToken(profile.calendar_token);
-                } else {
-                    const newToken = crypto.randomUUID();
-                    await supabase.from("profiles").update({ calendar_token: newToken }).eq("id", user.id);
-                    setCalendarToken(newToken);
-                }
+                setCalendarToken(profile.calendar_token || ""); // トークンがなければ空でOK（生成ボタンで生成）
             }
         } catch (error) {
             console.error(error);
@@ -82,8 +76,9 @@ export default function ProfilePage() {
         }
     };
 
+    // ... (各種ハンドラ関数: handleCopyCalendarUrl, handleRegenerateToken, handleUpdateProfile, handleUpdateSecurity はそのまま維持) ...
     const handleCopyCalendarUrl = () => {
-        if (!calendarToken) return toast.error("トークンを生成中です。少々お待ちください。");
+        if (!calendarToken) return toast.error("トークンがありません。再発行してください。");
         const url = `${window.location.origin}/api/calendar/${calendarToken}`;
         navigator.clipboard.writeText(url);
         setIsCopied(true);
@@ -92,7 +87,7 @@ export default function ProfilePage() {
     };
 
     const handleRegenerateToken = async () => {
-        if (!confirm("カレンダーURLを再発行しますか？\n古いURLは無効になり、カレンダーアプリでの再設定が必要になります。")) return;
+        if (!confirm("カレンダーURLを再発行しますか？\n古いURLは無効になります。")) return;
         setIsRegenerating(true);
         try {
             const res = await regenerateCalendarToken();
@@ -110,13 +105,10 @@ export default function ProfilePage() {
     const handleUpdateProfile = async () => {
         setSaving(true);
         setProfileErrors({});
-
         const formData = new FormData();
         formData.append("name", name);
         formData.append("avatarUrl", avatarUrl);
-
         const res = await updateProfile(formData);
-
         if (res?.error || res?.fieldErrors) {
             if (res.fieldErrors) setProfileErrors(res.fieldErrors);
             if (res.error) toast.error(res.error);
@@ -131,7 +123,6 @@ export default function ProfilePage() {
         setIsSecSaving(true);
         setSecurityErrors({});
         let hasError = false;
-
         try {
             if (newEmail && newEmail !== email) {
                 const formData = new FormData();
@@ -145,7 +136,6 @@ export default function ProfilePage() {
                     toast.success("確認メールを送信しました。");
                 }
             }
-
             if (newPassword) {
                 const formData = new FormData();
                 formData.append("password", newPassword);
@@ -158,7 +148,6 @@ export default function ProfilePage() {
                     toast.success("パスワードを変更しました");
                 }
             }
-
             if (!hasError) {
                 setNewEmail("");
                 setNewPassword("");
@@ -170,7 +159,7 @@ export default function ProfilePage() {
         }
     };
 
-    if (loading) return <div className="flex justify-center items-center h-screen"><Loader2 className="animate-spin h-8 w-8 text-primary" /></div>;
+    if (loading) return <LoadingScreen />;
 
     return (
         <div className="max-w-2xl mx-auto p-4 md:p-8 space-y-6 pb-24 text-left">
@@ -205,9 +194,20 @@ export default function ProfilePage() {
                 </CardContent>
                 <CardFooter className="bg-slate-50/50 justify-end rounded-b-2xl p-4">
                     <Button onClick={handleUpdateProfile} disabled={saving} className="rounded-xl font-bold px-8">
-                        {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} 保存
+                        {saving ? "保存中..." : "保存"}
                     </Button>
                 </CardFooter>
+            </Card>
+
+            {/* ★追加: 通知設定カード */}
+            <Card className="border-0 shadow-soft rounded-2xl">
+                <CardHeader>
+                    <CardTitle className="text-lg flex items-center gap-2"><Bell className="h-5 w-5 text-primary" /> 通知設定</CardTitle>
+                    <CardDescription>この端末でのプッシュ通知設定です。</CardDescription>
+                </CardHeader>
+                <CardContent>
+                    <PushNotificationManager className="bg-white border-0 p-0 shadow-none" />
+                </CardContent>
             </Card>
 
             <Card className="border-0 shadow-soft rounded-2xl">
@@ -229,7 +229,7 @@ export default function ProfilePage() {
                 </CardContent>
                 <CardFooter className="bg-slate-50/50 justify-end rounded-b-2xl p-4">
                     <Button onClick={handleUpdateSecurity} disabled={isSecSaving || (!newEmail && !newPassword)} className="rounded-xl font-bold px-8">
-                        {isSecSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} 変更を保存
+                        {isSecSaving ? "保存中..." : "変更を保存"}
                     </Button>
                 </CardFooter>
             </Card>
@@ -243,7 +243,7 @@ export default function ProfilePage() {
                     <div className="space-y-2">
                         <Label className="text-xs font-bold text-slate-500">自分専用の購読用URL</Label>
                         <div className="flex gap-2">
-                            <Input readOnly value={calendarToken ? `${window.location.origin}/api/calendar/${calendarToken}` : "生成中..."} className="bg-white rounded-xl h-11 font-mono text-[10px]" />
+                            <Input readOnly value={calendarToken ? `${typeof window !== "undefined" ? window.location.origin : ""}/api/calendar/${calendarToken}` : "生成中..."} className="bg-white rounded-xl h-11 font-mono text-[10px]" />
                             <Button size="icon" variant="outline" onClick={handleRegenerateToken} disabled={isRegenerating} className="rounded-xl shrink-0 h-11 w-11 border-slate-200" title="URLを再発行"><RefreshCw className={cn("h-4 w-4", isRegenerating && "animate-spin")} /></Button>
                             <Button size="icon" onClick={handleCopyCalendarUrl} disabled={!calendarToken} className="rounded-xl shrink-0 h-11 w-11">{isCopied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}</Button>
                         </div>
@@ -252,17 +252,6 @@ export default function ProfilePage() {
                         <p className="font-bold mb-1">【設定方法】</p>
                         <p>iPhone: 設定アプリ ＞ カレンダー ＞ アカウント ＞ アカウントを追加 ＞ その他 ＞ 照会するカレンダーを追加 ＞ URLをペースト</p>
                         <p className="mt-1">Google: パソコン版Googleカレンダー ＞ 他のカレンダーの「＋」 ＞ URLで追加 ＞ URLをペースト</p>
-                    </div>
-                </CardContent>
-            </Card>
-
-            <Card className="border-0 shadow-soft rounded-2xl">
-                <CardHeader><CardTitle className="text-lg flex items-center gap-2"><Sun className="h-5 w-5 text-primary" /> 外観設定</CardTitle></CardHeader>
-                <CardContent>
-                    <div className="flex bg-slate-100 p-1 rounded-xl gap-1">
-                        <Button variant={theme === 'light' ? 'secondary' : 'ghost'} onClick={() => setTheme('light')} className={cn("flex-1 rounded-lg h-10 shadow-none", theme === 'light' && "bg-white text-primary shadow-sm")}>ライト</Button>
-                        <Button variant={theme === 'dark' ? 'secondary' : 'ghost'} onClick={() => setTheme('dark')} className={cn("flex-1 rounded-lg h-10 shadow-none", theme === 'dark' && "bg-white text-primary shadow-sm")}>ダーク</Button>
-                        <Button variant={theme === 'system' ? 'secondary' : 'ghost'} onClick={() => setTheme('system')} className={cn("flex-1 rounded-lg h-10 shadow-none", theme === 'system' && "bg-white text-primary shadow-sm")}>自動</Button>
                     </div>
                 </CardContent>
             </Card>

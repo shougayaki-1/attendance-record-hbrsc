@@ -2,8 +2,10 @@
 // The added config here will be used whenever a users loads a page in their browser.
 // https://docs.sentry.io/platforms/javascript/guides/nextjs/
 
-import * as Sentry from "@sentry/nextjs";
+// import * as Sentry from "@sentry/nextjs";
 
+// Sentryの初期化を一時的に無効化して、通信エラーの原因を排除します
+/*
 Sentry.init({
   dsn: "https://38832461367f951b7bc30bd8ba312903@o4510631282343936.ingest.us.sentry.io/4510631282540544",
 
@@ -27,4 +29,6 @@ Sentry.init({
   // https://docs.sentry.io/platforms/javascript/guides/nextjs/configuration/options/#sendDefaultPii
   sendDefaultPii: true,
 });
+*/
 
+export {}; // 空のエクスポートを追加してモジュールとして認識させる

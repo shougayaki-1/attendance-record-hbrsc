@@ -37,7 +37,7 @@ export function MobileNav({ email, permissions, unreadCount, teams, globalData }
                     )}
                 >
                     <LayoutDashboard className="h-6 w-6" />
-                    <span className="text-[10px] font-bold">Home</span>
+                    <span className="text-[10px] font-bold">ホーム</span>
                 </Link>
 
                 <Link
@@ -48,7 +48,7 @@ export function MobileNav({ email, permissions, unreadCount, teams, globalData }
                     )}
                 >
                     <Calendar className="h-6 w-6" />
-                    <span className="text-[10px] font-bold">Calendar</span>
+                    <span className="text-[10px] font-bold">カレンダー</span>
                 </Link>
 
                 <Link
@@ -66,7 +66,7 @@ export function MobileNav({ email, permissions, unreadCount, teams, globalData }
                             </span>
                         )}
                     </div>
-                    <span className="text-[10px] font-bold">Inbox</span>
+                    <span className="text-[10px] font-bold">お知らせ</span>
                 </Link>
 
                 <Sheet open={open} onOpenChange={setOpen}>
@@ -75,7 +75,7 @@ export function MobileNav({ email, permissions, unreadCount, teams, globalData }
                         open ? "text-primary" : "text-slate-400 hover:text-slate-600"
                     )}>
                         <Menu className="h-6 w-6" />
-                        <span className="text-[10px] font-bold">Menu</span>
+                        <span className="text-[10px] font-bold">メニュー</span>
                     </SheetTrigger>
                     <SheetContent side="left" className="p-0 w-80">
                         <SheetHeader className="sr-only">

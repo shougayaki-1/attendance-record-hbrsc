@@ -1,7 +1,8 @@
 import webpush from 'web-push';
-import { createClient } from "@/utils/supabase/server";
+import { createClient } from "@supabase/supabase-js";
+import { Database } from "@/types/supabase";
 
-// VAPIDキーの設定 (環境変数から読み込み)
+// VAPIDキーの設定
 const vapidKeys = {
     publicKey: process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || '',
     privateKey: process.env.VAPID_PRIVATE_KEY || '',
@@ -19,22 +20,74 @@ type PushPayload = {
     title: string;
     body: string;
     url: string;
+    targetGradYears?: number[] | null;
+    targetGroupIds?: string[] | null;
 };
 
-export async function sendNotificationToTeam(teamId: string, payload: PushPayload) {
-    const supabase = await createClient();
+// Admin Client (RLS回避用)
+function createAdminClient() {
+    return createClient<Database>(
+        process.env.NEXT_PUBLIC_SUPABASE_URL!,
+        process.env.SUPABASE_SERVICE_ROLE_KEY!,
+        {
+            auth: {
+                autoRefreshToken: false,
+                persistSession: false
+            }
+        }
+    );
+}
 
-    // 1. そのチームに関係する全ユーザーのIDを取得
-    // A. 管理者
+export async function sendNotificationToTeam(teamId: string, payload: PushPayload) {
+    // 全員の購読情報を取得する必要があるため、Admin権限を使用する
+    const supabase = createAdminClient();
+
+    // 1. 対象となるメンバーIDを特定する
+    // 管理者は常に通知対象とする
     const { data: admins } = await supabase.from("team_admins").select("user_id").eq("team_id", teamId);
-    // B. メンバーの家族
-    const { data: members } = await supabase.from("members").select("family_users(user_id)").eq("team_id", teamId);
+
+    // メンバー（家族）のフィルタリング
+    // グループ情報も含めて取得
+    let memberQuery = supabase.from("members")
+        .select("id, graduation_year, family_users(user_id), group_members(group_id)")
+        .eq("team_id", teamId);
+
+    const { data: members } = await memberQuery;
 
     const userIds = new Set<string>();
     admins?.forEach(a => userIds.add(a.user_id));
+
+    // 現在の年度を計算（サーバーサイドで計算）
+    const now = new Date();
+    // 簡易的に4月始まりとして計算 (本来はチーム設定を見るべきだが、ここでは汎用的に)
+    const currentFY = now.getMonth() + 1 < 4 ? now.getFullYear() - 1 : now.getFullYear();
+
     members?.forEach((m: any) => {
         const familyUsers = Array.isArray(m.family_users) ? m.family_users : [m.family_users];
-        familyUsers.forEach((fu: any) => fu && userIds.add(fu.user_id));
+
+        let isTarget = true;
+        // ターゲット指定がある場合のみチェック
+        if ((payload.targetGradYears?.length || 0) > 0 || (payload.targetGroupIds?.length || 0) > 0) {
+            isTarget = false;
+
+            // 学年チェック
+            if (payload.targetGradYears?.length && m.graduation_year) {
+                const offset = m.graduation_year - currentFY;
+                if (payload.targetGradYears.includes(offset)) isTarget = true;
+            }
+
+            // グループチェック
+            if (!isTarget && payload.targetGroupIds?.length && m.group_members) {
+                const myGroups = m.group_members.map((gm: any) => gm.group_id);
+                if (myGroups.some((gid: string) => payload.targetGroupIds!.includes(gid))) {
+                    isTarget = true;
+                }
+            }
+        }
+
+        if (isTarget) {
+            familyUsers.forEach((fu: any) => fu && userIds.add(fu.user_id));
+        }
     });
 
     if (userIds.size === 0) return;

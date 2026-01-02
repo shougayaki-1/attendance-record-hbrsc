@@ -1,10 +1,12 @@
 "use server";
 
 import { createClient } from "@/utils/supabase/server";
+import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { revalidatePath } from "next/cache";
 import { announcementSchema } from "@/lib/schemas";
 import { sendNotificationToTeam } from "@/lib/push-notification";
 import { requireManagerRole } from "@/lib/auth-check";
+import { Database } from "@/types/supabase";
 
 export type ActionResponse = {
     success?: boolean;
@@ -12,6 +14,19 @@ export type ActionResponse = {
     fieldErrors?: Record<string, string[]>;
     id?: string;
 };
+
+function createAdminClient() {
+    return createSupabaseClient<Database>(
+        process.env.NEXT_PUBLIC_SUPABASE_URL!,
+        process.env.SUPABASE_SERVICE_ROLE_KEY!,
+        {
+            auth: {
+                autoRefreshToken: false,
+                persistSession: false
+            }
+        }
+    );
+}
 
 export async function createAnnouncement(formData: FormData): Promise<ActionResponse> {
     const supabase = await createClient();
@@ -39,7 +54,8 @@ export async function createAnnouncement(formData: FormData): Promise<ActionResp
 
     if (!(await requireManagerRole(supabase, data.teamId, user.id))) return { error: "権限がありません" };
 
-    const { data: inserted, error } = await supabase.from("announcements").insert({
+    const supabaseAdmin = createAdminClient();
+    const { data: inserted, error } = await supabaseAdmin.from("announcements").insert({
         team_id: data.teamId,
         title: data.title,
         content: data.content,
@@ -48,18 +64,24 @@ export async function createAnnouncement(formData: FormData): Promise<ActionResp
         created_by: user.id
     }).select().single();
 
-    if (error) return { error: "お知らせの作成に失敗しました" };
+    if (error) {
+        console.error("Announcement Create Error:", error);
+        return { error: "お知らせの作成に失敗しました" };
+    }
 
-    // 通知送信処理
-    if (!data.scheduledAt || new Date(data.scheduledAt) <= new Date()) {
-        const { data: team } = await supabase.from("teams").select("name").eq("id", data.teamId).single();
-        const teamName = team?.name || "チーム";
+    try {
+        if (!data.scheduledAt || new Date(data.scheduledAt) <= new Date()) {
+            const { data: team } = await supabase.from("teams").select("name").eq("id", data.teamId).single();
+            const teamName = team?.name || "チーム";
 
-        await sendNotificationToTeam(data.teamId, {
-            title: `【${teamName}】お知らせ`,
-            body: data.title,
-            url: `/information/${inserted.id}`
-        });
+            await sendNotificationToTeam(data.teamId, {
+                title: `【${teamName}】お知らせ`,
+                body: data.title,
+                url: `/information/${inserted.id}`
+            });
+        }
+    } catch (e) {
+        console.error("Notification Error:", e);
     }
 
     revalidatePath("/information");
@@ -88,12 +110,18 @@ export async function updateAnnouncement(formData: FormData): Promise<ActionResp
         return { error: "タイトルと本文は必須です" };
     }
 
-    const { error } = await supabase.from("announcements").update({ title, content, importance, scheduled_at: scheduledAt || null }).eq("id", id);
-    if (error) return { error: "更新に失敗しました" };
+    const supabaseAdmin = createAdminClient();
+    const { error } = await supabaseAdmin.from("announcements").update({
+        title, content, importance, scheduled_at: scheduledAt || null
+    }).eq("id", id);
 
-    // 通知処理（タイトル変更時など）
+    if (error) {
+        console.error("Announcement Update Error:", error);
+        return { error: "更新に失敗しました" };
+    }
+
     if (current.title !== title) {
-        await supabase.from("announcement_reads").delete().eq("announcement_id", id);
+        await supabaseAdmin.from("announcement_reads").delete().eq("announcement_id", id);
 
         if (!scheduledAt || new Date(scheduledAt) <= new Date()) {
             const { data: team } = await supabase.from("teams").select("name").eq("id", current.team_id).single();
@@ -138,7 +166,11 @@ export async function markAsRead(announcementId: string) {
 
     if (!allowed) return;
 
-    await supabase.from("announcement_reads").upsert({ announcement_id: announcementId, user_id: user.id }, { onConflict: 'announcement_id, user_id', ignoreDuplicates: true });
+    const supabaseAdmin = createAdminClient();
+    await supabaseAdmin.from("announcement_reads").upsert({ announcement_id: announcementId, user_id: user.id }, { onConflict: 'announcement_id, user_id', ignoreDuplicates: true });
+
+    // ★追加: 詳細ページのキャッシュも更新
+    revalidatePath(`/information/${announcementId}`);
     revalidatePath("/", "layout");
     revalidatePath("/information");
 }
@@ -153,9 +185,14 @@ export async function deleteAnnouncement(id: string) {
 
     if (!(await requireManagerRole(supabase, current.team_id, user.id))) return { error: "権限がありません" };
 
-    await supabase.from("announcement_reads").delete().eq("announcement_id", id);
-    const { error } = await supabase.from("announcements").delete().eq("id", id);
-    if (error) return { error: "削除に失敗しました" };
+    const supabaseAdmin = createAdminClient();
+    await supabaseAdmin.from("announcement_reads").delete().eq("announcement_id", id);
+    const { error } = await supabaseAdmin.from("announcements").delete().eq("id", id);
+
+    if (error) {
+        console.error("Delete Error:", error);
+        return { error: "削除に失敗しました" };
+    }
     revalidatePath("/information");
     revalidatePath("/");
     return { success: true };

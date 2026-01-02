@@ -2,7 +2,7 @@ import { createClient } from "@/utils/supabase/server";
 import { redirect } from "next/navigation";
 import { InformationClient } from "./information-client";
 import { PaginationControls } from "@/components/ui/pagination-controls";
-import { ROLES } from "@/lib/constants";
+import { AnnouncementWithTeam } from "@/types/app";
 
 export default async function InformationListPage({
     searchParams,
@@ -17,32 +17,41 @@ export default async function InformationListPage({
     const page = typeof params.page === "string" ? Number(params.page) : 1;
     const per_page = typeof params.per_page === "string" ? Number(params.per_page) : 10;
 
-    const [{ data: adminRoles }, { data: familyMembers }] = await Promise.all([
-        supabase.from("team_admins").select("team_id, role, teams(id, name, owner_id)").eq("user_id", user.id),
-        supabase.from("members").select("team_id, teams(id, name, owner_id), family_users!inner(user_id)").eq("family_users.user_id", user.id)
+    // 1. 権限情報の取得 (Overviewと同じ確実なロジックに変更)
+    const { data: adminRoles } = await supabase.from("team_admins").select("team_id, role").eq("user_id", user.id);
+    const { data: familyUser } = await supabase.from("family_users").select("family_id").eq("user_id", user.id).single();
+    const { data: ownedTeams } = await supabase.from("teams").select("id").eq("owner_id", user.id);
+
+    let familyTeamIds: string[] = [];
+    if (familyUser) {
+        const { data: members } = await supabase.from("members").select("team_id").eq("family_id", familyUser.family_id);
+        familyTeamIds = members?.map((m) => m.team_id) || [];
+    }
+
+    const allTeamIds = Array.from(new Set([
+        ...(adminRoles?.map((r) => r.team_id) || []),
+        ...familyTeamIds,
+        ...(ownedTeams?.map((t) => t.id) || [])
+    ]));
+
+    const manageableTeamIds = new Set([
+        ...(ownedTeams?.map((t) => t.id) || []),
+        ...(adminRoles?.filter((r) => ['admin', 'manager'].includes(r.role)).map((r) => r.team_id) || [])
     ]);
 
-    const teamsMap = new Map();
-    const manageableTeamIds = new Set<string>();
-
-    adminRoles?.forEach((t: any) => {
-        teamsMap.set(t.teams.id, t.teams);
-        if ([ROLES.ADMIN, ROLES.MANAGER].includes(t.role)) manageableTeamIds.add(t.team_id);
-        if (t.teams.owner_id === user.id) manageableTeamIds.add(t.team_id);
-    });
-
-    familyMembers?.forEach((m: any) => {
-        teamsMap.set(m.teams.id, m.teams);
-        if (m.teams.owner_id === user.id) manageableTeamIds.add(m.team_id);
-    });
-
-    const myTeams = Array.from(teamsMap.values());
-    const allTeamIds = Array.from(teamsMap.keys());
-
-    let announcements: any[] = [];
+    let announcements: AnnouncementWithTeam[] = [];
     let totalCount = 0;
+    let myTeams: { id: string; name: string }[] = [];
 
     if (allTeamIds.length > 0) {
+        // チーム情報の取得
+        const { data: teamsData } = await supabase
+            .from("teams")
+            .select("id, name")
+            .in("id", allTeamIds)
+            .order("name");
+        myTeams = teamsData || [];
+
         const start = (page - 1) * per_page;
         const end = start + per_page - 1;
 
@@ -58,7 +67,16 @@ export default async function InformationListPage({
         totalCount = count || 0;
 
         const now = new Date();
-        announcements = rawData.filter(item => {
+
+        // 型変換とフィルタリング
+        announcements = rawData.map((item: any) => {
+            const teamData = Array.isArray(item.teams) ? item.teams[0] : item.teams;
+            return {
+                ...item,
+                teams: teamData ? { name: teamData.name, logo_url: teamData.logo_url } : null,
+                announcement_reads: item.announcement_reads || []
+            };
+        }).filter(item => {
             if (manageableTeamIds.has(item.team_id)) return true;
             if (item.scheduled_at && new Date(item.scheduled_at) > now) return false;
             return true;

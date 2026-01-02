@@ -3,7 +3,7 @@
 import { createClient } from "@/utils/supabase/server";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { loginSchema, signupSchema, passwordSchema, emailSchema, profileSchema } from "@/lib/schemas"; // 追加
+import { loginSchema, signupSchema, passwordSchema, emailSchema, profileSchema } from "@/lib/schemas";
 
 export type ActionResponse = {
     success?: boolean;
@@ -19,7 +19,7 @@ const getBaseUrl = () => {
 
 const BASE_URL = getBaseUrl();
 
-// --- Googleログイン (変更なし) ---
+// --- Googleログイン ---
 export async function loginWithGoogle() {
     const supabase = await createClient();
     const { data, error } = await supabase.auth.signInWithOAuth({
@@ -150,7 +150,7 @@ export async function updateEmail(formData: FormData): Promise<ActionResponse> {
     return { success: true };
 }
 
-// --- ★新規: プロフィール更新 (Server Action化) ---
+// --- プロフィール更新 ---
 export async function updateProfile(formData: FormData): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -167,12 +167,27 @@ export async function updateProfile(formData: FormData): Promise<ActionResponse>
     // 古いアバターの削除用
     const { data: currentProfile } = await supabase.from("profiles").select("avatar_url").eq("id", user.id).single();
 
-    const { error } = await supabase.from("profiles").update({
+    // ★修正: upsert を使用して、レコードがなければ作成、あれば更新する
+    // プロフィールが存在しない場合でも、id と email (user.email) は必須
+    const updates = {
+        id: user.id,
+        email: user.email, // emailも念のため更新対象に
         name: validated.data.name,
-        avatar_url: avatarUrl || null
-    }).eq("id", user.id);
+        avatar_url: avatarUrl || null,
+        updated_at: new Date().toISOString() // DBにカラムがある場合。なければ無視されるかエラーになるので注意。schema確認推奨。
+        // profilesテーブルの定義上、created_atはあるがupdated_atはない場合が多い。
+        // migrationを見ると updated_at は定義されていないようなので、削除します。
+    };
 
-    if (error) return { error: "更新に失敗しました" };
+    // updated_at を除外したオブジェクトを作成
+    const { updated_at, ...profileData } = updates;
+
+    const { error } = await supabase.from("profiles").upsert(profileData).eq("id", user.id);
+
+    if (error) {
+        console.error("Profile update error:", error);
+        return { error: "更新に失敗しました: " + error.message };
+    }
 
     // 画像差し替え時の削除処理
     if (currentProfile?.avatar_url && currentProfile.avatar_url !== avatarUrl) {

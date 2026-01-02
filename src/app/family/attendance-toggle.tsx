@@ -4,7 +4,7 @@ import { useState, useOptimistic, startTransition } from "react";
 import { updateAttendance } from "@/actions/family-actions";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Input } from "@/components/ui/input";
-import { CheckCircle2, XCircle, HelpCircle } from "lucide-react";
+import { CheckCircle2, XCircle, Clock, LogOut } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { ATTENDANCE_STATUS } from "@/lib/constants";
@@ -26,19 +26,24 @@ export function AttendanceToggle({ eventId, memberId, initialStatus, initialNote
     );
 
     async function handleValueChange(value: string) {
-        if (!value || value === optimisticStatus) return;
+        // ★修正: valueが空文字(選択解除)の場合は未回答(UNDECIDED)として扱う
+        const nextStatus = value || ATTENDANCE_STATUS.UNDECIDED;
 
-        // 即座にUIを更新
+        if (nextStatus === optimisticStatus) return;
+
+        // 1. 即座にUIを更新（楽観的更新）
         startTransition(() => {
-            setOptimisticStatus(value);
+            setOptimisticStatus(nextStatus);
         });
 
         try {
-            await updateAttendance(eventId, memberId, value, note);
-            // 成功時のToastは控えめにするか、削除しても良い（即時反映されているため）
-        } catch (error) {
-            toast.error("更新に失敗しました");
-            // エラー時はRouter Refreshでサーバー状態に戻るため、ここでは特別なロールバック処理は不要
+            // 2. サーバーアクション実行
+            await updateAttendance(eventId, memberId, nextStatus, note);
+            // 成功時は何もしない（サーバーの状態と一致するため）
+        } catch (error: any) {
+            // 3. 失敗時
+            console.error("Attendance update failed:", error);
+            toast.error(error.message || "更新に失敗しました");
         }
     }
 
@@ -47,8 +52,8 @@ export function AttendanceToggle({ eventId, memberId, initialStatus, initialNote
         try {
             await updateAttendance(eventId, memberId, optimisticStatus, note);
             toast.success("備考を保存しました");
-        } catch (error) {
-            toast.error("保存に失敗しました");
+        } catch (error: any) {
+            toast.error(error.message || "保存に失敗しました");
         }
     }
 
@@ -58,35 +63,59 @@ export function AttendanceToggle({ eventId, memberId, initialStatus, initialNote
                 type="single"
                 value={optimisticStatus}
                 onValueChange={handleValueChange}
-                className="w-full grid grid-cols-2 gap-3"
+                className="w-full grid grid-cols-4 gap-2"
             >
                 <ToggleGroupItem
                     value={ATTENDANCE_STATUS.PRESENT}
                     className={cn(
-                        "h-12 justify-center gap-2 border-2 transition-all rounded-xl bg-white",
+                        "h-12 justify-center gap-1.5 border-2 transition-all rounded-xl bg-white px-1",
                         "data-[state=on]:bg-green-600 data-[state=on]:text-white data-[state=on]:border-green-600 data-[state=on]:shadow-md",
                         "hover:bg-green-50 hover:text-green-700 border-slate-100"
                     )}
                 >
-                    <CheckCircle2 className="h-5 w-5" />
-                    <span className="font-bold text-base">出席</span>
+                    <CheckCircle2 className="h-4 w-4 sm:h-5 sm:w-5" />
+                    <span className="font-bold text-[10px] sm:text-sm">出席</span>
+                </ToggleGroupItem>
+
+                <ToggleGroupItem
+                    value={ATTENDANCE_STATUS.LATE}
+                    className={cn(
+                        "h-12 justify-center gap-1.5 border-2 transition-all rounded-xl bg-white px-1",
+                        "data-[state=on]:bg-yellow-500 data-[state=on]:text-white data-[state=on]:border-yellow-500 data-[state=on]:shadow-md",
+                        "hover:bg-yellow-50 hover:text-yellow-700 border-slate-100"
+                    )}
+                >
+                    <Clock className="h-4 w-4 sm:h-5 sm:w-5" />
+                    <span className="font-bold text-[10px] sm:text-sm">遅刻</span>
+                </ToggleGroupItem>
+
+                <ToggleGroupItem
+                    value={ATTENDANCE_STATUS.EARLY_LEAVE}
+                    className={cn(
+                        "h-12 justify-center gap-1.5 border-2 transition-all rounded-xl bg-white px-1",
+                        "data-[state=on]:bg-orange-500 data-[state=on]:text-white data-[state=on]:border-orange-500 data-[state=on]:shadow-md",
+                        "hover:bg-orange-50 hover:text-orange-700 border-slate-100"
+                    )}
+                >
+                    <LogOut className="h-4 w-4 sm:h-5 sm:w-5" />
+                    <span className="font-bold text-[10px] sm:text-sm">早退</span>
                 </ToggleGroupItem>
 
                 <ToggleGroupItem
                     value={ATTENDANCE_STATUS.ABSENT}
                     className={cn(
-                        "h-12 justify-center gap-2 border-2 transition-all rounded-xl bg-white",
+                        "h-12 justify-center gap-1.5 border-2 transition-all rounded-xl bg-white px-1",
                         "data-[state=on]:bg-red-500 data-[state=on]:text-white data-[state=on]:border-red-500 data-[state=on]:shadow-md",
                         "hover:bg-red-50 hover:text-red-700 border-slate-100"
                     )}
                 >
-                    <XCircle className="h-5 w-5" />
-                    <span className="font-bold text-base">欠席</span>
+                    <XCircle className="h-4 w-4 sm:h-5 sm:w-5" />
+                    <span className="font-bold text-[10px] sm:text-sm">欠席</span>
                 </ToggleGroupItem>
             </ToggleGroup>
 
             <Input
-                placeholder="備考 (遅刻・理由など)"
+                placeholder="備考 (遅刻・早退の時間や理由など)"
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 onBlur={handleNoteBlur}

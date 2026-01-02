@@ -85,3 +85,21 @@ export async function regenerateCalendarToken() {
     revalidatePath("/profile");
     return { success: true, token: newToken };
 }
+
+// ★追加: 自分のメールアドレス宛の招待を取得する
+export async function getMyInvitations() {
+    const supabase = await createServerClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user || !user.email) return [];
+
+    // member_invitations から email が一致する有効なものを取得
+    // team情報も取得して表示用にする
+    const { data } = await supabase
+        .from("member_invitations")
+        .select("*, teams(name)")
+        .eq("email", user.email)
+        .gt("expires_at", new Date().toISOString())
+        .is("used_at", null);
+
+    return data || [];
+}

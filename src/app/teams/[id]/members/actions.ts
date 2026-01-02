@@ -1,42 +1,43 @@
 "use server";
 
 import { createClient } from "@/utils/supabase/server";
+import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { revalidatePath } from "next/cache";
 import { ROLES } from "@/lib/constants";
-import { calculateGraduationYear } from "@/lib/grade-logic";
-import { memberSchema } from "@/lib/schemas";
-import { z } from "zod";
+import { calculateGraduationYearFromDob, getCurrentFiscalYear } from "@/lib/grade-logic";
+import { memberSchema, groupSchema } from "@/lib/schemas";
+import { requireAdminRole } from "@/lib/auth-check";
+import { Database } from "@/types/supabase";
 
-// レスポンス型の定義
 export type ActionResponse = {
     success?: boolean;
     error?: string;
     fieldErrors?: Record<string, string[]>;
+    count?: number;
 };
 
-async function checkAdminRole(supabase: any, teamId: string, userId: string) {
-    const { data: team } = await supabase.from("teams").select("owner_id").eq("id", teamId).single();
-    if (team?.owner_id === userId) return true;
-    const { data: admin } = await supabase.from("team_admins").select("role").eq("team_id", teamId).eq("user_id", userId).single();
-    return admin && admin.role === ROLES.ADMIN;
+// Admin Client Helper
+function createAdminClient() {
+    return createSupabaseClient<Database>(
+        process.env.NEXT_PUBLIC_SUPABASE_URL!,
+        process.env.SUPABASE_SERVICE_ROLE_KEY!,
+        { auth: { persistSession: false } }
+    );
 }
 
-// グループ用スキーマ
-const groupSchema = z.object({
-    teamId: z.string().uuid(),
-    name: z.string().min(1, "グループ名を入力してください").max(30, "30文字以内で入力してください"),
-    parentId: z.string().optional(),
-});
-
+// グループ作成・更新
 export async function upsertGroup(formData: FormData): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { error: "Unauthorized" };
 
+    const targetGradOffsets = formData.getAll("targetGradOffsets").map(v => parseInt(v as string));
+
     const rawData = {
         teamId: formData.get("teamId"),
         name: formData.get("name"),
         parentId: formData.get("parentId"),
+        targetGradOffsets: targetGradOffsets,
     };
 
     const validated = groupSchema.safeParse(rawData);
@@ -48,13 +49,20 @@ export async function upsertGroup(formData: FormData): Promise<ActionResponse> {
     }
     const data = validated.data;
 
-    if (!(await checkAdminRole(supabase, data.teamId, user.id))) return { error: "権限がありません" };
+    // 簡易権限チェック
+    const { count } = await supabase.from("team_admins").select("*", { count: 'exact', head: true }).eq("team_id", data.teamId).eq("user_id", user.id).in("role", ["owner", "admin"]);
+    const { count: ownerCount } = await supabase.from("teams").select("*", { count: 'exact', head: true }).eq("id", data.teamId).eq("owner_id", user.id);
+    
+    if (!count && !ownerCount) return { error: "権限がありません" };
 
     const id = formData.get("id") as string;
+    const parentGroupId = (data.parentId === "none" || !data.parentId) ? null : data.parentId;
+
     const dbData = {
         team_id: data.teamId,
         name: data.name,
-        parent_group_id: (data.parentId === "none" || !data.parentId) ? null : data.parentId
+        parent_group_id: parentGroupId,
+        target_grad_offsets: data.targetGradOffsets
     };
 
     const { error } = id
@@ -67,47 +75,193 @@ export async function upsertGroup(formData: FormData): Promise<ActionResponse> {
     return { success: true };
 }
 
+// グループ削除
 export async function deleteGroup(id: string, teamId: string): Promise<ActionResponse> {
     const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return { error: "Unauthorized" };
-    if (!(await checkAdminRole(supabase, teamId, user.id))) return { error: "権限がありません" };
-
-    await supabase.from("group_members").delete().eq("group_id", id);
     const { error } = await supabase.from("groups").delete().eq("id", id);
     if (error) return { error: "削除に失敗しました" };
     revalidatePath(`/teams/${teamId}/members`);
     return { success: true };
 }
 
-async function updateMemberGroups(supabase: any, memberId: string, groupIds: string[]) {
+// ----------------------------------------------------------------------
+// ★ グループ自動同期ロジック (Admin権限で実行)
+// ----------------------------------------------------------------------
+
+// デフォルトグループの存在確認・作成
+export async function ensureDefaultGroups(teamId: string) {
+    const supabase = createAdminClient();
+    const { data: groups } = await supabase.from("groups").select("name").eq("team_id", teamId);
+    const names = new Set(groups?.map((g) => g.name));
+
+    const toCreate = [];
+    if (!names.has("選手")) toCreate.push({ team_id: teamId, name: "選手" });
+    if (!names.has("スタッフ")) toCreate.push({ team_id: teamId, name: "スタッフ" });
+
+    if (toCreate.length > 0) {
+        await supabase.from("groups").insert(toCreate);
+    }
+}
+
+// 単一メンバーのグループ同期
+export async function syncMemberGroups(teamId: string, memberId: string) {
+    const supabase = createAdminClient();
+
+    // 1. データ取得
+    const [memberRes, groupsRes, currentGroupsRes, teamRes] = await Promise.all([
+        supabase.from("members").select("role, graduation_year, birthday").eq("id", memberId).single(),
+        supabase.from("groups").select("*").eq("team_id", teamId),
+        supabase.from("group_members").select("group_id").eq("member_id", memberId),
+        supabase.from("teams").select("fiscal_year_start_month, fiscal_year_start_day").eq("id", teamId).single()
+    ]);
+
+    if (!memberRes.data || !groupsRes.data || !teamRes.data) return;
+
+    const member = memberRes.data;
+    const allGroups = groupsRes.data;
+    const currentGroupIds = new Set(currentGroupsRes.data?.map((g) => g.group_id) || []);
+
+    // 2. 自動管理対象グループを特定
+    const autoRoleGroups = new Set<string>();
+    const autoGradeGroups = new Set<string>();
+
+    let playerGroupId = "";
+    let staffGroupId = "";
+
+    allGroups.forEach((g) => {
+        if (g.name === "選手") {
+            autoRoleGroups.add(g.id);
+            playerGroupId = g.id;
+        } else if (g.name === "スタッフ") {
+            autoRoleGroups.add(g.id);
+            staffGroupId = g.id;
+        }
+
+        if (g.target_grad_offsets && Array.isArray(g.target_grad_offsets) && g.target_grad_offsets.length > 0) {
+            autoGradeGroups.add(g.id);
+        }
+    });
+
+    // 3. 手動設定分のみ維持
+    const nextGroupIds = new Set<string>();
+    currentGroupIds.forEach(id => {
+        if (!autoRoleGroups.has(id) && !autoGradeGroups.has(id)) {
+            nextGroupIds.add(id);
+        }
+    });
+
+    // 4. Roleに基づく自動追加
+    const role = member.role || "general";
+    if (role === "general") {
+        if (playerGroupId) nextGroupIds.add(playerGroupId);
+    } else {
+        if (staffGroupId) nextGroupIds.add(staffGroupId);
+    }
+
+    // 5. 学年に基づく自動追加
+    if (member.graduation_year) {
+        const fMonth = teamRes.data.fiscal_year_start_month || 4;
+        const fDay = teamRes.data.fiscal_year_start_day || 1;
+        const currentFY = getCurrentFiscalYear(fMonth, fDay);
+        const offset = member.graduation_year - currentFY;
+
+        allGroups.forEach((g) => {
+            if (g.target_grad_offsets && Array.isArray(g.target_grad_offsets) && g.target_grad_offsets.includes(offset)) {
+                nextGroupIds.add(g.id);
+            }
+        });
+    }
+
+    // 6. 親子関係の解決
+    const resolveParents = (groupId: string) => {
+        const group = allGroups.find((g) => g.id === groupId);
+        if (group && group.parent_group_id) {
+            if (!nextGroupIds.has(group.parent_group_id)) {
+                nextGroupIds.add(group.parent_group_id);
+                resolveParents(group.parent_group_id);
+            }
+        }
+    };
+    Array.from(nextGroupIds).forEach(id => resolveParents(id));
+
+    // 7. DB更新
     await supabase.from("group_members").delete().eq("member_id", memberId);
-    if (groupIds.length > 0) {
-        const records = groupIds.map(gid => ({ group_id: gid, member_id: memberId }));
+
+    if (nextGroupIds.size > 0) {
+        const records = Array.from(nextGroupIds).map(gid => ({
+            member_id: memberId,
+            group_id: gid
+        }));
         await supabase.from("group_members").insert(records);
     }
 }
 
+// チーム全員のグループ同期（修復用）
+export async function syncAllTeamMembersGroups(teamId: string): Promise<ActionResponse> {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return { error: "Unauthorized" };
+    if (!(await requireAdminRole(supabase, teamId, user.id))) return { error: "権限がありません" };
+
+    try {
+        await ensureDefaultGroups(teamId);
+        
+        const { data: members } = await supabase.from("members").select("id").eq("team_id", teamId);
+        if (!members) return { success: true, count: 0 };
+
+        for (const m of members) {
+            await syncMemberGroups(teamId, m.id);
+        }
+
+        revalidatePath(`/teams/${teamId}/members`);
+        return { success: true, count: members.length };
+    } catch (e: any) {
+        console.error(e);
+        return { error: "同期処理中にエラーが発生しました" };
+    }
+}
+
+// 内部利用: 手動選択されたグループを保存する
+async function saveManualGroups(supabase: any, memberId: string, groupIds: string[]) {
+    await supabase.from("group_members").delete().eq("member_id", memberId);
+    if (groupIds.length > 0) {
+        const records = groupIds.map((gid: string) => ({ group_id: gid, member_id: memberId }));
+        await supabase.from("group_members").insert(records);
+    }
+}
+
+// ----------------------------------------------------------------------
+
+// メンバー追加
 export async function addMemberSimple(formData: FormData): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { error: "Unauthorized" };
 
     const teamId = formData.get("teamId") as string;
-    if (!(await checkAdminRole(supabase, teamId, user.id))) return { error: "権限がありません" };
+    if (!(await requireAdminRole(supabase, teamId, user.id))) return { error: "権限がありません" };
 
-    const gradeOffsetStr = formData.get("gradeOffset");
-    let gradeOffset = undefined;
-    if (gradeOffsetStr !== null && gradeOffsetStr !== "" && gradeOffsetStr !== "none") {
-        gradeOffset = parseInt(gradeOffsetStr as string);
+    const rawName = formData.get("name");
+    const rawBirthday = formData.get("birthday") as string;
+    const rawRole = formData.get("role") as string;
+    
+    let calculatedBirthMonth = 4;
+    if (rawBirthday) {
+        const d = new Date(rawBirthday);
+        if (!isNaN(d.getTime())) {
+            calculatedBirthMonth = d.getMonth() + 1;
+        }
     }
 
-    const validatedFields = memberSchema.safeParse({
-        teamId: teamId,
-        name: formData.get("name"),
-        birthMonth: parseInt(formData.get("birthMonth") as string),
-        gradeOffset: gradeOffset,
-    });
+    const validationTarget = {
+        teamId,
+        name: rawName,
+        birthMonth: calculatedBirthMonth,
+        birthday: rawBirthday || undefined,
+        role: rawRole,
+    };
+
+    const validatedFields = memberSchema.safeParse(validationTarget);
 
     if (!validatedFields.success) {
         return {
@@ -115,20 +269,25 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
             fieldErrors: validatedFields.error.flatten().fieldErrors as Record<string, string[]>
         };
     }
+    
     const data = validatedFields.data;
     const avatarUrl = formData.get("avatar_url") as string;
-    const groupIds = formData.getAll("groups") as string[];
+    const manualGroupIds = formData.getAll("groups") as string[];
+
+    const { data: team } = await supabase.from("teams").select("*").eq("id", teamId).single();
+    const fMonth = team?.fiscal_year_start_month || 4;
+    const fDay = team?.fiscal_year_start_day || 1;
+    const baseAge = team?.base_graduation_age || 12;
 
     let graduationYear: number | null = null;
-    if (data.gradeOffset !== undefined) {
-        const { data: team } = await supabase.from("teams").select("fiscal_year_start_month, fiscal_year_start_day").eq("id", teamId).single();
-        const fMonth = team?.fiscal_year_start_month || 4;
-        const fDay = team?.fiscal_year_start_day || 1;
-        graduationYear = calculateGraduationYear(data.gradeOffset, fMonth, fDay);
+
+    if (data.birthday && team?.category === 'school') {
+        graduationYear = calculateGraduationYearFromDob(data.birthday, baseAge, fMonth, fDay);
     }
 
     let retryCount = 0;
     let insertedId = null;
+    const finalBirthMonth: number = data.birthMonth ?? calculatedBirthMonth;
 
     while (retryCount < 3 && !insertedId) {
         const claimCode = Math.random().toString(36).substring(2, 8).toUpperCase();
@@ -136,10 +295,12 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
         const { data: inserted, error } = await supabase.from("members").insert({
             team_id: teamId,
             name: data.name,
-            birth_month: data.birthMonth,
+            birth_month: finalBirthMonth,
+            birthday: data.birthday || null,
             graduation_year: graduationYear,
             avatar_url: avatarUrl || null,
             claim_code: claimCode,
+            role: data.role || "general",
         }).select().single();
 
         if (!error && inserted) {
@@ -147,38 +308,53 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
         } else if (error && error.code === '23505') {
             retryCount++;
         } else {
-            return { error: "メンバー追加に失敗しました: " + (error?.message || "Unknown error") };
+            return { error: "メンバー追加に失敗しました: " + error?.message };
         }
     }
 
-    if (!insertedId) return { error: "コード生成エラー。再試行してください。" };
+    if (!insertedId) return { error: "コード生成エラー" };
 
-    if (groupIds.length > 0) await updateMemberGroups(supabase, insertedId, groupIds);
+    if (manualGroupIds.length > 0) {
+        await saveManualGroups(supabase, insertedId, manualGroupIds);
+    }
+    await ensureDefaultGroups(teamId);
+    await syncMemberGroups(teamId, insertedId);
+
     revalidatePath(`/teams/${teamId}/members`);
     return { success: true };
 }
 
+export const addMember = addMemberSimple;
+
+// メンバー更新
 export async function updateMember(formData: FormData): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { error: "Unauthorized" };
 
     const teamId = formData.get("teamId") as string;
-    if (!(await checkAdminRole(supabase, teamId, user.id))) return { error: "権限がありません" };
+    if (!(await requireAdminRole(supabase, teamId, user.id))) return { error: "権限がありません" };
 
     const id = formData.get("id") as string;
-    const gradeOffsetStr = formData.get("gradeOffset");
-    let gradeOffset = undefined;
-    if (gradeOffsetStr !== null && gradeOffsetStr !== "" && gradeOffsetStr !== "none") {
-        gradeOffset = parseInt(gradeOffsetStr as string);
+    const rawName = formData.get("name");
+    const rawBirthday = formData.get("birthday") as string;
+    const rawRole = formData.get("role") as string;
+
+    let calculatedBirthMonth = 4;
+    if (rawBirthday) {
+        const d = new Date(rawBirthday);
+        if (!isNaN(d.getTime())) calculatedBirthMonth = d.getMonth() + 1;
     }
 
-    const validatedFields = memberSchema.safeParse({
-        teamId: teamId,
-        name: formData.get("name"),
-        birthMonth: parseInt(formData.get("birthMonth") as string),
-        gradeOffset: gradeOffset,
-    });
+    const validationTarget = {
+        teamId,
+        name: rawName,
+        birthMonth: calculatedBirthMonth,
+        birthday: rawBirthday || undefined,
+        role: rawRole,
+    };
+
+    const validatedFields = memberSchema.safeParse(validationTarget);
 
     if (!validatedFields.success) {
         return {
@@ -188,47 +364,67 @@ export async function updateMember(formData: FormData): Promise<ActionResponse> 
     }
     const data = validatedFields.data;
     const avatarUrl = formData.get("avatar_url") as string;
-    const groupIds = formData.getAll("groups") as string[];
+    const manualGroupIds = formData.getAll("groups") as string[];
+
+    const { data: team } = await supabase.from("teams").select("*").eq("id", teamId).single();
+    const fMonth = team?.fiscal_year_start_month || 4;
+    const fDay = team?.fiscal_year_start_day || 1;
+    const baseAge = team?.base_graduation_age || 12;
 
     let graduationYear: number | null = null;
-    if (data.gradeOffset !== undefined) {
-        const { data: team } = await supabase.from("teams").select("fiscal_year_start_month, fiscal_year_start_day").eq("id", teamId).single();
-        const fMonth = team?.fiscal_year_start_month || 4;
-        const fDay = team?.fiscal_year_start_day || 1;
-        graduationYear = calculateGraduationYear(data.gradeOffset, fMonth, fDay);
+
+    if (data.birthday && team?.category === 'school') {
+        graduationYear = calculateGraduationYearFromDob(data.birthday, baseAge, fMonth, fDay);
     }
 
-    const { data: currentMember } = await supabase.from("members").select("avatar_url").eq("id", id).single();
-
-    if (currentMember?.avatar_url && currentMember.avatar_url !== avatarUrl) {
-        try {
-            const match = currentMember.avatar_url.match(/\/images\/(.+)$/);
-            const path = match ? match[1] : null;
-            if (path) await supabase.storage.from("images").remove([path]);
-        } catch (e) {
-            console.error("Old avatar cleanup failed:", e);
+    if (data.role) {
+        const supabaseAdmin = createAdminClient();
+        const { data: member } = await supabaseAdmin.from("members").select("family_id").eq("id", id).single();
+        if (member?.family_id) {
+            const { data: familyUsers } = await supabaseAdmin.from("family_users").select("user_id").eq("family_id", member.family_id);
+            if (familyUsers) {
+                for (const fu of familyUsers) {
+                    if (data.role === 'general') {
+                        await supabaseAdmin.from("team_admins").delete().eq("team_id", teamId).eq("user_id", fu.user_id);
+                    } else {
+                        await supabaseAdmin.from("team_admins").upsert({
+                            team_id: teamId,
+                            user_id: fu.user_id,
+                            role: data.role as any
+                        }, { onConflict: 'team_id, user_id' });
+                    }
+                }
+            }
         }
     }
 
+    const finalBirthMonth: number = data.birthMonth ?? calculatedBirthMonth;
+
     const { error } = await supabase.from("members").update({
         name: data.name,
-        birth_month: data.birthMonth,
+        birth_month: finalBirthMonth,
+        birthday: data.birthday || null,
         graduation_year: graduationYear,
-        avatar_url: avatarUrl || null
+        avatar_url: avatarUrl || null,
+        role: data.role || "general",
     }).eq("id", id);
 
     if (error) return { error: "更新に失敗しました" };
-    await updateMemberGroups(supabase, id, groupIds);
+
+    await saveManualGroups(supabase, id, manualGroupIds);
+    await ensureDefaultGroups(teamId);
+    await syncMemberGroups(teamId, id);
+
     revalidatePath(`/teams/${teamId}/members`);
     return { success: true };
 }
 
+// メンバー削除
 export async function deleteMember(memberId: string, teamId: string): Promise<ActionResponse> {
-    // 既存コードと同じだが型定義のため再掲
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { error: "Unauthorized" };
-    if (!(await checkAdminRole(supabase, teamId, user.id))) return { error: "権限がありません" };
+    if (!(await requireAdminRole(supabase, teamId, user.id))) return { error: "権限がありません" };
 
     const { data: member } = await supabase.from("members").select("avatar_url").eq("id", memberId).single();
     if (member?.avatar_url) {
@@ -248,22 +444,25 @@ export async function deleteMember(memberId: string, teamId: string): Promise<Ac
     return { success: true };
 }
 
+// アーカイブ復元
 export async function unarchiveMember(memberId: string, teamId: string): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { error: "Unauthorized" };
-    if (!(await checkAdminRole(supabase, teamId, user.id))) return { error: "権限がありません" };
+    if (!(await requireAdminRole(supabase, teamId, user.id))) return { error: "権限がありません" };
     const { error } = await supabase.from("members").update({ status: 'active' }).eq("id", memberId);
     if (error) return { error: "復元に失敗しました" };
     revalidatePath(`/teams/${teamId}/members`);
     return { success: true };
 }
 
+// 権限更新
 export async function updateUserRole(teamId: string, userId: string, newRole: string): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { error: "Unauthorized" };
-    if (!(await checkAdminRole(supabase, teamId, user.id))) return { error: "権限がありません" };
+    if (!(await requireAdminRole(supabase, teamId, user.id))) return { error: "権限がありません" };
+
     const { data: team } = await supabase.from("teams").select("owner_id").eq("id", teamId).single();
     if (team?.owner_id === userId) return { error: "オーナーの権限は変更できません" };
 
@@ -271,9 +470,153 @@ export async function updateUserRole(teamId: string, userId: string, newRole: st
         const { error } = await supabase.from("team_admins").delete().eq("team_id", teamId).eq("user_id", userId);
         if (error) return { error: "権限の削除に失敗しました" };
     } else {
-        const { error } = await supabase.from("team_admins").upsert({ team_id: teamId, user_id: userId, role: newRole as any }, { onConflict: 'team_id, user_id' });
+        const { error } = await supabase.from("team_admins").upsert({
+            team_id: teamId,
+            user_id: userId,
+            role: newRole as any
+        }, { onConflict: 'team_id, user_id' });
+
         if (error) return { error: "権限の更新に失敗しました" };
     }
     revalidatePath(`/teams/${teamId}/members`);
     return { success: true };
+}
+
+// アーカイブ候補取得
+export async function getArchivableMembers(teamId: string) {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return { error: "Unauthorized" };
+    if (!(await requireAdminRole(supabase, teamId, user.id))) return { error: "権限がありません" };
+
+    const { data: team } = await supabase.from("teams").select("fiscal_year_start_month, fiscal_year_start_day").eq("id", teamId).single();
+    if (!team) return { error: "チームが見つかりません" };
+
+    const fMonth = team.fiscal_year_start_month ?? 4;
+    const fDay = team.fiscal_year_start_day ?? 1;
+    const currentFY = getCurrentFiscalYear(fMonth, fDay);
+
+    const { data: members, error } = await supabase
+        .from("members")
+        .select("id, name, graduation_year, avatar_url")
+        .eq("team_id", teamId)
+        .eq("status", "active")
+        .lt("graduation_year", currentFY)
+        .order("graduation_year", { ascending: true });
+
+    if (error) return { error: error.message };
+
+    return { success: true, members: members || [] };
+}
+
+// 一括アーカイブ
+export async function bulkArchiveMembers(teamId: string, memberIds: string[]): Promise<ActionResponse> {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return { error: "Unauthorized" };
+    if (!(await requireAdminRole(supabase, teamId, user.id))) return { error: "権限がありません" };
+
+    if (memberIds.length === 0) return { success: true, count: 0 };
+
+    const { error, count } = await supabase
+        .from("members")
+        .update({ status: 'archived' })
+        .in("id", memberIds)
+        .eq("team_id", teamId);
+
+    if (error) return { error: "アーカイブに失敗しました" };
+
+    revalidatePath(`/teams/${teamId}/members`);
+    revalidatePath(`/teams/${teamId}/dashboard`);
+
+    return { success: true, count: count ?? memberIds.length };
+}
+
+// メンバー詳細（家族情報）取得
+export type FamilyDetails = {
+    self: { id: string; name: string; avatar_url: string | null; role?: string; email?: string | null; };
+    parents: { id: string; name: string; avatar_url: string | null; email: string | null; }[];
+    children: { id: string; name: string; avatar_url: string | null; graduation_year: number | null; }[];
+};
+
+export async function getMemberFamilyDetails(teamId: string, targetId: string, type: 'member' | 'user'): Promise<FamilyDetails | null> {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return null;
+
+    const { error } = await supabase.from("teams").select("id").eq("id", teamId).single();
+    if (error) return null;
+
+    const adminClient = createAdminClient();
+    let familyId: string | null = null;
+    const result: FamilyDetails = {
+        self: { id: targetId, name: "", avatar_url: null },
+        parents: [],
+        children: []
+    };
+
+    if (type === 'member') {
+        const { data: member } = await adminClient
+            .from("members")
+            .select("id, name, avatar_url, family_id")
+            .eq("id", targetId)
+            .single();
+
+        if (!member) return null;
+        result.self = { id: member.id, name: member.name, avatar_url: member.avatar_url, role: '選手' };
+        familyId = member.family_id;
+
+    } else {
+        const { data: profile } = await adminClient
+            .from("profiles")
+            .select("id, name, avatar_url, email")
+            .eq("id", targetId)
+            .single();
+
+        if (!profile) return null;
+        result.self = { id: profile.id, name: profile.name || "名称未設定", avatar_url: profile.avatar_url, email: profile.email, role: '保護者/スタッフ' };
+
+        const { data: fu } = await adminClient
+            .from("family_users")
+            .select("family_id")
+            .eq("user_id", targetId)
+            .single();
+        familyId = fu?.family_id || null;
+    }
+
+    if (familyId) {
+        const { data: parents } = await adminClient
+            .from("family_users")
+            .select("user_id, profiles(name, avatar_url, email)")
+            .eq("family_id", familyId);
+
+        if (parents) {
+            result.parents = parents.map((p: any) => {
+                const profile = Array.isArray(p.profiles) ? p.profiles[0] : p.profiles;
+                return {
+                    id: p.user_id,
+                    name: profile?.name || "名称未設定",
+                    avatar_url: profile?.avatar_url || null,
+                    email: profile?.email || null
+                };
+            }).filter((p: any) => p.id !== (type === 'user' ? targetId : ''));
+        }
+
+        const { data: children } = await adminClient
+            .from("members")
+            .select("id, name, avatar_url, graduation_year")
+            .eq("family_id", familyId)
+            .eq("team_id", teamId);
+
+        if (children) {
+            result.children = children.map(c => ({
+                id: c.id,
+                name: c.name,
+                avatar_url: c.avatar_url,
+                graduation_year: c.graduation_year
+            })).filter(c => c.id !== (type === 'member' ? targetId : ''));
+        }
+    }
+
+    return result;
 }

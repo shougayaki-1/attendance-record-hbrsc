@@ -10,6 +10,7 @@ import { format } from "date-fns";
 import { ja } from "date-fns/locale";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { ATTENDANCE_STATUS } from "@/lib/constants";
+import { MemberWithTeam, Event } from "@/types/app";
 
 export default async function FamilyPage() {
     const supabase = await createClient();
@@ -27,12 +28,21 @@ export default async function FamilyPage() {
     if (!familyUser) redirect("/");
 
     // 2. メンバー取得
-    const { data: members } = await supabase
+    const { data: rawMembers } = await supabase
         .from("members")
         .select("id, name, team_id, avatar_url, teams(name, category), graduation_year, birth_month")
         .eq("family_id", familyUser.family_id);
 
-    if (!members || members.length === 0) {
+    // 型安全なマッピング
+    const members: MemberWithTeam[] = (rawMembers || []).map((m: any) => {
+        const teamData = Array.isArray(m.teams) ? m.teams[0] : m.teams;
+        return {
+            ...m,
+            teams: teamData ? { name: teamData.name, category: teamData.category } : null
+        };
+    });
+
+    if (members.length === 0) {
         return (
             <div className="min-h-screen bg-gray-50 p-6 flex flex-col items-center">
                 <h1 className="text-2xl font-bold mb-4">My Family</h1>
@@ -46,7 +56,7 @@ export default async function FamilyPage() {
 
     // 3. イベントと出欠状況を取得
     const memberIds = members.map(m => m.id);
-    const teamIds = members.map(m => m.team_id);
+    const teamIds = Array.from(new Set(members.map(m => m.team_id)));
 
     const { data: events } = await supabase
         .from("events")
@@ -77,8 +87,6 @@ export default async function FamilyPage() {
                 </div>
 
                 {members.map((member) => {
-                    // 型ガード: teams結合部分の処理
-                    const teamName = Array.isArray(member.teams) ? member.teams[0]?.name : (member.teams as any)?.name;
                     const myEvents = events?.filter(e => e.team_id === member.team_id) || [];
 
                     return (
@@ -92,7 +100,7 @@ export default async function FamilyPage() {
                                     <div>
                                         <div className="font-bold text-lg text-slate-800 leading-none mb-1">{member.name}</div>
                                         <Badge variant="outline" className="bg-white text-xs font-normal text-slate-500 border-slate-200">
-                                            {teamName}
+                                            {member.teams?.name}
                                         </Badge>
                                     </div>
                                 </div>

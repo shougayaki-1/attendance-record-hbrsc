@@ -1,12 +1,13 @@
-import { type NextRequest, NextResponse } from "next/server";
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
+import { NextResponse, type NextRequest } from "next/server";
+import { Database } from "@/types/supabase";
 
-export async function middleware(request: NextRequest) {
+export async function updateSession(request: NextRequest) {
   let supabaseResponse = NextResponse.next({
     request,
   });
 
-  const supabase = createServerClient(
+  const supabase = createServerClient<Database>(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
@@ -14,7 +15,6 @@ export async function middleware(request: NextRequest) {
         getAll() {
           return request.cookies.getAll();
         },
-        // ★修正: 引数に型定義を追加
         setAll(cookiesToSet: { name: string; value: string; options: CookieOptions }[]) {
           cookiesToSet.forEach(({ name, value, options }) =>
             request.cookies.set(name, value)
@@ -30,23 +30,29 @@ export async function middleware(request: NextRequest) {
     }
   );
 
+  // ユーザー情報の取得（セッション更新）
   const { data: { user } } = await supabase.auth.getUser();
 
   const url = request.nextUrl.clone();
   const path = url.pathname;
 
+  // 公開ルート設定
   const publicRoutes = ["/login", "/auth/callback", "/reset-password", "/terms", "/privacy"];
   const isPublicRoute = publicRoutes.some(route => path.startsWith(route));
 
+  // 除外ルート設定
   const isInviteRoute = path.startsWith("/invite/");
   const isApiRoute = path.startsWith("/api/");
+  const isStaticAsset = path.match(/\.(svg|png|jpg|jpeg|gif|webp|ico)$/);
 
-  if (!user && !isPublicRoute && !isInviteRoute && !isApiRoute) {
+  // 未ログインユーザーのリダイレクト処理
+  if (!user && !isPublicRoute && !isInviteRoute && !isApiRoute && !isStaticAsset) {
     url.pathname = "/login";
     url.searchParams.set("next", path);
     return NextResponse.redirect(url);
   }
 
+  // ログイン済みユーザーのリダイレクト処理
   if (user && path === "/login") {
     url.pathname = "/";
     return NextResponse.redirect(url);
@@ -54,9 +60,3 @@ export async function middleware(request: NextRequest) {
 
   return supabaseResponse;
 }
-
-export const config = {
-  matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|sw.js|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
-  ],
-};

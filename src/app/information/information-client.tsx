@@ -8,10 +8,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CalendarDays, List, Bell } from "lucide-react";
 import { AnnouncementCard } from "@/components/announcement-card";
-import { AnnouncementWithTeam } from "@/types/app"; // ★追加
+import { AnnouncementWithTeam } from "@/types/app";
 
 type Props = {
-  announcements: AnnouncementWithTeam[]; // ★型修正
+  announcements: AnnouncementWithTeam[];
   teams: { id: string; name: string }[];
   currentUserId: string;
 };
@@ -35,7 +35,8 @@ export function InformationClient({ announcements, teams, currentUserId }: Props
 
   return (
     <div className="space-y-6 pb-20">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-4 rounded-2xl border border-slate-100 shadow-soft sticky top-0 z-10 w-full">
+      {/* ★修正: flex-wrapを追加 */}
+      <div className="flex flex-wrap justify-between items-center gap-4 bg-white p-4 rounded-2xl border border-slate-100 shadow-soft sticky top-0 z-10 w-full">
         <div className="w-full sm:w-[200px]">
           <Select value={filterTeamId} onValueChange={setFilterTeamId}>
             <SelectTrigger className="rounded-xl border-slate-200 w-full"><SelectValue placeholder="全てのチーム" /></SelectTrigger>

@@ -4,6 +4,7 @@ import { PaginationControls } from "@/components/ui/pagination-controls";
 import { redirect } from "next/navigation";
 import { Role, hasRole } from "@/lib/permissions";
 import { ROLES } from "@/lib/constants";
+import { EventWithTeam } from "@/types/app"; // ★追加
 
 export default async function TeamSchedulePage({
     params,
@@ -67,12 +68,18 @@ export default async function TeamSchedulePage({
     const now = new Date();
     const isManager = hasRole(role, 'manager');
 
-    // 型定義に合わせるための整形（EventsClientは厳密な型を要求するため）
-    const formatEvents = (eventList: any[]) => eventList.map(e => ({
-        ...e,
-        teams: Array.isArray(e.teams) ? e.teams[0] : e.teams, // 配列/単体の揺らぎ吸収
-        attendances: e.attendances || []
-    }));
+    // ★修正: 型変換関数。Supabaseの戻り値をアプリ内型にマップする。
+    const formatEvents = (eventList: typeof rawEvents): EventWithTeam[] => {
+        return eventList.map(e => {
+            const teamData = Array.isArray(e.teams) ? e.teams[0] : e.teams;
+
+            return {
+                ...e,
+                teams: teamData ? { name: teamData.name, logo_url: teamData.logo_url } : null,
+                attendances: e.attendances || []
+            };
+        });
+    };
 
     const events = formatEvents(rawEvents).filter(e => {
         if (isManager) return true;
@@ -80,7 +87,7 @@ export default async function TeamSchedulePage({
         return true;
     });
 
-    const calendarEvents = rawCalendarEvents.filter((e: any) => {
+    const calendarEvents = rawCalendarEvents.filter((e) => {
         if (isManager) return true;
         if (e.scheduled_at && new Date(e.scheduled_at) > now) return false;
         return true;
@@ -89,8 +96,8 @@ export default async function TeamSchedulePage({
     return (
         <div className="space-y-6">
             <EventsClient
-                events={events as any} // 型定義が複雑なため一時的にキャスト（基本構造は一致）
-                calendarEvents={calendarEvents as any}
+                events={events} // 型一致により as any 不要
+                calendarEvents={calendarEvents}
                 teams={[]} // チームコンテキスト内なので空でOK
                 isTeamContext={true}
             />

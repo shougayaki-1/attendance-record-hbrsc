@@ -16,13 +16,14 @@ import { GlobalData } from "@/types/app";
 
 type Props = {
     teams: GlobalData['teams'];
+    groups: GlobalData['groups']; // ★追加
     eventTemplates: GlobalData['eventTemplates'];
     locationTemplates: GlobalData['locationTemplates'];
     descTemplates: GlobalData['descTemplates'];
     announcementTemplates: GlobalData['announcementTemplates'];
 };
 
-export function MobileCreateFab({ teams, eventTemplates, locationTemplates, descTemplates, announcementTemplates }: Props) {
+export function MobileCreateFab({ teams, groups, eventTemplates, locationTemplates, descTemplates, announcementTemplates }: Props) {
     const [openEvent, setOpenEvent] = useState(false);
     const [openInfo, setOpenInfo] = useState(false);
 
@@ -61,6 +62,7 @@ export function MobileCreateFab({ teams, eventTemplates, locationTemplates, desc
                     <div className="p-6">
                         <CreateEventForm
                             teams={teams}
+                            groups={groups} // ★追加
                             eventTemplates={eventTemplates}
                             locationTemplates={locationTemplates}
                             descTemplates={descTemplates}
@@ -77,7 +79,11 @@ export function MobileCreateFab({ teams, eventTemplates, locationTemplates, desc
                             チームメンバーへのお知らせを作成・配信します。
                         </DialogDescription>
                     </DialogHeader>
-                    <CreateInfoForm teams={teams} announcementTemplates={announcementTemplates} />
+                    <CreateInfoForm
+                        teams={teams}
+                        groups={groups} // ★追加
+                        announcementTemplates={announcementTemplates}
+                    />
                 </DialogContent>
             </Dialog>
         </>

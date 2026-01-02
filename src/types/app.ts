@@ -4,40 +4,49 @@ import { Database } from "@/types/supabase";
 export type Team = Database['public']['Tables']['teams']['Row'];
 export type Event = Database['public']['Tables']['events']['Row'];
 export type Announcement = Database['public']['Tables']['announcements']['Row'];
-export type Member = Database['public']['Tables']['members']['Row'];
+export type Member = Database['public']['Tables']['members']['Row'] & {
+    birthday?: string | null; // 追加
+};
 export type Attendance = Database['public']['Tables']['attendances']['Row'];
+export type Group = Database['public']['Tables']['groups']['Row'];
+
 export type EventTemplate = Database['public']['Tables']['event_templates']['Row'];
 export type LocationTemplate = Database['public']['Tables']['location_templates']['Row'];
 export type DescriptionTemplate = Database['public']['Tables']['description_templates']['Row'];
 export type AnnouncementTemplate = Database['public']['Tables']['announcement_templates']['Row'];
 
-// 拡張型（JOINデータ付き）
+export type AnyTemplate = EventTemplate | LocationTemplate | DescriptionTemplate | AnnouncementTemplate;
 
-// イベント一覧表示用
+// 拡張型
 export type EventWithTeam = Event & {
     teams: Pick<Team, 'name' | 'logo_url'> | null;
     attendances: Pick<Attendance, 'status'>[];
 };
 
-// 統計用イベント
 export type EventForStats = Pick<Event, 'id' | 'title' | 'start_at' | 'event_type'> & {
     attendances: Pick<Attendance, 'status' | 'member_id'>[];
 };
 
-// お知らせ一覧表示用
 export type AnnouncementWithTeam = Announcement & {
     teams: Pick<Team, 'name' | 'logo_url'> | null;
     announcement_reads: { user_id: string }[];
 };
 
-// メンバー詳細（チーム情報付き）
 export type MemberWithTeam = Member & {
     teams: Pick<Team, 'name' | 'category'> | null;
 };
 
-// グローバルデータ（サイドバーなどで使用）
+// ★修正: グループ情報と統合された権限情報を持つメンバー型
+export type UnifiedMember = Member & {
+    group_ids: string[];
+    // 表示用に追加情報
+    is_owner?: boolean;
+    email?: string | null;
+};
+
 export type GlobalData = {
     teams: Pick<Team, 'id' | 'name' | 'logo_url' | 'event_type_config' | 'grade_config' | 'fiscal_year_start_month' | 'fiscal_year_start_day' | 'category'>[];
+    groups: Group[];
     eventTemplates: EventTemplate[];
     locationTemplates: LocationTemplate[];
     descTemplates: DescriptionTemplate[];

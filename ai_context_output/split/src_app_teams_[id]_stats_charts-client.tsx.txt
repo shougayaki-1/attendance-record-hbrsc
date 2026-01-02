@@ -10,16 +10,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { format } from "date-fns";
 import { getGradeLabel } from "@/lib/grade-logic";
 import { Filter, TrendingUp, Users, PieChart as PieIcon } from "lucide-react";
-import { Event, Member } from "@/types/app";
-
-// イベントと出欠情報を結合した型
-type ExtendedEvent = Event & {
-    attendances: { status: string; member_id: string }[];
-};
+import { EventForStats, Member } from "@/types/app"; // ★追加
 
 type Props = {
     category: "school" | "general";
-    events: ExtendedEvent[];
+    events: EventForStats[]; // ★型修正
     members: Member[];
 };
 

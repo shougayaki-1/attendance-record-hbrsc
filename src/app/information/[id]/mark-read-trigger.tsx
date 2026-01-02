@@ -1,21 +1,21 @@
 "use client";
 
 import { useEffect } from "react";
-import { useRouter } from "next/navigation"; // ★追加
+import { useRouter } from "next/navigation";
 import { markAsRead } from "@/actions/announcement-actions";
 
 export function MarkReadTrigger({ id }: { id: string }) {
   const router = useRouter();
 
   useEffect(() => {
-    // 非同期即時実行関数
+    // ページが開かれたら即座に実行
     const doMark = async () => {
       await markAsRead(id);
-      router.refresh(); // ★重要: サーバーコンポーネントを再取得させる
+      router.refresh(); // 画面を更新してNEWを消す
     };
 
     doMark();
   }, [id, router]);
 
-  return null;
+  return null; // 画面には何も表示しない
 }

@@ -1,10 +1,9 @@
 import { createClient } from "@supabase/supabase-js";
-// Database型のインポートは削除または未使用でも可ですが、型参照用に残してもOK
 import { Database } from "@/types/supabase";
 
-// 型推論エラーを回避するため、ここではジェネリクス <Database> を外して初期化します
-// これにより戻り値が any 扱いとなり、ビルドエラーが解消されます
-const supabaseAdmin = createClient(
+// 型定義付きのクライアントを作成
+// 注意: Route Handler内での admin クライアント作成
+const supabaseAdmin = createClient<Database>(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.SUPABASE_SERVICE_ROLE_KEY!
 );
@@ -34,20 +33,20 @@ export async function GET(
     let familyTeamIds: string[] = [];
     if (familyUser) {
         const { data: members } = await supabaseAdmin.from("members").select("team_id").eq("family_id", familyUser.family_id);
-        familyTeamIds = members?.map((m: any) => m.team_id) || [];
+        familyTeamIds = members?.map((m) => m.team_id) || [];
     }
 
     // 表示対象となる全チームID
     const allTeamIds = Array.from(new Set([
-        ...(adminRoles?.map((a: any) => a.team_id) || []),
-        ...(owned?.map((t: any) => t.id) || []),
+        ...(adminRoles?.map((a) => a.team_id) || []),
+        ...(owned?.map((t) => t.id) || []),
         ...familyTeamIds
     ]));
 
     // 管理権限があるチームID（予約投稿を表示するため）
     const manageableTeamIds = new Set([
-        ...(owned?.map((t: any) => t.id) || []),
-        ...(adminRoles?.filter((r: any) => ['admin', 'manager', 'owner'].includes(r.role)).map((r: any) => r.team_id) || [])
+        ...(owned?.map((t) => t.id) || []),
+        ...(adminRoles?.filter((r) => ['admin', 'manager', 'owner'].includes(r.role)).map((r) => r.team_id) || [])
     ]);
 
     if (allTeamIds.length === 0) {
@@ -71,9 +70,13 @@ export async function GET(
 
     if (!events) return new Response("No Events", { status: 200 });
 
-    // 4. メモリ上でフィルタリング (予約投稿のセキュリティ対策)
+    // 4. メモリ上でフィルタリング
     const now = new Date();
-    const visibleEvents = events.filter((event: any) => {
+
+    // 型定義: Supabaseの戻り値型を利用
+    type EventRow = typeof events[number];
+
+    const visibleEvents = events.filter((event: EventRow) => {
         // 管理権限があるチームのイベントなら、無条件で表示
         if (manageableTeamIds.has(event.team_id)) return true;
 
@@ -103,9 +106,10 @@ export async function GET(
         `X-WR-CALNAME:Attendance - 全チーム予定`,
     ];
 
-    visibleEvents.forEach((event: any) => {
-        // event.teams は結合されているため、型アサーションでアクセス
-        const teamName = Array.isArray(event.teams) ? event.teams[0]?.name : (event.teams as any)?.name;
+    visibleEvents.forEach((event) => {
+        // teams は結合されているため、配列か単体かを確認して安全にアクセス
+        const teamData = Array.isArray(event.teams) ? event.teams[0] : event.teams;
+        const teamName = teamData?.name || 'Team';
 
         const start = formatICSDate(event.start_at);
         const end = event.end_at
@@ -117,7 +121,7 @@ export async function GET(
         icsLines.push(`DTSTAMP:${nowICS}`);
         icsLines.push(`DTSTART:${start}`);
         icsLines.push(`DTEND:${end}`);
-        icsLines.push(`SUMMARY:[${teamName || 'Team'}] ${event.title}`);
+        icsLines.push(`SUMMARY:[${teamName}] ${event.title}`);
 
         if (event.location) {
             icsLines.push(`LOCATION:${event.location.replace(/,/g, "\\,")}`);
