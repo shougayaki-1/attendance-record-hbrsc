@@ -9,13 +9,13 @@ import { AnnouncementCard } from "@/components/announcement-card";
 import { AttendanceToggle } from "@/app/family/attendance-toggle";
 import { formatJst } from "@/lib/date-utils";
 import { EventWithTeam, AnnouncementWithTeam } from "@/types/app";
+import { ClaimMemberDialog } from "@/app/family/claim-dialog"; // ★追加
 
 export default async function OverviewPage() {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect("/login");
 
-  // 直列実行に変更して型推論を安定させる
   const { data: adminRoles } = await supabase.from("team_admins").select("team_id, role").eq("user_id", user.id);
   const { data: familyUser } = await supabase.from("family_users").select("family_id").eq("user_id", user.id).single();
   const { data: ownedTeams } = await supabase.from("teams").select("id").eq("owner_id", user.id);
@@ -32,12 +32,10 @@ export default async function OverviewPage() {
     ...(ownedTeams?.map(t => t.id) || [])
   ]));
 
-  // ★修正: チーム未所属の場合はOnboardingへリダイレクト
   if (allTeamIds.length === 0) {
     redirect("/onboarding");
   }
 
-  // 管理権限を持つチームIDを特定（予約投稿の表示可否判定用）
   const manageableTeamIds = new Set([
     ...(ownedTeams?.map((t) => t.id) || []),
     ...(adminRoles?.filter((r) => ['admin', 'manager', 'owner'].includes(r.role)).map((r) => r.team_id) || [])
@@ -45,7 +43,6 @@ export default async function OverviewPage() {
 
   const now = new Date();
 
-  // イベントとお知らせも個別に取得
   const eventsRes = await supabase
     .from("events")
     .select("*, teams(name), attendances(status)")
@@ -61,7 +58,6 @@ export default async function OverviewPage() {
     .order("created_at", { ascending: false })
     .limit(10);
 
-  // 型変換とフィルタリング
   const events: EventWithTeam[] = (eventsRes.data || [])
     .map(e => {
       const team = Array.isArray(e.teams) ? e.teams[0] : e.teams;
@@ -72,9 +68,7 @@ export default async function OverviewPage() {
       };
     })
     .filter(e => {
-      // 管理権限があれば全て表示
       if (manageableTeamIds.has(e.team_id)) return true;
-      // 予約日時が未来なら非表示
       if (e.scheduled_at && new Date(e.scheduled_at) > now) return false;
       return true;
     })
@@ -90,19 +84,15 @@ export default async function OverviewPage() {
       };
     })
     .filter(a => {
-      // ★追加: 既読済みなら非表示
       const isRead = a.announcement_reads.some(r => r.user_id === user.id);
       if (isRead) return false;
 
-      // 管理権限があれば全て表示
       if (manageableTeamIds.has(a.team_id)) return true;
-      // 予約日時が未来なら非表示
       if (a.scheduled_at && new Date(a.scheduled_at) > now) return false;
       return true;
     })
     .slice(0, 5);
 
-  // 表示するイベントに関連する、自分の子供の出欠情報を取得
   const eventIds = events.map(e => e.id);
   const familyMemberIds = familyMembers.map(m => m.id);
 
@@ -118,7 +108,12 @@ export default async function OverviewPage() {
 
   return (
     <div className="max-w-6xl mx-auto space-y-8 pb-24 p-4 md:p-8">
-      <h1 className="text-3xl font-extrabold text-slate-800">Overview</h1>
+      <div className="flex justify-between items-center">
+        <h1 className="text-3xl font-extrabold text-slate-800">Overview</h1>
+        {/* ★追加: 子供連携ボタン */}
+        <ClaimMemberDialog />
+      </div>
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
         <section className="space-y-4">
           <div className="flex items-center justify-between">

@@ -21,7 +21,7 @@ import { useRouter } from "next/navigation";
 import { FormError } from "@/components/ui/form-error";
 import { GlobalData } from "@/types/app";
 import { TEAM_CATEGORY } from "@/lib/constants";
-import { GroupTreeSelect } from "@/components/group-tree-select"; // ★追加
+import { GroupTreeSelect } from "@/components/group-tree-select";
 
 type GradeOption = { offset: number; label: string; };
 
@@ -31,9 +31,10 @@ type Props = {
     eventTemplates: GlobalData['eventTemplates'];
     locationTemplates: GlobalData['locationTemplates'];
     descTemplates: GlobalData['descTemplates'];
+    onSuccess?: () => void; // ★追加
 };
 
-export function CreateEventForm({ teams, groups, eventTemplates = [], locationTemplates = [], descTemplates = [] }: Props) {
+export function CreateEventForm({ teams, groups, eventTemplates = [], locationTemplates = [], descTemplates = [], onSuccess }: Props) {
     const router = useRouter();
     const [isRecurring, setIsRecurring] = useState(false);
     const [selectedTeamId, setSelectedTeamId] = useState<string>(teams[0]?.id || "");
@@ -41,7 +42,6 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
     const [isSubmitting, setIsSubmitting] = useState(false);
 
     const [targetType, setTargetType] = useState<"all" | "select">("all");
-    // ★追加: グループ選択状態
     const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
 
     const [errors, setErrors] = useState<Record<string, string[]>>({});
@@ -60,7 +60,6 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
         title: "", eventType: eventTypes[0] || "練習", startTime: "09:00", endTime: "", location: "", locationUrl: "", description: "", scheduledAt: ""
     });
 
-    // チーム変更時にグループ選択をリセット
     useEffect(() => {
         setSelectedGroupIds([]);
         if (currentTeam?.event_type_config && currentTeam.event_type_config.length > 0) {
@@ -137,8 +136,7 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
             fd.delete("targetGradYears");
             fd.delete("targetGroupIds");
         } else {
-            // ★追加: 選択されたグループIDをFormDataに追加
-            fd.delete("targetGroupIds"); //念のため
+            fd.delete("targetGroupIds");
             selectedGroupIds.forEach(id => fd.append("targetGroupIds", id));
         }
 
@@ -170,9 +168,15 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
             setIsSubmitting(false);
         } else {
             toast.success(res.count ? `${res.count}件の予定を作成しました` : "作成しました");
-            if (res.id) router.push(`/events/${res.id}`);
-            else router.push("/events");
-            router.refresh();
+            // ★修正: 成功時のコールバック実行
+            if (onSuccess) {
+                onSuccess();
+            } else {
+                if (res.id) router.push(`/events/${res.id}`);
+                else router.push("/events");
+                router.refresh();
+            }
+            setIsSubmitting(false);
         }
     };
 
@@ -201,7 +205,6 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
                 </Select>
             </div>
 
-            {/* ... (テンプレート選択等は変更なしのため省略、CreateEventForm全文を正しく反映) ... */}
             {!isRecurring && myEventTemplates.length > 0 && (
                 <div className="bg-slate-50 p-3 rounded-xl border border-dashed border-slate-300 flex items-center gap-2">
                     <Copy className="h-4 w-4 text-primary" />
@@ -366,7 +369,6 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
 
                 {targetType === "select" && (
                     <div className="p-4 bg-slate-50 rounded-xl border space-y-4 animate-in slide-in-from-top-2 fade-in">
-                        {/* 学年選択 (学校の場合のみ) */}
                         {currentTeam?.category === TEAM_CATEGORY.SCHOOL && (
                             <div className="space-y-2">
                                 <Label className="text-xs font-bold text-slate-500">学年</Label>
@@ -381,7 +383,6 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
                             </div>
                         )}
 
-                        {/* グループ選択 (ツリー形式に修正) */}
                         {currentGroups.length > 0 && (
                             <div className="space-y-2">
                                 <Label className="text-xs font-bold text-slate-500">グループ</Label>

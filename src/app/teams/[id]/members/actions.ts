@@ -8,6 +8,7 @@ import { calculateGraduationYearFromDob, getCurrentFiscalYear } from "@/lib/grad
 import { memberSchema, groupSchema } from "@/lib/schemas";
 import { requireAdminRole } from "@/lib/auth-check";
 import { Database } from "@/types/supabase";
+import { z } from "zod"; // 追加
 
 export type ActionResponse = {
     success?: boolean;
@@ -49,10 +50,9 @@ export async function upsertGroup(formData: FormData): Promise<ActionResponse> {
     }
     const data = validated.data;
 
-    // 簡易権限チェック
     const { count } = await supabase.from("team_admins").select("*", { count: 'exact', head: true }).eq("team_id", data.teamId).eq("user_id", user.id).in("role", ["owner", "admin"]);
     const { count: ownerCount } = await supabase.from("teams").select("*", { count: 'exact', head: true }).eq("id", data.teamId).eq("owner_id", user.id);
-    
+
     if (!count && !ownerCount) return { error: "権限がありません" };
 
     const id = formData.get("id") as string;
@@ -84,11 +84,7 @@ export async function deleteGroup(id: string, teamId: string): Promise<ActionRes
     return { success: true };
 }
 
-// ----------------------------------------------------------------------
-// ★ グループ自動同期ロジック (Admin権限で実行)
-// ----------------------------------------------------------------------
-
-// デフォルトグループの存在確認・作成
+// --- グループ自動同期ロジック ---
 export async function ensureDefaultGroups(teamId: string) {
     const supabase = createAdminClient();
     const { data: groups } = await supabase.from("groups").select("name").eq("team_id", teamId);
@@ -103,11 +99,9 @@ export async function ensureDefaultGroups(teamId: string) {
     }
 }
 
-// 単一メンバーのグループ同期
 export async function syncMemberGroups(teamId: string, memberId: string) {
     const supabase = createAdminClient();
 
-    // 1. データ取得
     const [memberRes, groupsRes, currentGroupsRes, teamRes] = await Promise.all([
         supabase.from("members").select("role, graduation_year, birthday").eq("id", memberId).single(),
         supabase.from("groups").select("*").eq("team_id", teamId),
@@ -121,7 +115,6 @@ export async function syncMemberGroups(teamId: string, memberId: string) {
     const allGroups = groupsRes.data;
     const currentGroupIds = new Set(currentGroupsRes.data?.map((g) => g.group_id) || []);
 
-    // 2. 自動管理対象グループを特定
     const autoRoleGroups = new Set<string>();
     const autoGradeGroups = new Set<string>();
 
@@ -142,7 +135,6 @@ export async function syncMemberGroups(teamId: string, memberId: string) {
         }
     });
 
-    // 3. 手動設定分のみ維持
     const nextGroupIds = new Set<string>();
     currentGroupIds.forEach(id => {
         if (!autoRoleGroups.has(id) && !autoGradeGroups.has(id)) {
@@ -150,7 +142,6 @@ export async function syncMemberGroups(teamId: string, memberId: string) {
         }
     });
 
-    // 4. Roleに基づく自動追加
     const role = member.role || "general";
     if (role === "general") {
         if (playerGroupId) nextGroupIds.add(playerGroupId);
@@ -158,7 +149,6 @@ export async function syncMemberGroups(teamId: string, memberId: string) {
         if (staffGroupId) nextGroupIds.add(staffGroupId);
     }
 
-    // 5. 学年に基づく自動追加
     if (member.graduation_year) {
         const fMonth = teamRes.data.fiscal_year_start_month || 4;
         const fDay = teamRes.data.fiscal_year_start_day || 1;
@@ -172,7 +162,6 @@ export async function syncMemberGroups(teamId: string, memberId: string) {
         });
     }
 
-    // 6. 親子関係の解決
     const resolveParents = (groupId: string) => {
         const group = allGroups.find((g) => g.id === groupId);
         if (group && group.parent_group_id) {
@@ -184,7 +173,6 @@ export async function syncMemberGroups(teamId: string, memberId: string) {
     };
     Array.from(nextGroupIds).forEach(id => resolveParents(id));
 
-    // 7. DB更新
     await supabase.from("group_members").delete().eq("member_id", memberId);
 
     if (nextGroupIds.size > 0) {
@@ -196,7 +184,6 @@ export async function syncMemberGroups(teamId: string, memberId: string) {
     }
 }
 
-// チーム全員のグループ同期（修復用）
 export async function syncAllTeamMembersGroups(teamId: string): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -205,7 +192,7 @@ export async function syncAllTeamMembersGroups(teamId: string): Promise<ActionRe
 
     try {
         await ensureDefaultGroups(teamId);
-        
+
         const { data: members } = await supabase.from("members").select("id").eq("team_id", teamId);
         if (!members) return { success: true, count: 0 };
 
@@ -221,7 +208,6 @@ export async function syncAllTeamMembersGroups(teamId: string): Promise<ActionRe
     }
 }
 
-// 内部利用: 手動選択されたグループを保存する
 async function saveManualGroups(supabase: any, memberId: string, groupIds: string[]) {
     await supabase.from("group_members").delete().eq("member_id", memberId);
     if (groupIds.length > 0) {
@@ -230,9 +216,7 @@ async function saveManualGroups(supabase: any, memberId: string, groupIds: strin
     }
 }
 
-// ----------------------------------------------------------------------
-
-// メンバー追加
+// --- メンバー追加 ---
 export async function addMemberSimple(formData: FormData): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -244,7 +228,8 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
     const rawName = formData.get("name");
     const rawBirthday = formData.get("birthday") as string;
     const rawRole = formData.get("role") as string;
-    
+    const email = formData.get("email") as string; // ★追加: メールアドレス取得
+
     let calculatedBirthMonth = 4;
     if (rawBirthday) {
         const d = new Date(rawBirthday);
@@ -261,6 +246,17 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
         role: rawRole,
     };
 
+    // メールアドレスの簡易バリデーション
+    if (email) {
+        const emailResult = z.string().email().safeParse(email);
+        if (!emailResult.success) {
+            return {
+                error: "メールアドレスの形式が正しくありません",
+                fieldErrors: { email: ["有効なメールアドレスを入力してください"] }
+            };
+        }
+    }
+
     const validatedFields = memberSchema.safeParse(validationTarget);
 
     if (!validatedFields.success) {
@@ -269,7 +265,7 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
             fieldErrors: validatedFields.error.flatten().fieldErrors as Record<string, string[]>
         };
     }
-    
+
     const data = validatedFields.data;
     const avatarUrl = formData.get("avatar_url") as string;
     const manualGroupIds = formData.getAll("groups") as string[];
@@ -286,9 +282,10 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
     }
 
     let retryCount = 0;
-    let insertedId = null;
+    let insertedId: string | null = null;
     const finalBirthMonth: number = data.birthMonth ?? calculatedBirthMonth;
 
+    // トランザクション的に処理したいが、Supabase Clientでは限界があるので順次実行
     while (retryCount < 3 && !insertedId) {
         const claimCode = Math.random().toString(36).substring(2, 8).toUpperCase();
 
@@ -319,6 +316,33 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
     }
     await ensureDefaultGroups(teamId);
     await syncMemberGroups(teamId, insertedId);
+
+    // ★追加: 招待メールの作成処理
+    if (email && insertedId) {
+        try {
+            const token = crypto.randomUUID();
+            const code = Math.random().toString(36).substring(2, 8).toUpperCase();
+            const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(); // 7日間
+
+            const { error: inviteError } = await supabase.from("member_invitations").insert({
+                token,
+                team_id: teamId,
+                target_member_ids: [insertedId],
+                role: data.role || "general",
+                created_by: user.id,
+                expires_at: expiresAt,
+                email: email,
+                code: code
+            });
+
+            if (inviteError) {
+                console.error("Invitation creation error:", inviteError);
+                // メンバー作成自体は成功しているので、エラーとしては返さずログのみ（またはWarningとして返す）
+            }
+        } catch (e) {
+            console.error("Invite Exception:", e);
+        }
+    }
 
     revalidatePath(`/teams/${teamId}/members`);
     return { success: true };

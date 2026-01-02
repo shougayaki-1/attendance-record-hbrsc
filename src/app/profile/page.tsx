@@ -8,23 +8,21 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
-import { User, LogOut, ArrowLeft, Sun, Calendar, Copy, Check, Lock, RefreshCw, Bell } from "lucide-react";
+import { User, LogOut, ArrowLeft, Calendar, Copy, Check, Lock, RefreshCw, Bell, AlertCircle } from "lucide-react";
 import { toast } from "sonner";
-import { useTheme } from "next-themes";
 import { cn } from "@/lib/utils";
 import { ImageUpload } from "@/components/ui/image-upload";
 import { updateEmail, updatePassword, updateProfile } from "@/actions/auth-actions";
 import { regenerateCalendarToken } from "@/actions/user-actions";
 import { FormError } from "@/components/ui/form-error";
 import { LoadingScreen } from "@/components/ui/loading-screen";
-// ★追加: PushNotificationManagerをインポート
 import { PushNotificationManager } from "@/components/push-notification-manager";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 
 export default function ProfilePage() {
     const router = useRouter();
     const supabase = createClient();
 
-    // ... (既存のstate定義などはそのまま) ...
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [isCopied, setIsCopied] = useState(false);
@@ -35,6 +33,7 @@ export default function ProfilePage() {
     const [avatarUrl, setAvatarUrl] = useState("");
     const [currentAvatarUrl, setCurrentAvatarUrl] = useState("");
     const [calendarToken, setCalendarToken] = useState("");
+    const [provider, setProvider] = useState<string>("email"); // ログインプロバイダ
 
     const [newEmail, setNewEmail] = useState("");
     const [newPassword, setNewPassword] = useState("");
@@ -56,6 +55,7 @@ export default function ProfilePage() {
                 return;
             }
             setEmail(user.email || "");
+            setProvider(user.app_metadata.provider || "email");
 
             const { data: profile } = await supabase
                 .from("profiles")
@@ -67,7 +67,7 @@ export default function ProfilePage() {
                 setName(profile.name || "");
                 setAvatarUrl(profile.avatar_url || "");
                 setCurrentAvatarUrl(profile.avatar_url || "");
-                setCalendarToken(profile.calendar_token || ""); // トークンがなければ空でOK（生成ボタンで生成）
+                setCalendarToken(profile.calendar_token || "");
             }
         } catch (error) {
             console.error(error);
@@ -76,7 +76,6 @@ export default function ProfilePage() {
         }
     };
 
-    // ... (各種ハンドラ関数: handleCopyCalendarUrl, handleRegenerateToken, handleUpdateProfile, handleUpdateSecurity はそのまま維持) ...
     const handleCopyCalendarUrl = () => {
         if (!calendarToken) return toast.error("トークンがありません。再発行してください。");
         const url = `${window.location.origin}/api/calendar/${calendarToken}`;
@@ -133,7 +132,7 @@ export default function ProfilePage() {
                     if (res.error) toast.error("メール変更エラー: " + res.error);
                     hasError = true;
                 } else {
-                    toast.success("確認メールを送信しました。");
+                    toast.success("確認メールを送信しました。リンクをクリックして完了してください。");
                 }
             }
             if (newPassword) {
@@ -160,6 +159,8 @@ export default function ProfilePage() {
     };
 
     if (loading) return <LoadingScreen />;
+
+    const isEmailProvider = provider === "email";
 
     return (
         <div className="max-w-2xl mx-auto p-4 md:p-8 space-y-6 pb-24 text-left">
@@ -190,6 +191,11 @@ export default function ProfilePage() {
                     <div className="grid gap-2">
                         <Label>現在のメールアドレス</Label>
                         <Input value={email} disabled className="rounded-xl h-11 bg-slate-50" />
+                        {!isEmailProvider && (
+                            <p className="text-xs text-slate-400">
+                                {provider} アカウントでログイン中
+                            </p>
+                        )}
                     </div>
                 </CardContent>
                 <CardFooter className="bg-slate-50/50 justify-end rounded-b-2xl p-4">
@@ -199,7 +205,6 @@ export default function ProfilePage() {
                 </CardFooter>
             </Card>
 
-            {/* ★追加: 通知設定カード */}
             <Card className="border-0 shadow-soft rounded-2xl">
                 <CardHeader>
                     <CardTitle className="text-lg flex items-center gap-2"><Bell className="h-5 w-5 text-primary" /> 通知設定</CardTitle>
@@ -216,22 +221,38 @@ export default function ProfilePage() {
                     <CardDescription>メールアドレスやパスワードを変更できます。</CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
-                    <div className="grid gap-2">
-                        <Label>新しいメールアドレス</Label>
-                        <Input type="email" placeholder="変更する場合のみ入力" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} className={cn("rounded-xl h-11", securityErrors.email && "border-red-300")} />
-                        <FormError messages={securityErrors.email} />
-                    </div>
-                    <div className="grid gap-2">
-                        <Label>新しいパスワード</Label>
-                        <Input type="password" placeholder="変更する場合のみ入力 (6文字以上)" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className={cn("rounded-xl h-11", securityErrors.password && "border-red-300")} />
-                        <FormError messages={securityErrors.password} />
-                    </div>
+                    {isEmailProvider ? (
+                        <>
+                            <div className="grid gap-2">
+                                <Label>新しいメールアドレス</Label>
+                                <Input type="email" placeholder="変更する場合のみ入力" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} className={cn("rounded-xl h-11", securityErrors.email && "border-red-300")} />
+                                <FormError messages={securityErrors.email} />
+                                <p className="text-[10px] text-slate-400">
+                                    ※変更後のアドレスに確認メールが送信されます。リンクをクリックすると変更が完了します。
+                                </p>
+                            </div>
+                            <div className="grid gap-2">
+                                <Label>新しいパスワード</Label>
+                                <Input type="password" placeholder="変更する場合のみ入力 (6文字以上)" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className={cn("rounded-xl h-11", securityErrors.password && "border-red-300")} />
+                                <FormError messages={securityErrors.password} />
+                            </div>
+                        </>
+                    ) : (
+                        <Alert className="bg-slate-50 border-slate-200">
+                            <AlertCircle className="h-4 w-4 text-slate-400" />
+                            <AlertDescription className="text-xs text-slate-500">
+                                Googleアカウント等でログインしているため、パスワードの変更はできません。
+                            </AlertDescription>
+                        </Alert>
+                    )}
                 </CardContent>
-                <CardFooter className="bg-slate-50/50 justify-end rounded-b-2xl p-4">
-                    <Button onClick={handleUpdateSecurity} disabled={isSecSaving || (!newEmail && !newPassword)} className="rounded-xl font-bold px-8">
-                        {isSecSaving ? "保存中..." : "変更を保存"}
-                    </Button>
-                </CardFooter>
+                {isEmailProvider && (
+                    <CardFooter className="bg-slate-50/50 justify-end rounded-b-2xl p-4">
+                        <Button onClick={handleUpdateSecurity} disabled={isSecSaving || (!newEmail && !newPassword)} className="rounded-xl font-bold px-8">
+                            {isSecSaving ? "保存中..." : "変更を保存"}
+                        </Button>
+                    </CardFooter>
+                )}
             </Card>
 
             <Card className="border-0 shadow-soft rounded-2xl bg-blue-50/30 border-2 border-blue-100">

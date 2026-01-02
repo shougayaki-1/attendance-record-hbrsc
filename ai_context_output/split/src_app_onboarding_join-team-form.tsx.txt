@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { claimMemberAction } from "@/actions/family-actions";
+// ★修正: 新しいアクションを使用
+import { acceptMemberInviteByCode } from "@/actions/member-invite-actions";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -20,14 +21,15 @@ export function JoinTeamForm() {
         setIsSubmitting(true);
         setError(null);
 
-        try {
-            const res = await claimMemberAction(formData);
+        const code = formData.get("code") as string;
+        if (!code) return;
 
-            if (res.error) {
-                setError(res.error);
-                if (res.fieldErrors?.code) {
-                    setError(res.fieldErrors.code[0]);
-                }
+        try {
+            // ★修正: 新しいコード承認アクション
+            const res = await acceptMemberInviteByCode(code);
+
+            if (!res.success) {
+                setError(res.message || "エラーが発生しました");
             } else {
                 toast.success("連携に成功しました！");
                 router.push("/");
@@ -45,7 +47,7 @@ export function JoinTeamForm() {
             <div className="bg-green-50 p-6 text-center border-b border-green-100">
                 <CardTitle className="text-xl text-green-700">チームに参加・連携</CardTitle>
                 <CardDescription className="mt-2 text-slate-600">
-                    チーム管理者から配布された<br />「6桁の連携コード」を入力してください。
+                    チーム管理者からメールで配布された<br />「6桁の連携コード」を入力してください。
                 </CardDescription>
             </div>
 

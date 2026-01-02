@@ -1,175 +1,148 @@
-import { createClient } from "@/utils/supabase/server";
-import { redirect } from "next/navigation";
-import Link from "next/link";
-import { CalendarDays, Bell, ArrowRight, Clock } from "lucide-react";
+"use client";
+
+import { useState, useEffect } from "react";
 import { Card } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { AnnouncementCard } from "@/components/announcement-card";
-import { AttendanceToggle } from "@/app/family/attendance-toggle";
-import { formatJst } from "@/lib/date-utils";
-import { EventWithTeam, AnnouncementWithTeam } from "@/types/app";
+import { Users, ShieldCheck, Mail, CheckCircle2, Loader2 } from "lucide-react";
+import { CreateTeamWizard } from "./create-team-wizard";
+import { JoinTeamForm } from "./join-team-form";
+import { getMyInvitations } from "@/actions/user-actions";
+import { acceptMemberInvite } from "@/actions/member-invite-actions";
+import { toast } from "sonner";
+import { useRouter } from "next/navigation";
 
-export default async function OverviewPage() {
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) redirect("/login");
+export default function OnboardingPage() {
+    const router = useRouter();
+    const [mode, setMode] = useState<"select" | "create" | "join">("select");
+    const [invitations, setInvitations] = useState<any[]>([]);
+    const [loadingInvites, setLoadingInvites] = useState(true);
+    const [processingId, setProcessingId] = useState<string | null>(null);
 
-    // 直列実行に変更して型推論を安定させる
-    const { data: adminRoles } = await supabase.from("team_admins").select("team_id, role").eq("user_id", user.id);
-    const { data: familyUser } = await supabase.from("family_users").select("family_id").eq("user_id", user.id).single();
-    const { data: ownedTeams } = await supabase.from("teams").select("id").eq("owner_id", user.id);
+    // 初回ロード時に招待をチェック
+    useEffect(() => {
+        const checkInvites = async () => {
+            try {
+                const invites = await getMyInvitations();
+                setInvitations(invites);
+            } catch (e) {
+                console.error(e);
+            } finally {
+                setLoadingInvites(false);
+            }
+        };
+        checkInvites();
+    }, []);
 
-    let familyMembers: any[] = [];
-    if (familyUser) {
-        const { data } = await supabase.from("members").select("id, name, team_id, avatar_url").eq("family_id", familyUser.family_id);
-        familyMembers = data || [];
-    }
+    const handleAccept = async (token: string, id: string) => {
+        setProcessingId(id);
+        try {
+            const res = await acceptMemberInvite(token);
+            if (res.success) {
+                toast.success("チームに参加しました");
+                // 成功したらリストから消す
+                setInvitations(prev => prev.filter(i => i.id !== id));
+                if (invitations.length === 1) {
+                    router.push("/"); // 最後の1つならホームへ
+                }
+            } else {
+                toast.error(res.message);
+            }
+        } catch (e) {
+            toast.error("エラーが発生しました");
+        } finally {
+            setProcessingId(null);
+        }
+    };
 
-    const allTeamIds = Array.from(new Set([
-        ...(adminRoles?.map(r => r.team_id) || []),
-        ...familyMembers.map(m => m.team_id),
-        ...(ownedTeams?.map(t => t.id) || [])
-    ]));
+    if (mode === "select") {
+        return (
+            <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+                <div className="max-w-4xl w-full space-y-8 text-center animate-in fade-in zoom-in duration-300">
 
-    // ★修正: チーム未所属の場合はOnboardingへリダイレクト
-    if (allTeamIds.length === 0) {
-        redirect("/onboarding");
-    }
+                    <h1 className="text-2xl md:text-3xl font-extrabold text-slate-800">ようこそ！<br className="md:hidden" />まずは利用目的を教えてください</h1>
 
-    // 管理権限を持つチームIDを特定（予約投稿の表示可否判定用）
-    const manageableTeamIds = new Set([
-        ...(ownedTeams?.map((t) => t.id) || []),
-        ...(adminRoles?.filter((r) => ['admin', 'manager', 'owner'].includes(r.role)).map((r) => r.team_id) || [])
-    ]);
+                    {/* ★自動検知された招待エリア */}
+                    {!loadingInvites && invitations.length > 0 && (
+                        <div className="max-w-lg mx-auto bg-white border-2 border-green-500 rounded-3xl p-6 shadow-xl animate-bounce-in">
+                            <div className="flex items-center gap-3 text-green-700 font-bold mb-4 justify-center">
+                                <Mail className="h-6 w-6" />
+                                <span>あなた宛の招待が届いています！</span>
+                            </div>
+                            <div className="space-y-3">
+                                {invitations.map(invite => (
+                                    <div key={invite.id} className="bg-green-50 p-4 rounded-xl flex justify-between items-center text-left">
+                                        <div>
+                                            <div className="font-bold text-slate-800 text-lg">{(invite.teams as any)?.name}</div>
+                                            <div className="text-xs text-slate-500">
+                                                {invite.role === 'general' ? '選手として参加' : 'スタッフとして参加'}
+                                            </div>
+                                        </div>
+                                        <Button
+                                            onClick={() => handleAccept(invite.token, invite.id)}
+                                            disabled={!!processingId}
+                                            className="bg-green-600 hover:bg-green-700 font-bold rounded-xl shadow-md"
+                                        >
+                                            {processingId === invite.id ? <Loader2 className="animate-spin h-5 w-5" /> : <span className="flex items-center gap-2"><CheckCircle2 className="h-5 w-5" /> 参加</span>}
+                                        </Button>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
 
-    const now = new Date();
+                    <div className="grid md:grid-cols-2 gap-6 mt-8">
+                        {/* 左側：管理者向け */}
+                        <Card
+                            className="p-8 cursor-pointer hover:border-primary hover:shadow-lg transition-all group text-left relative overflow-hidden rounded-3xl border-2 border-transparent"
+                            onClick={() => setMode("create")}
+                        >
+                            <div className="absolute top-0 right-0 p-4 opacity-5 group-hover:opacity-10 transition-opacity">
+                                <ShieldCheck size={150} />
+                            </div>
+                            <div className="bg-blue-100 w-16 h-16 rounded-2xl flex items-center justify-center text-blue-600 mb-6 group-hover:scale-110 transition-transform">
+                                <ShieldCheck size={32} />
+                            </div>
+                            <h2 className="text-xl font-bold text-slate-800 mb-2">チームを作って管理する</h2>
+                            <p className="text-slate-500 text-sm leading-relaxed mb-6 font-medium">
+                                監督・コーチ・代表者の方はこちら。<br />
+                                出欠確認、お知らせ配信、名簿管理を行えます。
+                            </p>
+                            <Button className="w-full font-bold h-12 rounded-xl text-base shadow-md">チームを作成する</Button>
+                        </Card>
 
-    // イベントとお知らせも個別に取得
-    const eventsRes = await supabase
-        .from("events")
-        .select("*, teams(name), attendances(status)")
-        .in("team_id", allTeamIds)
-        .gte("start_at", now.toISOString())
-        .order("start_at", { ascending: true })
-        .limit(10);
-
-    const announcementsRes = await supabase
-        .from("announcements")
-        .select("*, teams(name, logo_url), announcement_reads(user_id)")
-        .in("team_id", allTeamIds)
-        .order("created_at", { ascending: false })
-        .limit(10);
-
-    // 型変換とフィルタリング
-    const events: EventWithTeam[] = (eventsRes.data || [])
-        .map(e => {
-            const team = Array.isArray(e.teams) ? e.teams[0] : e.teams;
-            return {
-                ...e,
-                teams: team ? { name: team.name, logo_url: null } : null,
-                attendances: e.attendances || []
-            };
-        })
-        .filter(e => {
-            // 管理権限があれば全て表示
-            if (manageableTeamIds.has(e.team_id)) return true;
-            // 予約日時が未来なら非表示
-            if (e.scheduled_at && new Date(e.scheduled_at) > now) return false;
-            return true;
-        })
-        .slice(0, 5);
-
-    const announcements: AnnouncementWithTeam[] = (announcementsRes.data || [])
-        .map(a => {
-            const team = Array.isArray(a.teams) ? a.teams[0] : a.teams;
-            return {
-                ...a,
-                teams: team ? { name: team.name, logo_url: team.logo_url } : null,
-                announcement_reads: a.announcement_reads || []
-            };
-        })
-        .filter(a => {
-            // 管理権限があれば全て表示
-            if (manageableTeamIds.has(a.team_id)) return true;
-            // 予約日時が未来なら非表示
-            if (a.scheduled_at && new Date(a.scheduled_at) > now) return false;
-            return true;
-        })
-        .slice(0, 5);
-
-    // 表示するイベントに関連する、自分の子供の出欠情報を取得
-    const eventIds = events.map(e => e.id);
-    const familyMemberIds = familyMembers.map(m => m.id);
-
-    let myAttendances: any[] = [];
-    if (eventIds.length > 0 && familyMemberIds.length > 0) {
-        const { data } = await supabase
-            .from("attendances")
-            .select("event_id, member_id, status, note")
-            .in("event_id", eventIds)
-            .in("member_id", familyMemberIds);
-        myAttendances = data || [];
+                        {/* 右側：保護者向け */}
+                        <Card
+                            className="p-8 cursor-pointer hover:border-green-500 hover:shadow-lg transition-all group text-left relative overflow-hidden rounded-3xl border-2 border-transparent"
+                            onClick={() => setMode("join")}
+                        >
+                            <div className="absolute top-0 right-0 p-4 opacity-5 group-hover:opacity-10 transition-opacity">
+                                <Users size={150} />
+                            </div>
+                            <div className="bg-green-100 w-16 h-16 rounded-2xl flex items-center justify-center text-green-600 mb-6 group-hover:scale-110 transition-transform">
+                                <Users size={32} />
+                            </div>
+                            <h2 className="text-xl font-bold text-slate-800 mb-2">チームに参加・連携する</h2>
+                            <p className="text-slate-500 text-sm leading-relaxed mb-6 font-medium">
+                                保護者・選手の方はこちら。<br />
+                                チームから配布された「連携コード」を入力します。
+                            </p>
+                            <Button variant="outline" className="w-full font-bold h-12 rounded-xl text-base border-green-200 text-green-700 hover:bg-green-50 hover:text-green-800">
+                                {invitations.length > 0 ? "他のコードを入力する" : "コードを入力する"}
+                            </Button>
+                        </Card>
+                    </div>
+                </div>
+            </div>
+        );
     }
 
     return (
-        <div className="max-w-6xl mx-auto space-y-8 pb-24 p-4 md:p-8">
-            <h1 className="text-3xl font-extrabold text-slate-800">Overview</h1>
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                <section className="space-y-4">
-                    <div className="flex items-center justify-between">
-                        <h2 className="text-xl font-bold flex items-center gap-2"><CalendarDays className="text-primary" /> スケジュール</h2>
-                        <Button variant="link" asChild className="text-primary font-bold"><Link href="/events">すべて見る <ArrowRight size={16} /></Link></Button>
-                    </div>
-                    {events && events.length > 0 ? events.map((event) => (
-                        <Card key={event.id} className="border-0 shadow-soft rounded-3xl overflow-hidden bg-white">
-                            <Link href={`/events/${event.id}`} className="block p-5 hover:bg-slate-50 transition-colors">
-                                <div className="flex gap-4 items-center">
-                                    <div className="w-14 h-14 bg-primary-light rounded-2xl flex flex-col items-center justify-center text-primary flex-shrink-0 border border-blue-100">
-                                        <span className="text-sm font-bold">{formatJst(event.start_at, "M/d")}</span>
-                                        <span className="text-[10px] font-bold opacity-70">{formatJst(event.start_at, "E")}</span>
-                                    </div>
-                                    <div className="flex-1 min-w-0">
-                                        <div className="flex items-center justify-between mb-1">
-                                            <h3 className="font-bold text-slate-800 truncate">{event.title}</h3>
-                                            <Badge variant="outline" className="text-[9px] font-bold">{event.teams?.name}</Badge>
-                                        </div>
-                                        <div className="text-xs text-slate-400"><Clock size={12} className="inline mr-1" />{formatJst(event.start_at, "HH:mm")}</div>
-                                    </div>
-                                </div>
-                            </Link>
-                            {familyMembers.filter((m: any) => m.team_id === event.team_id).map((child: any) => {
-                                const att = myAttendances.find(a => a.event_id === event.id && a.member_id === child.id);
-                                const status = att?.status || "undecided";
-                                const note = att?.note || "";
-
-                                return (
-                                    <div key={child.id} className="bg-slate-50/80 p-4 border-t space-y-2">
-                                        <span className="text-xs font-bold text-slate-600">{child.name}の出欠</span>
-                                        <AttendanceToggle
-                                            eventId={event.id}
-                                            memberId={child.id}
-                                            initialStatus={status}
-                                            initialNote={note}
-                                        />
-                                    </div>
-                                );
-                            })}
-                        </Card>
-                    )) : <div className="p-10 bg-white rounded-3xl border-2 border-dashed text-center text-slate-400">予定はありません</div>}
-                </section>
-
-                <section className="space-y-4">
-                    <div className="flex items-center justify-between">
-                        <h2 className="text-xl font-bold flex items-center gap-2"><Bell className="text-orange-500" /> お知らせ</h2>
-                        <Button variant="link" asChild className="text-primary font-bold"><Link href="/information">すべて見る <ArrowRight size={16} /></Link></Button>
-                    </div>
-                    <div className="space-y-3">
-                        {announcements?.map((info) => (
-                            <AnnouncementCard key={info.id} announcement={info} currentUserId={user.id} />
-                        ))}
-                    </div>
-                </section>
+        <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+            <div className="max-w-lg w-full animate-in slide-in-from-right-4 fade-in duration-300">
+                <Button variant="ghost" onClick={() => setMode("select")} className="mb-4 text-slate-400 hover:text-slate-600 hover:bg-transparent pl-0">
+                    ← 戻る
+                </Button>
+                {mode === "create" ? <CreateTeamWizard /> : <JoinTeamForm />}
             </div>
         </div>
     );

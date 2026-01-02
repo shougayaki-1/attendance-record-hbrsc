@@ -1,25 +1,22 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
-import { UnifiedMember, MemberWithTeam } from "@/types/app";
+import { useState, useMemo } from "react";
+import { UnifiedMember } from "@/types/app";
 import { MEMBER_STATUS, TEAM_CATEGORY } from "@/lib/constants";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { UserPlus, Archive, RefreshCw, Loader2 } from "lucide-react";
+import { UserPlus, RefreshCw } from "lucide-react";
 import { CsvManager } from "@/components/csv-manager";
 import { CsvGroupManager } from "@/components/csv-group-manager";
-import { createClient } from "@/utils/supabase/client";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { getGradeLabel, GradeConfig } from "@/lib/grade-logic";
 import { Database } from "@/types/supabase";
 import { toast } from "sonner";
-// ★追加: 同期アクション
 import { syncAllTeamMembersGroups } from "./actions";
 
-// Sub Components
 import { GroupList } from "./group-list";
 import { MemberList } from "./member-list";
 import { MemberDialog } from "./member-dialog";
@@ -48,38 +45,46 @@ export function MembersGroupsClient({
     fDay,
     baseGraduationAge = 12
 }: Props) {
+    // 選手/スタッフ/全員 のタブのみで管理
     const [currentTab, setCurrentTab] = useState<"player" | "staff" | "all">("player");
     const [showArchived, setShowArchived] = useState(false);
     const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
     const [searchQuery, setSearchQuery] = useState("");
     const [filterGrade, setFilterGrade] = useState<string>("all");
-    const [isSyncing, setIsSyncing] = useState(false); // ★追加
+    const [isSyncing, setIsSyncing] = useState(false);
 
-    // Dialog States
     const [isMemberDialogOpen, setIsMemberDialogOpen] = useState(false);
     const [editMember, setEditMember] = useState<UnifiedMember | null>(null);
     const [isGroupDialogOpen, setIsGroupDialogOpen] = useState(false);
     const [editingGroup, setEditingGroup] = useState<Group | null>(null);
 
-    // フィルタリングロジック... (変更なし)
     const filteredMembers = useMemo(() => {
         return initialMembers.filter((m) => {
+            // アーカイブフィルタ
             if (showArchived) {
                 if (m.status !== MEMBER_STATUS.ARCHIVED) return false;
             } else {
                 if (m.status === MEMBER_STATUS.ARCHIVED) return false;
             }
 
+            // 検索フィルタ
             const matchSearch = m.name.toLowerCase().includes(searchQuery.toLowerCase());
+
+            // グループフィルタ
             const matchGroup = selectedGroupId ? m.group_ids.includes(selectedGroupId) : true;
 
+            // Roleフィルタ (タブ切り替え)
             let matchRole = true;
             if (currentTab === "staff") {
+                // role が general でない、かつ null でない（スタッフ）
                 matchRole = m.role !== 'general' && m.role !== null;
             } else if (currentTab === "player") {
+                // role が general または null（選手）
                 matchRole = m.role === 'general' || m.role === null;
             }
+            // "all" の場合は全員表示
 
+            // 学年フィルタ
             let matchGrade = true;
             if (filterGrade !== "all" && teamCategory === TEAM_CATEGORY.SCHOOL) {
                 const label = getGradeLabel(m.graduation_year, gradeConfig, fMonth, fDay);
@@ -100,11 +105,7 @@ export function MembersGroupsClient({
     };
 
     const handleEditMember = (member: UnifiedMember) => {
-        if (member.is_owner) {
-            setEditMember(member);
-        } else {
-            setEditMember(member);
-        }
+        setEditMember(member);
         setIsMemberDialogOpen(true);
     };
 
@@ -113,7 +114,6 @@ export function MembersGroupsClient({
         setIsGroupDialogOpen(true);
     };
 
-    // ★追加: グループ同期ハンドラ
     const handleSyncGroups = async () => {
         if (!confirm("全メンバーのグループ所属を再計算しますか？\n（選手/スタッフ、学年、親子関係に基づいて自動修正されます）")) return;
         setIsSyncing(true);
@@ -170,7 +170,6 @@ export function MembersGroupsClient({
                             </Tabs>
 
                             <div className="flex items-center gap-2">
-                                {/* ★追加: 同期ボタン */}
                                 <Button
                                     variant="ghost"
                                     size="sm"
@@ -198,7 +197,7 @@ export function MembersGroupsClient({
                                 onChange={(e) => setSearchQuery(e.target.value)}
                             />
 
-                            {/* Grade Filter */}
+                            {/* Grade Filter: 学校カテゴリかつスタッフ以外で表示 */}
                             {!showArchived && teamCategory === TEAM_CATEGORY.SCHOOL && currentTab !== "staff" && (
                                 <Select value={filterGrade} onValueChange={setFilterGrade}>
                                     <SelectTrigger className="w-[110px] rounded-xl h-10 border-slate-200">

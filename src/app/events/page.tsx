@@ -4,6 +4,7 @@ import { EventsClient } from "./events-client";
 import { PaginationControls } from "@/components/ui/pagination-controls";
 import { EventWithTeam } from "@/types/app";
 import { ATTENDANCE_STATUS } from "@/lib/constants";
+import { getCurrentFiscalYear } from "@/lib/grade-logic"; // 追加
 
 export default async function EventsPage({
   searchParams,
@@ -24,10 +25,13 @@ export default async function EventsPage({
   const { data: ownedTeams } = await supabase.from("teams").select("id").eq("owner_id", user.id);
 
   // 家族メンバー（子供）を取得
-  let familyMembers: { id: string; team_id: string }[] = [];
+  // ★修正: グループ情報も含めて取得
+  let familyMembers: any[] = [];
   let familyTeamIds: string[] = [];
   if (familyUser) {
-    const { data: members } = await supabase.from("members").select("id, team_id").eq("family_id", familyUser.family_id);
+    const { data: members } = await supabase.from("members")
+      .select("id, team_id, graduation_year, group_members(group_id)")
+      .eq("family_id", familyUser.family_id);
     if (members) {
       familyMembers = members;
       familyTeamIds = members.map((m) => m.team_id);
@@ -47,19 +51,24 @@ export default async function EventsPage({
     ...(adminRoles?.filter((r) => ['admin', 'manager'].includes(r.role)).map((r) => r.team_id) || [])
   ]);
 
-  let events: any[] = []; // 後で型付与
+  let events: any[] = [];
   let calendarEvents: Partial<EventWithTeam>[] = [];
   let totalCount = 0;
   let myTeams: { id: string; name: string }[] = [];
 
   if (allTeamIds.length > 0) {
-    // チーム情報の取得
     const { data: teamsData } = await supabase
       .from("teams")
-      .select("id, name")
+      .select("id, name, fiscal_year_start_month, fiscal_year_start_day")
       .in("id", allTeamIds)
       .order("name");
     myTeams = teamsData || [];
+
+    // チームごとの年度設定をマップ化
+    const teamFiscalMap = new Map();
+    teamsData?.forEach(t => {
+      teamFiscalMap.set(t.id, { month: t.fiscal_year_start_month || 4, day: t.fiscal_year_start_day || 1 });
+    });
 
     const start = (page - 1) * per_page;
     const end = start + per_page - 1;
@@ -67,7 +76,6 @@ export default async function EventsPage({
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
-    // 1. リスト表示用 (attendancesにmember_idを含めて取得)
     const listQuery = supabase
       .from("events")
       .select("*, teams(name, logo_url), attendances(status, member_id)", { count: "exact" })
@@ -76,7 +84,6 @@ export default async function EventsPage({
       .order("start_at", { ascending: true })
       .range(start, end);
 
-    // 2. カレンダーマーカー用
     const oneYearLater = new Date();
     oneYearLater.setFullYear(oneYearLater.getFullYear() + 1);
     const oneYearAgo = new Date();
@@ -100,15 +107,40 @@ export default async function EventsPage({
     events = rawEvents.map((e: any) => {
       const teamData = Array.isArray(e.teams) ? e.teams[0] : e.teams;
 
-      // ★追加: 自分の家族の出欠状況を集計
-      // このイベントのチームに所属している自分の子供を特定
-      const targetChildren = familyMembers.filter(m => m.team_id === e.team_id);
+      // ★修正: イベントのターゲット設定に基づいて、回答が必要な子供を絞り込む
+      const targetChildren = familyMembers.filter(m => {
+        if (m.team_id !== e.team_id) return false;
+
+        // ターゲット指定がない場合は全員対象
+        if ((!e.target_grad_years || e.target_grad_years.length === 0) &&
+          (!e.target_group_ids || e.target_group_ids.length === 0)) {
+          return true;
+        }
+
+        let isTarget = false;
+
+        // 学年チェック
+        if (e.target_grad_years && e.target_grad_years.length > 0 && m.graduation_year) {
+          if (e.target_grad_years.includes(m.graduation_year)) {
+            isTarget = true;
+          }
+        }
+
+        // グループチェック
+        if (!isTarget && e.target_group_ids && e.target_group_ids.length > 0 && m.group_members) {
+          const myGroupIds = m.group_members.map((gm: any) => gm.group_id);
+          if (myGroupIds.some((gid: string) => e.target_group_ids.includes(gid))) {
+            isTarget = true;
+          }
+        }
+
+        return isTarget;
+      });
+
       const required = targetChildren.length;
       let completed = 0;
 
       if (required > 0) {
-        // イベントの全出欠データから、自分の子供の回答済みデータをカウント
-        // undecided 以外を「回答済み」とみなす
         const childIds = new Set(targetChildren.map(c => c.id));
         const myResponses = e.attendances.filter((a: any) =>
           childIds.has(a.member_id) && a.status !== ATTENDANCE_STATUS.UNDECIDED
@@ -120,7 +152,7 @@ export default async function EventsPage({
         ...e,
         teams: teamData ? { name: teamData.name, logo_url: teamData.logo_url } : null,
         attendances: e.attendances || [],
-        myAttendance: { required, completed } // 集計結果を付与
+        myAttendance: { required, completed }
       };
     }).filter(event => {
       if (manageableTeamIds.has(event.team_id)) return true;

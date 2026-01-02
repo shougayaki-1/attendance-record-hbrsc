@@ -496,6 +496,8 @@ export type Database = {
           team_id: string
           token: string
           used_at: string | null
+          email: string | null
+          code: string | null
         }
         Insert: {
           created_at?: string | null
@@ -507,6 +509,8 @@ export type Database = {
           team_id: string
           token: string
           used_at?: string | null
+          email?: string | null
+          code?: string | null
         }
         Update: {
           created_at?: string | null
@@ -518,6 +522,8 @@ export type Database = {
           team_id?: string
           token?: string
           used_at?: string | null
+          email?: string | null
+          code?: string | null
         }
         Relationships: [
           {
@@ -542,7 +548,7 @@ export type Database = {
           status: Database["public"]["Enums"]["member_status"]
           team_id: string
           role: string | null
-          birthday: string | null // ★追加
+          birthday: string | null
         }
         Insert: {
           avatar_url?: string | null
@@ -556,7 +562,7 @@ export type Database = {
           status?: Database["public"]["Enums"]["member_status"]
           team_id: string
           role?: string | null
-          birthday?: string | null // ★追加
+          birthday?: string | null
         }
         Update: {
           avatar_url?: string | null
@@ -570,7 +576,7 @@ export type Database = {
           status?: Database["public"]["Enums"]["member_status"]
           team_id?: string
           role?: string | null
-          birthday?: string | null // ★追加
+          birthday?: string | null
         }
         Relationships: [
           {

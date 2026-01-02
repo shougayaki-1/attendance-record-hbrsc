@@ -1,14 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { addMember } from "@/actions/member-actions";
+import { addMember } from "@/app/teams/[id]/members/actions"; // パス修正: 正しいアクション場所へ
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DEFAULT_GRADE_CONFIG } from "@/lib/grade-logic";
-import { UserPlus, Loader2, Shield } from "lucide-react";
+import { UserPlus, Loader2, Shield, Mail } from "lucide-react";
 import { toast } from "sonner";
 import { FormError } from "@/components/ui/form-error";
 import { cn } from "@/lib/utils";
@@ -30,6 +30,9 @@ export function AddMemberDialog({ teamId, category }: { teamId: string; category
             setIsSubmitting(false);
         } else {
             toast.success("メンバーを登録しました");
+            if (res.count && res.count > 0) {
+                // 招待メール送信のメッセージがあれば表示（アクションの実装次第）
+            }
             setOpen(false);
             setIsSubmitting(false);
         }
@@ -49,7 +52,7 @@ export function AddMemberDialog({ teamId, category }: { teamId: string; category
                         メンバー登録
                     </DialogTitle>
                     <DialogDescription>
-                        名前と情報を入力してください。登録後に連携コードが発行されます。
+                        名前と情報を入力してください。メールアドレスを入力すると招待状が送信されます。
                     </DialogDescription>
                 </DialogHeader>
 
@@ -57,7 +60,7 @@ export function AddMemberDialog({ teamId, category }: { teamId: string; category
                     <input type="hidden" name="teamId" value={teamId} />
 
                     <div className="space-y-2">
-                        <Label htmlFor="name">名前</Label>
+                        <Label htmlFor="name">名前 <span className="text-red-500">*</span></Label>
                         <Input
                             id="name"
                             name="name"
@@ -66,6 +69,23 @@ export function AddMemberDialog({ teamId, category }: { teamId: string; category
                             className={cn("rounded-xl h-11", errors.name && "border-red-300")}
                         />
                         <FormError messages={errors.name} />
+                    </div>
+
+                    <div className="space-y-2">
+                        <Label htmlFor="email" className="flex items-center gap-2">
+                            <Mail className="h-3 w-3" /> 保護者のメールアドレス (任意)
+                        </Label>
+                        <Input
+                            id="email"
+                            name="email"
+                            type="email"
+                            placeholder="parent@example.com"
+                            className={cn("rounded-xl h-11", errors.email && "border-red-300")}
+                        />
+                        <p className="text-[10px] text-slate-400">
+                            入力すると、連携用の招待メールが自動送信されます。
+                        </p>
+                        <FormError messages={errors.email} />
                     </div>
 
                     <div className="grid grid-cols-2 gap-4">
@@ -86,7 +106,7 @@ export function AddMemberDialog({ teamId, category }: { teamId: string; category
                         )}
 
                         <div className="space-y-2">
-                            <Label>誕生月</Label>
+                            <Label>誕生月 <span className="text-red-500">*</span></Label>
                             <Select name="birthMonth" required defaultValue="4">
                                 <SelectTrigger className="rounded-xl h-11"><SelectValue /></SelectTrigger>
                                 <SelectContent>
@@ -101,7 +121,6 @@ export function AddMemberDialog({ teamId, category }: { teamId: string; category
                         </div>
                     </div>
 
-                    {/* ★追加: 権限選択 */}
                     <div className="space-y-2 pt-2 border-t">
                         <Label className="flex items-center gap-1"><Shield className="h-3 w-3" /> 予定される権限</Label>
                         <Select name="role" defaultValue="general">

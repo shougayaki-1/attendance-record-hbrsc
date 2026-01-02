@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, Suspense } from "react"; // Suspenseを追加
 import { login, signup, loginWithGoogle, forgotPassword } from "@/actions/auth-actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,21 +9,49 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { Loader2, Eye, EyeOff } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { FormError } from "@/components/ui/form-error"; // 追加
+import { FormError } from "@/components/ui/form-error";
 import { cn } from "@/lib/utils";
+
+// 検索パラメータを処理するコンポーネントを分離
+function LoginParamsHandler() {
+    const searchParams = useSearchParams();
+    const router = useRouter();
+
+    useEffect(() => {
+        const error = searchParams.get("error");
+        const message = searchParams.get("message");
+
+        if (error || message) {
+            // 遅延させてToastを表示（レンダリング競合回避のため）
+            setTimeout(() => {
+                if (error === "access_denied" && message?.includes("expired")) {
+                    toast.error("リンクの有効期限が切れているか、既に使用されています。", {
+                        description: "もう一度パスワードリセットを行ってください。"
+                    });
+                } else {
+                    toast.error(message || "認証エラーが発生しました");
+                }
+                // URLをクリーンにする
+                router.replace("/login");
+            }, 0);
+        }
+    }, [searchParams, router]);
+
+    return null;
+}
 
 export default function LoginPage() {
     const router = useRouter();
     const [isLoading, setIsLoading] = useState(false);
     const [isResetOpen, setIsResetOpen] = useState(false);
     const [showPassword, setShowPassword] = useState(false);
-    const [errors, setErrors] = useState<Record<string, string[]>>({}); // エラー状態
+    const [errors, setErrors] = useState<Record<string, string[]>>({});
 
     const handleAuth = async (formData: FormData, type: 'login' | 'signup') => {
         setIsLoading(true);
-        setErrors({}); // リセット
+        setErrors({});
 
         const action = type === 'login' ? login : signup;
         const res = await action(formData);
@@ -34,14 +62,17 @@ export default function LoginPage() {
             setIsLoading(false);
         } else if (res?.success) {
             toast.success(type === 'login' ? "ログインしました" : "登録しました。メールを確認してください。");
-            router.push("/");
-            router.refresh();
+            if (type === 'login') {
+                router.push("/");
+                router.refresh();
+            }
         }
+        // signupの場合はローディング解除しないとボタンが押せないままになる場合があるため解除
+        if (type === 'signup') setIsLoading(false);
     };
 
     const handleReset = async (formData: FormData) => {
         setIsLoading(true);
-        // パスワードリセットフォームのエラーはToastで簡易表示（項目が少ないため）
         const res = await forgotPassword(formData);
         setIsLoading(false);
 
@@ -57,6 +88,10 @@ export default function LoginPage() {
 
     return (
         <div className="flex min-h-screen items-center justify-center bg-[#F8F9FA] px-4 py-8">
+            <Suspense fallback={null}>
+                <LoginParamsHandler />
+            </Suspense>
+
             <Card className="w-full max-w-md border-0 shadow-soft rounded-2xl">
                 <CardHeader className="space-y-1 text-center">
                     <CardTitle className="text-2xl font-poppins font-extrabold text-primary">Attendance</CardTitle>
