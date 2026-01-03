@@ -36,8 +36,18 @@ export async function updateSession(request: NextRequest) {
   const path = url.pathname;
 
   // 公開ルート設定
-  // ★修正: "/" (ルート) を公開ルートに追加
-  const publicRoutes = ["/", "/login", "/auth/callback", "/reset-password", "/terms", "/privacy"];
+  // ★修正: "/sitemap.xml" と "/robots.txt" を追加
+  const publicRoutes = [
+    "/",
+    "/login",
+    "/auth/callback",
+    "/reset-password",
+    "/terms",
+    "/privacy",
+    "/sitemap.xml",
+    "/robots.txt"
+  ];
+
   const isPublicRoute = publicRoutes.some(route => path === route || path.startsWith("/terms") || path.startsWith("/privacy"));
 
   // 除外ルート設定
@@ -46,15 +56,13 @@ export async function updateSession(request: NextRequest) {
   const isStaticAsset = path.match(/\.(svg|png|jpg|jpeg|gif|webp|ico)$/);
 
   // 未ログインユーザーのリダイレクト処理
-  // ★修正: ルートへのアクセスは許可する（LandingPageを表示するため）
   if (!user && !isPublicRoute && !isInviteRoute && !isApiRoute && !isStaticAsset) {
     url.pathname = "/login";
     url.searchParams.set("next", path);
     return NextResponse.redirect(url);
   }
 
-  // ログイン済みユーザーが /login にアクセスした場合のリダイレクトは維持
-  // ただし、トップページ(/) はログイン済みならダッシュボード表示(page.tsx内で分岐)なのでリダイレクト不要
+  // ログイン済みユーザーのリダイレクト処理
   if (user && path === "/login") {
     url.pathname = "/";
     return NextResponse.redirect(url);

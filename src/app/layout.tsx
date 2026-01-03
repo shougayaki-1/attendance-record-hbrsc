@@ -5,6 +5,7 @@ import { AppLayout } from "@/components/app-layout";
 import { Toaster } from "@/components/ui/sonner";
 import { OfflineIndicator } from "@/components/offline-indicator";
 import Script from "next/script";
+import { GoogleAnalytics } from '@next/third-parties/google';
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 const poppins = Poppins({
@@ -18,7 +19,7 @@ const notoSansJP = Noto_Sans_JP({
 });
 
 export const metadata: Metadata = {
-  title: "出欠確認アプリ | Attendance", // アプリ名を統一
+  title: "出欠確認アプリ | Attendance",
   description: "チームの出欠管理をもっと簡単に。スポーツ少年団・部活動向けプラットフォーム。",
   manifest: "/manifest.json",
   appleWebApp: {
@@ -29,9 +30,9 @@ export const metadata: Metadata = {
   icons: {
     apple: "/icon-192x192.png",
   },
-  // ★Google Search Console 所有権確認
+  // Google Search Console 所有権確認
   verification: {
-    google: "Ku1d1Upi7biwHtcMHf2JXaC5PB6zdWNobvXWtL0-m9o",
+    google: "ここにGoogleSearchConsoleの確認コードを入れる",
   },
 };
 
@@ -45,6 +46,8 @@ export const viewport: Viewport = {
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
+  const gaId = process.env.NEXT_PUBLIC_GA_ID;
+
   return (
     <html lang="ja">
       <body className={`${inter.variable} ${poppins.variable} ${notoSansJP.variable} font-sans bg-background text-foreground antialiased`}>
@@ -68,6 +71,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             }
           `}
         </Script>
+
+        {gaId && <GoogleAnalytics gaId={gaId} />}
       </body>
     </html>
   );
