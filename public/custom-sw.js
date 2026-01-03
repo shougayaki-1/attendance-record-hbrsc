@@ -14,72 +14,65 @@ self.addEventListener('push', function (event) {
         const data = event.data.json();
         const title = data.title || 'Attendance';
 
-        // アイコンパスは絶対パスで指定することを推奨
         const options = {
             body: data.body || '新しいお知らせがあります',
             icon: '/icon-192x192.png',
-            badge: '/icon-192x192.png', // Androidのステータスバー用
+            badge: '/icon-192x192.png',
             data: {
                 url: data.url || '/'
             },
             tag: 'attendance-notification',
-            renotify: true // 同じタグでも音/バイブレーションを鳴らす
+            renotify: true
         };
 
-        // waitUntilでラップすることで、通知が表示されるまでSWを終了させない
         event.waitUntil(
             self.registration.showNotification(title, options)
-                .catch(err => {
-                    console.error('Show notification failed:', err);
-                    // アイコン等が原因で失敗した場合のフォールバック（最低限のオプションで再試行）
-                    return self.registration.showNotification(title, {
-                        body: options.body,
-                        data: options.data
-                    });
-                })
         );
     } catch (err) {
-        console.error('Push handling error:', err);
-        // JSONパース失敗時などの緊急通知
-        event.waitUntil(
-            self.registration.showNotification('Attendance', {
-                body: '新しい通知が届きました'
-            })
-        );
+        console.error('Push error:', err);
     }
 });
 
 self.addEventListener('notificationclick', function (event) {
     event.notification.close();
 
-    // 通知データからURLを取得（相対パスの場合もある）
-    const urlToOpen = event.notification.data?.url || '/';
+    // URLを絶対パスに変換
+    const urlToOpen = new URL(event.notification.data?.url || '/', self.location.origin).href;
 
-    // 絶対URLに変換（iOSでの挙動安定のため）
-    const absoluteUrl = new URL(urlToOpen, self.location.origin).href;
+    const promiseChain = clients.matchAll({
+        type: 'window',
+        includeUncontrolled: true
+    }).then((windowClients) => {
+        // 1. 既に開いているPWAのウィンドウを探す
+        let matchingClient = null;
 
-    event.waitUntil(
-        clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (clientList) {
-            // 1. 既に開いているタブ/ウィンドウがあるか探す
-            for (let i = 0; i < clientList.length; i++) {
-                const client = clientList[i];
-
-                // 同じオリジン（このアプリ）のウィンドウがあれば
-                if (client.url.startsWith(self.location.origin) && 'focus' in client) {
-                    // まずフォーカス（前面に出す）
-                    return client.focus().then((focusedClient) => {
-                        // iOS対策: フォーカスした後に、明示的にそのURLへ遷移(navigate)させる
-                        if (focusedClient && 'navigate' in focusedClient) {
-                            return focusedClient.navigate(absoluteUrl);
-                        }
-                    });
-                }
+        for (let i = 0; i < windowClients.length; i++) {
+            const client = windowClients[i];
+            // 同じオリジン（ドメイン）なら対象とする
+            if (client.url.startsWith(self.location.origin)) {
+                matchingClient = client;
+                break;
             }
+        }
 
-            // 2. 開いているウィンドウがなければ、新しく開く
-            if (clients.openWindow) {
-                return clients.openWindow(absoluteUrl);
-            }
-        })
-    );
+        if (matchingClient) {
+            // ウィンドウが見つかったらフォーカスし、その後ページ遷移させる
+            return matchingClient.focus()
+                .then((client) => {
+                    // navigateが存在する場合のみ実行
+                    return client ? client.navigate(urlToOpen) : null;
+                })
+                .catch(() => {
+                    // 失敗した場合は新規で開く保険
+                    if (clients.openWindow) return clients.openWindow(urlToOpen);
+                });
+        }
+
+        // 2. 見つからなければ新しく開く
+        if (clients.openWindow) {
+            return clients.openWindow(urlToOpen);
+        }
+    });
+
+    event.waitUntil(promiseChain);
 });
