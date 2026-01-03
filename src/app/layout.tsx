@@ -49,7 +49,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   const gaId = process.env.NEXT_PUBLIC_GA_ID;
 
   return (
-    // ★修正: suppressHydrationWarning を追加
     <html lang="ja" suppressHydrationWarning>
       <body className={`${inter.variable} ${poppins.variable} ${notoSansJP.variable} font-sans bg-background text-foreground antialiased`}>
         <AppLayout>
@@ -59,15 +58,18 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <Toaster />
         <OfflineIndicator />
 
+        {/* Service Worker登録スクリプト */}
         <Script id="register-sw" strategy="afterInteractive">
           {`
             if ('serviceWorker' in navigator) {
               window.addEventListener('load', function() {
-                navigator.serviceWorker.register('/sw.js').then(function(registration) {
-                  console.log('ServiceWorker registration successful');
-                }, function(err) {
-                  console.log('ServiceWorker registration failed: ', err);
-                });
+                navigator.serviceWorker.register('/sw.js')
+                  .then(function(registration) {
+                    console.log('SW registered:', registration.scope);
+                  })
+                  .catch(function(err) {
+                    console.log('SW registration failed:', err);
+                  });
               });
             }
           `}

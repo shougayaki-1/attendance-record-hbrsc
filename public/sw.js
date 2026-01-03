@@ -1,39 +1,55 @@
 self.addEventListener('push', function (event) {
     if (!event.data) return;
 
-    const data = event.data.json();
-    const title = data.title || 'Attendance App';
-    const options = {
-        body: data.body || '新しいお知らせがあります',
-        icon: '/icon-192x192.png', // アイコン画像のパス
-        badge: '/icon-192x192.png', // Androidのステータスバー用アイコン
-        data: {
-            url: data.url || '/'
-        },
-        // 同じタグの通知は上書きする（必要に応じて変更）
-        tag: 'attendance-notification'
-    };
+    try {
+        const data = event.data.json();
 
-    event.waitUntil(
-        self.registration.showNotification(title, options)
-    );
+        const title = data.title || 'Attendance';
+        const options = {
+            body: data.body || '新しいお知らせがあります',
+            icon: '/icon-192x192.png', // publicフォルダにこの画像がある前提
+            badge: '/icon-192x192.png',
+            data: {
+                url: data.url || '/'
+            },
+            tag: 'attendance-notification' // 同じタグの通知をまとめる
+        };
+
+        event.waitUntil(
+            self.registration.showNotification(title, options)
+        );
+    } catch (err) {
+        console.error('Push notification error:', err);
+        // JSONパース等に失敗した場合のフォールバック通知
+        const title = 'Attendance';
+        const options = {
+            body: '新しい通知が届きました',
+            icon: '/icon-192x192.png',
+            data: { url: '/' }
+        };
+        event.waitUntil(
+            self.registration.showNotification(title, options)
+        );
+    }
 });
 
 self.addEventListener('notificationclick', function (event) {
     event.notification.close();
 
-    const urlToOpen = event.notification.data.url;
+    // 通知に含まれるURL、なければトップページ
+    const urlToOpen = event.notification.data?.url || '/';
 
     event.waitUntil(
         clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (clientList) {
             // 既に開いているタブがあればフォーカスする
             for (let i = 0; i < clientList.length; i++) {
                 const client = clientList[i];
-                if (client.url === urlToOpen && 'focus' in client) {
+                // URLが一致するかチェック（完全一致またはパス一致）
+                if (client.url.includes(urlToOpen) && 'focus' in client) {
                     return client.focus();
                 }
             }
-            // なければ新しいウィンドウを開く
+            // 開いていなければ新しいウィンドウで開く
             if (clients.openWindow) {
                 return clients.openWindow(urlToOpen);
             }
