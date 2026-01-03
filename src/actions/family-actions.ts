@@ -228,15 +228,88 @@ export async function joinFamily(token: string) {
 
     if (!invite) return { success: false, message: "無効な招待リンクです" };
 
-    const { error } = await supabaseAdmin
-        .from("family_users")
-        .insert({ family_id: invite.family_id, user_id: user.id });
+    const targetFamilyId = invite.family_id;
 
-    if (error) {
-        console.error("Join Family Error:", error);
-        return { success: false, message: "既に参加しているか、エラーが発生しました" };
+    // 1. 現在参加している家族グループを確認
+    const { data: currentFamilyUser } = await supabaseAdmin
+        .from("family_users")
+        .select("family_id")
+        .eq("user_id", user.id)
+        .maybeSingle();
+
+    if (currentFamilyUser) {
+        const sourceFamilyId = currentFamilyUser.family_id;
+
+        // 既に同じ家族に参加している場合
+        if (sourceFamilyId === targetFamilyId) {
+            return { success: false, message: "既にこの家族グループに参加しています" };
+        }
+
+        // --- マージ処理 (古い家族のデータを新しい家族へ移動) ---
+
+        // A. 子供(Members)を移動
+        // 古い家族IDに紐付いているメンバーを、新しい家族IDに書き換えます
+        const { error: memberError } = await supabaseAdmin
+            .from("members")
+            .update({ family_id: targetFamilyId })
+            .eq("family_id", sourceFamilyId);
+
+        if (memberError) {
+            console.error("Merge Members Error:", memberError);
+            return { success: false, message: "メンバーデータの統合に失敗しました" };
+        }
+
+        // B. 保護者(FamilyUsers)を移動
+        // 古い家族に所属していた全ユーザーを取得
+        const { data: sourceUsers } = await supabaseAdmin
+            .from("family_users")
+            .select("user_id")
+            .eq("family_id", sourceFamilyId);
+
+        if (sourceUsers && sourceUsers.length > 0) {
+            // 1. 古い家族との紐付けを削除
+            await supabaseAdmin
+                .from("family_users")
+                .delete()
+                .eq("family_id", sourceFamilyId);
+
+            // 2. 新しい家族へ紐付け (重複時は無視)
+            const newLinks = sourceUsers.map(u => ({
+                family_id: targetFamilyId,
+                user_id: u.user_id
+            }));
+
+            const { error: userError } = await supabaseAdmin
+                .from("family_users")
+                .upsert(newLinks, { onConflict: 'family_id, user_id', ignoreDuplicates: true });
+
+            if (userError) {
+                console.error("Merge Users Error:", userError);
+                return { success: false, message: "ユーザーデータの統合に失敗しました" };
+            }
+        }
+
+        // C. 古い家族グループ(箱)自体を削除
+        // メンバーもユーザーもいなくなったので削除します
+        await supabaseAdmin
+            .from("families")
+            .delete()
+            .eq("id", sourceFamilyId);
+
+    } else {
+        // 現在どの家族にも属していない場合（通常ありえないが念のため）
+        // 単純に参加処理を行う
+        const { error } = await supabaseAdmin
+            .from("family_users")
+            .insert({ family_id: targetFamilyId, user_id: user.id });
+
+        if (error) {
+            console.error("Join Family Error:", error);
+            return { success: false, message: "参加処理中にエラーが発生しました" };
+        }
     }
 
+    // 招待を使用済みにする
     await supabaseAdmin
         .from("family_invitations")
         .update({ used_at: new Date().toISOString() })
@@ -245,6 +318,7 @@ export async function joinFamily(token: string) {
     revalidatePath("/");
     return { success: true };
 }
+
 
 export async function updateFamilyNameAction(formData: FormData): Promise<ActionResponse> {
     const supabase = await createClient();
