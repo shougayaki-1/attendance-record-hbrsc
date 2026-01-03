@@ -15,7 +15,6 @@ self.addEventListener('push', function (event) {
         const title = data.title || 'Attendance';
 
         // アイコンパスは絶対パスで指定することを推奨
-        // ※Vercel等の環境によっては相対パスが解決できない場合があるため
         const options = {
             body: data.body || '新しいお知らせがあります',
             icon: '/icon-192x192.png',
@@ -52,18 +51,34 @@ self.addEventListener('push', function (event) {
 
 self.addEventListener('notificationclick', function (event) {
     event.notification.close();
+
+    // 通知データからURLを取得（相対パスの場合もある）
     const urlToOpen = event.notification.data?.url || '/';
+
+    // 絶対URLに変換（iOSでの挙動安定のため）
+    const absoluteUrl = new URL(urlToOpen, self.location.origin).href;
 
     event.waitUntil(
         clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (clientList) {
+            // 1. 既に開いているタブ/ウィンドウがあるか探す
             for (let i = 0; i < clientList.length; i++) {
                 const client = clientList[i];
-                if (client.url.includes(urlToOpen) && 'focus' in client) {
-                    return client.focus();
+
+                // 同じオリジン（このアプリ）のウィンドウがあれば
+                if (client.url.startsWith(self.location.origin) && 'focus' in client) {
+                    // まずフォーカス（前面に出す）
+                    return client.focus().then((focusedClient) => {
+                        // iOS対策: フォーカスした後に、明示的にそのURLへ遷移(navigate)させる
+                        if (focusedClient && 'navigate' in focusedClient) {
+                            return focusedClient.navigate(absoluteUrl);
+                        }
+                    });
                 }
             }
+
+            // 2. 開いているウィンドウがなければ、新しく開く
             if (clients.openWindow) {
-                return clients.openWindow(urlToOpen);
+                return clients.openWindow(absoluteUrl);
             }
         })
     );
