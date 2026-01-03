@@ -1,126 +1,82 @@
 "use client";
 
-import { useState, useEffect, Suspense } from "react";
-import { claimMemberAction } from "@/actions/family-actions";
+import { useState } from "react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import {
-    Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
-} from "@/components/ui/dialog";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { QrCode, X } from "lucide-react";
+import { Scanner } from "@yudiel/react-qr-scanner";
 import { toast } from "sonner";
-import { UserPlus, Loader2, KeyRound, Calendar } from "lucide-react";
-import { FormError } from "@/components/ui/form-error";
-import { cn } from "@/lib/utils";
-import { useSearchParams } from "next/navigation";
 
-function ClaimFormContent({ onSuccess }: { onSuccess: () => void }) {
-    const searchParams = useSearchParams();
-    const [isSubmitting, setIsSubmitting] = useState(false);
-    const [errors, setErrors] = useState<Record<string, string[]>>({});
+type Props = {
+    onScan: (code: string) => void;
+};
 
-    // URLパラメータから初期値を取得 (QRコードからの遷移用)
-    const defaultCode = searchParams.get("code") || "";
-    const defaultMonth = searchParams.get("month") || "";
+export function QrScannerDialog({ onScan }: Props) {
+    const [open, setOpen] = useState(false);
 
-    const handleAction = async (formData: FormData) => {
-        setIsSubmitting(true);
-        setErrors({});
+    const handleScan = (detectedCodes: { rawValue: string }[]) => {
+        if (detectedCodes.length > 0) {
+            const rawValue = detectedCodes[0].rawValue;
 
-        try {
-            const res = await claimMemberAction(formData);
+            let code = rawValue;
 
-            if (res.error || res.fieldErrors) {
-                if (res.fieldErrors) setErrors(res.fieldErrors);
-                if (res.error) toast.error(res.error);
-            } else {
-                toast.success("連携に成功しました！");
-                onSuccess();
+            try {
+                const url = new URL(rawValue);
+                const codeParam = url.searchParams.get("code");
+                if (codeParam) {
+                    code = codeParam;
+                }
+            } catch {
+                code = rawValue.trim();
             }
-        } catch (e) {
-            toast.error("予期せぬエラーが発生しました");
-        } finally {
-            setIsSubmitting(false);
+
+            onScan(code);
+            setOpen(false);
+            toast.success("QRコードを読み取りました");
         }
     };
 
     return (
-        <form action={handleAction} className="grid gap-6 py-4">
-            <div className="space-y-2">
-                <Label htmlFor="code" className="text-left font-bold text-slate-700 flex items-center gap-2">
-                    <KeyRound className="h-4 w-4" /> 連携コード
-                </Label>
-                <Input
-                    id="code"
-                    name="code"
-                    placeholder="A1B2C3"
-                    className={cn("font-mono uppercase text-2xl tracking-widest rounded-xl h-14 text-center font-bold", errors.code && "border-red-300")}
-                    maxLength={6}
-                    defaultValue={defaultCode}
-                    required
-                />
-                <FormError messages={errors.code} />
-                <p className="text-xs text-slate-400 text-center">
-                    ※大文字・小文字は区別されません
-                </p>
-            </div>
-
-            <div className="space-y-2">
-                <Label htmlFor="birthMonth" className="text-left font-bold text-slate-700 flex items-center gap-2">
-                    <Calendar className="h-4 w-4" /> お子様の誕生月
-                </Label>
-                <Select name="birthMonth" defaultValue={defaultMonth}>
-                    <SelectTrigger className={cn("rounded-xl h-12", errors.birthMonth && "border-red-300")}>
-                        <SelectValue placeholder="選択してください" />
-                    </SelectTrigger>
-                    <SelectContent>
-                        {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
-                            <SelectItem key={m} value={m.toString()}>
-                                {m}月生まれ
-                            </SelectItem>
-                        ))}
-                    </SelectContent>
-                </Select>
-                <FormError messages={errors.birthMonth} />
-            </div>
-
-            <DialogFooter>
-                <Button type="submit" disabled={isSubmitting} className="w-full rounded-xl bg-primary hover:bg-primary/90 font-bold h-12">
-                    {isSubmitting ? <Loader2 className="animate-spin mr-2 h-4 w-4" /> : null}
-                    連携する
-                </Button>
-            </DialogFooter>
-        </form>
-    );
-}
-
-export function ClaimMemberDialog({ children }: { children?: React.ReactNode }) {
-    const [open, setOpen] = useState(false);
-
-    // URLパラメータがある場合、自動で開くロジックを入れることも可能だが、
-    // ここではユーザーがボタンを押したときに初期値が入っている状態にする
-
-    return (
         <Dialog open={open} onOpenChange={setOpen}>
             <DialogTrigger asChild>
-                {children ? children : (
-                    <Button className="rounded-xl bg-primary hover:bg-primary/90 font-bold shadow-soft gap-2">
-                        <UserPlus className="h-4 w-4" /> メンバー連携
-                    </Button>
-                )}
+                <Button variant="outline" size="icon" className="shrink-0" title="QRコードをスキャン">
+                    <QrCode className="h-5 w-5" />
+                </Button>
             </DialogTrigger>
-            <DialogContent className="sm:max-w-[425px]">
-                <DialogHeader>
-                    <DialogTitle>メンバー連携</DialogTitle>
-                    <DialogDescription>
-                        チームから配布されたコードと誕生月を入力してください。
-                    </DialogDescription>
+            <DialogContent className="sm:max-w-md p-0 overflow-hidden bg-black text-white border-slate-800">
+                <DialogHeader className="p-4 bg-slate-900/50 absolute top-0 left-0 right-0 z-10">
+                    <div className="flex justify-between items-center">
+                        <DialogTitle className="text-sm font-bold text-white flex items-center gap-2">
+                            <QrCode className="h-4 w-4" /> QRコードをスキャン
+                        </DialogTitle>
+                        <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-8 w-8 text-white hover:bg-white/20 rounded-full"
+                            onClick={() => setOpen(false)}
+                        >
+                            <X className="h-5 w-5" />
+                        </Button>
+                    </div>
                 </DialogHeader>
 
-                <Suspense fallback={<div className="py-10 text-center"><Loader2 className="animate-spin h-8 w-8 mx-auto text-slate-400" /></div>}>
-                    <ClaimFormContent onSuccess={() => setOpen(false)} />
-                </Suspense>
+                <div className="aspect-square relative w-full bg-black">
+                    {/* Scannerコンポーネント: audio プロパティを削除 */}
+                    <Scanner
+                        onScan={handleScan}
+                        onError={(error) => console.error(error)}
+                        components={{
+                            finder: true, // 枠線表示のみ指定
+                        }}
+                        styles={{
+                            container: { width: "100%", height: "100%" }
+                        }}
+                    />
+                </div>
+
+                <div className="p-4 text-center text-xs text-slate-400 bg-slate-900">
+                    カメラへのアクセスを許可してください
+                </div>
             </DialogContent>
         </Dialog>
     );
