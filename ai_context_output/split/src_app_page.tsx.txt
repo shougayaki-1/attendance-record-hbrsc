@@ -1,4 +1,5 @@
 import { createClient } from "@/utils/supabase/server";
+import { LandingPage } from "@/components/landing-page";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { CalendarDays, Bell, ArrowRight, Clock } from "lucide-react";
@@ -13,16 +14,21 @@ import { ClaimMemberDialog } from "@/app/family/claim-dialog";
 import { ROLES } from "@/lib/constants";
 import { Role, hasRole } from "@/lib/permissions";
 
-export default async function OverviewPage() {
+export default async function Page() {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
-  if (!user) redirect("/login");
+
+  // 未ログイン時はLPを表示
+  if (!user) {
+    return <LandingPage />;
+  }
+
+  // --- 以下、ログイン後のダッシュボード表示ロジック ---
 
   const { data: adminRoles } = await supabase.from("team_admins").select("team_id, role").eq("user_id", user.id);
   const { data: familyUser } = await supabase.from("family_users").select("family_id").eq("user_id", user.id).single();
   const { data: ownedTeams } = await supabase.from("teams").select("id").eq("owner_id", user.id);
 
-  // 判定に必要な graduation_year と group_members を取得
   let familyMembers: any[] = [];
   if (familyUser) {
     const { data } = await supabase.from("members")
@@ -37,16 +43,15 @@ export default async function OverviewPage() {
     ...(ownedTeams?.map(t => t.id) || [])
   ]));
 
+  // チーム未所属の場合はオンボーディングへ
   if (allTeamIds.length === 0) {
     redirect("/onboarding");
   }
 
-  // 権限マップ作成 (チームID -> 権限)
   const roleMap = new Map<string, Role>();
   ownedTeams?.forEach(t => roleMap.set(t.id, ROLES.OWNER));
   adminRoles?.forEach(a => roleMap.set(a.team_id, a.role as Role));
 
-  // 管理者権限を持つチームID (予約投稿の閲覧用)
   const manageableTeamIds = new Set(
     Array.from(roleMap.entries())
       .filter(([_, role]) => hasRole(role, 'manager'))
@@ -54,17 +59,17 @@ export default async function OverviewPage() {
   );
 
   const now = new Date();
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
 
-  // イベント取得
   const eventsRes = await supabase
     .from("events")
     .select("*, teams(name), attendances(status, note)")
     .in("team_id", allTeamIds)
-    .gte("start_at", now.toISOString())
+    .gte("start_at", todayStart.toISOString())
     .order("start_at", { ascending: true })
     .limit(20);
 
-  // お知らせ取得
   const announcementsRes = await supabase
     .from("announcements")
     .select("*, teams(name, logo_url), announcement_reads(user_id)")
@@ -72,27 +77,21 @@ export default async function OverviewPage() {
     .order("created_at", { ascending: false })
     .limit(20);
 
-  // --- 共通フィルタリング関数 ---
   const isTargetContent = (item: { team_id: string, target_grad_years?: number[] | null, target_group_ids?: string[] | null }) => {
-    // 1. 管理者・スタッフなら無条件で表示 (Coach以上)
     const role = roleMap.get(item.team_id);
     if (role && hasRole(role, 'coach')) return true;
 
-    // 2. ターゲット指定がないなら全員表示
     const hasGradTarget = item.target_grad_years && item.target_grad_years.length > 0;
     const hasGroupTarget = item.target_group_ids && item.target_group_ids.length > 0;
     if (!hasGradTarget && !hasGroupTarget) return true;
 
-    // 3. 自分の子供が対象に含まれているかチェック
     const myChildrenInTeam = familyMembers.filter(m => m.team_id === item.team_id);
     if (myChildrenInTeam.length === 0) return false;
 
     return myChildrenInTeam.some(child => {
-      // 学年チェック
       if (hasGradTarget && child.graduation_year) {
         if (item.target_grad_years!.includes(child.graduation_year)) return true;
       }
-      // グループチェック
       if (hasGroupTarget && child.group_members) {
         const childGroups = child.group_members.map((gm: any) => gm.group_id);
         if (childGroups.some((gid: string) => item.target_group_ids!.includes(gid))) return true;
@@ -111,9 +110,7 @@ export default async function OverviewPage() {
       };
     })
     .filter(e => {
-      // 予約投稿チェック
       if (e.scheduled_at && new Date(e.scheduled_at) > now && !manageableTeamIds.has(e.team_id)) return false;
-      // ターゲットチェック
       return isTargetContent(e);
     })
     .slice(0, 5);
@@ -128,12 +125,9 @@ export default async function OverviewPage() {
       };
     })
     .filter(a => {
-      // 既読チェック
       const isRead = a.announcement_reads.some(r => r.user_id === user.id);
       if (isRead) return false;
-      // 予約投稿チェック
       if (a.scheduled_at && new Date(a.scheduled_at) > now && !manageableTeamIds.has(a.team_id)) return false;
-      // ターゲットチェック
       return isTargetContent(a);
     })
     .slice(0, 5);
@@ -152,14 +146,9 @@ export default async function OverviewPage() {
             <Button variant="link" asChild className="text-primary font-bold"><Link href="/events">すべて見る <ArrowRight size={16} /></Link></Button>
           </div>
           {events && events.length > 0 ? events.map((event) => {
-            // 出欠回答ボタンを表示すべき子供を抽出
             const targetChildren = familyMembers.filter(child => {
               if (child.team_id !== event.team_id) return false;
-
-              // ターゲット指定なし＝全員
               if ((!event.target_grad_years?.length) && (!event.target_group_ids?.length)) return true;
-
-              // 指定あり＝条件合致のみ
               const isGradMatch = event.target_grad_years?.includes(child.graduation_year || 0);
               const isGroupMatch = child.group_members?.some((gm: any) => event.target_group_ids?.includes(gm.group_id));
               return isGradMatch || isGroupMatch;

@@ -549,6 +549,7 @@ export type Database = {
           team_id: string
           role: string | null
           birthday: string | null
+          email: string | null // ★追加
         }
         Insert: {
           avatar_url?: string | null
@@ -563,6 +564,7 @@ export type Database = {
           team_id: string
           role?: string | null
           birthday?: string | null
+          email?: string | null // ★追加
         }
         Update: {
           avatar_url?: string | null
@@ -577,6 +579,7 @@ export type Database = {
           team_id?: string
           role?: string | null
           birthday?: string | null
+          email?: string | null // ★追加
         }
         Relationships: [
           {

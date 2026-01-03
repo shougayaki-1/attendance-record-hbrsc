@@ -21,27 +21,72 @@ function createAdminClient() {
     );
 }
 
+// 共通ヘルパー: メールアドレスの正規化
+function normalizeEmail(email: string | null | undefined): string | null {
+    if (!email) return null;
+    return email.trim().toLowerCase();
+}
+
 export async function createMemberInvite(teamId: string, memberIds: string[], role: string = 'general') {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error("Unauthorized");
     if (!(await requireAdminRole(supabase, teamId, user.id))) throw new Error("権限がありません");
 
-    const token = crypto.randomUUID();
-    const code = Math.random().toString(36).substring(2, 8).toUpperCase();
-    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    // メンバー情報からメールアドレスを取得
+    const { data: members } = await supabase
+        .from("members")
+        .select("id, email")
+        .in("id", memberIds);
 
-    const { error } = await supabase.from("member_invitations").insert({
-        token,
-        team_id: teamId,
-        target_member_ids: memberIds,
-        role: role,
-        created_by: user.id,
-        expires_at: expiresAt,
-        code: code
-    });
-    if (error) throw new Error("招待リンクの生成に失敗しました");
-    return token;
+    const emails = new Set(members?.map(m => normalizeEmail(m.email)).filter(Boolean));
+
+    let existingInvite = null;
+    let targetEmail: string | null = null;
+
+    // 全員が同じメールアドレスを持っている場合のみ、既存招待の検索・マージを試みる
+    if (emails.size === 1) {
+        targetEmail = Array.from(emails)[0] as string;
+        const { data: invite } = await supabase
+            .from("member_invitations")
+            .select("*")
+            .eq("team_id", teamId)
+            .eq("email", targetEmail)
+            .is("used_at", null)
+            .gt("expires_at", new Date().toISOString())
+            .maybeSingle();
+        existingInvite = invite;
+    }
+
+    if (existingInvite) {
+        // 既存招待にマージ
+        const mergedIds = Array.from(new Set([...existingInvite.target_member_ids, ...memberIds]));
+        const { error } = await supabase
+            .from("member_invitations")
+            .update({ target_member_ids: mergedIds })
+            .eq("id", existingInvite.id);
+
+        if (error) throw new Error("招待の更新に失敗しました");
+        return existingInvite.token;
+    } else {
+        // 新規作成
+        const token = crypto.randomUUID();
+        const code = Math.random().toString(36).substring(2, 8).toUpperCase();
+        const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+
+        const { error } = await supabase.from("member_invitations").insert({
+            token,
+            team_id: teamId,
+            target_member_ids: memberIds,
+            role: role,
+            created_by: user.id,
+            expires_at: expiresAt,
+            code: code,
+            email: targetEmail
+        });
+        if (error) throw new Error("招待リンクの生成に失敗しました");
+        return token;
+    }
 }
 
 export async function acceptMemberInvite(token: string) {
@@ -64,7 +109,6 @@ export async function acceptMemberInvite(token: string) {
     return await processInvite(supabaseAdmin, user, invite);
 }
 
-// ★修正: コード承認 (複数ヒット対応)
 export async function acceptMemberInviteByCode(code: string) {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -72,7 +116,6 @@ export async function acceptMemberInviteByCode(code: string) {
 
     const supabaseAdmin = createAdminClient();
 
-    // .maybeSingle() ではなく .select() で全件取得
     const { data: invites } = await supabaseAdmin
         .from("member_invitations")
         .select("*")
@@ -84,7 +127,6 @@ export async function acceptMemberInviteByCode(code: string) {
         return { success: false, message: "無効な招待コードです" };
     }
 
-    // 取得できた全ての招待を処理する
     for (const invite of invites) {
         await processInvite(supabaseAdmin, user, invite);
     }
@@ -92,7 +134,6 @@ export async function acceptMemberInviteByCode(code: string) {
     return { success: true };
 }
 
-// ★修正: 処理ロジック (個別更新に変更)
 async function processInvite(supabaseAdmin: any, user: any, invite: any) {
     // 1. 家族情報の取得・作成
     let { data: familyUser } = await supabaseAdmin
@@ -116,21 +157,22 @@ async function processInvite(supabaseAdmin: any, user: any, invite: any) {
 
     // 2. メンバーとの紐付け更新
     if (invite.target_member_ids && Array.isArray(invite.target_member_ids)) {
-        // ★修正: ループで個別に更新することで確実性を向上
-        for (const memberId of invite.target_member_ids) {
-            // family_idを更新
-            const { error } = await supabaseAdmin
-                .from("members")
-                .update({ family_id: familyUser.family_id })
-                .eq("id", memberId);
+        await Promise.all(invite.target_member_ids.map(async (memberId: string) => {
+            try {
+                const { error } = await supabaseAdmin
+                    .from("members")
+                    .update({ family_id: familyUser.family_id })
+                    .eq("id", memberId);
 
-            if (!error) {
-                // 更新成功時のみグループ同期
-                await syncMemberGroups(invite.team_id, memberId);
-            } else {
-                console.error(`Failed to link member ${memberId}:`, error);
+                if (error) {
+                    console.error(`Failed to link member ${memberId}:`, error);
+                } else {
+                    await syncMemberGroups(invite.team_id, memberId);
+                }
+            } catch (e) {
+                console.error(`Exception linking member ${memberId}:`, e);
             }
-        }
+        }));
     }
 
     // 3. 管理者権限の付与
@@ -154,13 +196,14 @@ async function processInvite(supabaseAdmin: any, user: any, invite: any) {
         await supabaseAdmin.from("member_invitations")
             .delete()
             .eq("team_id", invite.team_id)
-            .eq("email", invite.email)
+            .ilike("email", invite.email)
             .neq("id", invite.id);
     }
 
     revalidatePath("/");
     return { success: true };
 }
+
 
 export async function getTeamInvitations(teamId: string) {
     const supabase = await createClient();
@@ -188,18 +231,21 @@ export async function getTeamInvitations(teamId: string) {
             continue;
         }
 
-        if (emailMap.has(inv.email)) {
-            const existing = emailMap.get(inv.email);
+        const emailKey = inv.email.trim().toLowerCase();
+
+        if (emailMap.has(emailKey)) {
+            const existing = emailMap.get(emailKey);
             const mergedTargets = Array.from(new Set([...existing.target_member_ids, ...inv.target_member_ids]));
             const isNewer = new Date(inv.created_at!) > new Date(existing.created_at!);
             const base = isNewer ? inv : existing;
 
-            emailMap.set(inv.email, {
+            emailMap.set(emailKey, {
                 ...base,
                 target_member_ids: mergedTargets,
+                email: emailKey
             });
         } else {
-            emailMap.set(inv.email, inv);
+            emailMap.set(emailKey, { ...inv, email: emailKey });
         }
     }
 
@@ -241,7 +287,7 @@ export async function cancelInvitation(inviteId: string, teamId: string) {
             .from("member_invitations")
             .delete()
             .eq("team_id", teamId)
-            .eq("email", targetInvite.email);
+            .ilike("email", targetInvite.email);
 
         if (error) return { error: "削除に失敗しました" };
     } else {
@@ -255,6 +301,197 @@ export async function cancelInvitation(inviteId: string, teamId: string) {
 
     revalidatePath(`/teams/${teamId}/members`);
     return { success: true };
+}
+
+// ★大幅修正: チーム内の招待を一括再生成し、DB内の重複を強制的にマージする
+export async function regenerateAllTeamInvitations(teamId: string, expiresIn: string = "30") {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return { error: "Unauthorized" };
+
+    if (!(await requireAdminRole(supabase, teamId, user.id))) return { error: "権限がありません" };
+
+    // 1. 有効期限の計算
+    let expiresAtDate: Date;
+    if (expiresIn === "forever") {
+        expiresAtDate = new Date();
+        expiresAtDate.setFullYear(expiresAtDate.getFullYear() + 100);
+    } else {
+        const days = parseInt(expiresIn);
+        expiresAtDate = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+    }
+    const expiresAt = expiresAtDate.toISOString();
+    let count = 0;
+
+    // 2. 既存の招待を全て取得
+    const { data: existingInvites } = await supabase
+        .from("member_invitations")
+        .select("id, target_member_ids, email")
+        .eq("team_id", teamId)
+        .is("used_at", null);
+
+    const processedMemberIds = new Set<string>();
+
+    // 3. メールアドレスごとにグルーピングしてマージ処理
+    const emailMap = new Map<string, any[]>();
+    const noEmailInvites: any[] = [];
+
+    if (existingInvites) {
+        // 分類
+        for (const inv of existingInvites) {
+            // メールアドレスがないが、紐づくメンバーから取得できるかトライ
+            let email = normalizeEmail(inv.email);
+            if (!email && inv.target_member_ids.length > 0) {
+                const { data: member } = await supabase.from("members").select("email").eq("id", inv.target_member_ids[0]).single();
+                email = normalizeEmail(member?.email);
+            }
+
+            if (email) {
+                if (!emailMap.has(email)) emailMap.set(email, []);
+                emailMap.get(email)!.push({ ...inv, email }); // emailを補完した状態で保存
+            } else {
+                noEmailInvites.push(inv);
+            }
+        }
+    }
+
+    // A. メールアドレスありのグループ: マージして更新
+    for (const [email, invites] of emailMap) {
+        // 重複があればまとめる
+        const allTargetIds = Array.from(new Set(invites.flatMap(i => i.target_member_ids)));
+
+        // 最初の1つを生かして、残りは削除
+        const primaryInvite = invites[0];
+        const invitesToDelete = invites.slice(1);
+
+        const token = crypto.randomUUID();
+        const code = Math.random().toString(36).substring(2, 8).toUpperCase();
+
+        // 生かす招待を更新
+        const { error } = await supabase
+            .from("member_invitations")
+            .update({
+                token,
+                code,
+                expires_at: expiresAt,
+                created_at: new Date().toISOString(),
+                target_member_ids: allTargetIds, // ★ここでIDを結合！
+                email: email
+            })
+            .eq("id", primaryInvite.id);
+
+        if (!error) {
+            count++;
+            allTargetIds.forEach((id: unknown) => processedMemberIds.add(id as string));
+
+            // メンバー側のClaim Code更新
+            await supabase.from("members").update({ claim_code: code }).in("id", allTargetIds);
+
+            // 不要な重複招待を削除
+            if (invitesToDelete.length > 0) {
+                await supabase
+                    .from("member_invitations")
+                    .delete()
+                    .in("id", invitesToDelete.map(i => i.id));
+            }
+        }
+    }
+
+    // B. メールアドレスなしの招待: 個別に更新
+    for (const invite of noEmailInvites) {
+        const token = crypto.randomUUID();
+        const code = Math.random().toString(36).substring(2, 8).toUpperCase();
+
+        const { error } = await supabase
+            .from("member_invitations")
+            .update({
+                token,
+                code,
+                expires_at: expiresAt,
+                created_at: new Date().toISOString()
+            })
+            .eq("id", invite.id);
+
+        if (!error) {
+            count++;
+            invite.target_member_ids.forEach((id: string) => processedMemberIds.add(id));
+            await supabase.from("members").update({ claim_code: code }).in("id", invite.target_member_ids);
+        }
+    }
+
+    // 4. まだ招待がない未連携メンバーを新規作成
+    const { data: unlinkedMembers } = await supabase
+        .from("members")
+        .select("id, name, role, email")
+        .eq("team_id", teamId)
+        .is("family_id", null)
+        .eq("status", "active");
+
+    if (unlinkedMembers && unlinkedMembers.length > 0) {
+        const membersToInvite = unlinkedMembers.filter(m => !processedMemberIds.has(m.id));
+        const newEmailGroups = new Map<string, typeof membersToInvite>();
+        const newNoEmailMembers: typeof membersToInvite = [];
+
+        // 新規作成分のグルーピング
+        for (const m of membersToInvite) {
+            const email = normalizeEmail(m.email);
+            if (email) {
+                const group = newEmailGroups.get(email) || [];
+                group.push(m);
+                newEmailGroups.set(email, group);
+            } else {
+                newNoEmailMembers.push(m);
+            }
+        }
+
+        // メールありを一括作成（※既存マージは上記で済んでいるため、ここに来るのは純粋な新規のみ）
+        for (const [email, members] of newEmailGroups) {
+            const ids = members.map(m => m.id);
+            const token = crypto.randomUUID();
+            const code = Math.random().toString(36).substring(2, 8).toUpperCase();
+            const role = members.some(m => m.role !== 'general') ? 'manager' : 'general';
+
+            const { error } = await supabase.from("member_invitations").insert({
+                token,
+                team_id: teamId,
+                target_member_ids: ids,
+                role,
+                created_by: user.id,
+                expires_at: expiresAt,
+                code,
+                email
+            });
+
+            if (!error) {
+                count++;
+                await supabase.from("members").update({ claim_code: code }).in("id", ids);
+            }
+        }
+
+        // メールなしを個別作成
+        for (const m of newNoEmailMembers) {
+            const token = crypto.randomUUID();
+            const code = Math.random().toString(36).substring(2, 8).toUpperCase();
+
+            const { error } = await supabase.from("member_invitations").insert({
+                token,
+                team_id: teamId,
+                target_member_ids: [m.id],
+                role: m.role || 'general',
+                created_by: user.id,
+                expires_at: expiresAt,
+                code,
+                email: null
+            });
+            if (!error) {
+                count++;
+                await supabase.from("members").update({ claim_code: code }).eq("id", m.id);
+            }
+        }
+    }
+
+    revalidatePath(`/teams/${teamId}/members`);
+    return { success: true, count };
 }
 
 export type CsvImportRow = {
@@ -315,7 +552,7 @@ export async function bulkManageMembers(
 
                     if (invitations) {
                         for (const invite of invitations) {
-                            const newTargets = invite.target_member_ids.filter(tid => tid !== row.id);
+                            const newTargets = invite.target_member_ids.filter((tid: string) => tid !== row.id);
                             if (newTargets.length === 0) {
                                 await supabase.from("member_invitations").delete().eq("id", invite.id);
                             } else {
@@ -333,9 +570,7 @@ export async function bulkManageMembers(
             if (row.command === 'edit') {
                 if (row.id && row.name) {
                     const updates: any = { name: row.name };
-
                     if (row.role) updates.role = row.role;
-
                     if (row.birthday) {
                         updates.birthday = row.birthday;
                         updates.birth_month = new Date(row.birthday).getMonth() + 1;
@@ -343,7 +578,9 @@ export async function bulkManageMembers(
                             updates.graduation_year = calculateGraduationYearFromDob(row.birthday, baseAge, fMonth, fDay);
                         }
                     }
-
+                    if (row.parentEmail) {
+                        updates.email = normalizeEmail(row.parentEmail);
+                    }
                     const { error } = await supabase.from("members").update(updates).eq("id", row.id).eq("team_id", teamId);
                     if (!error) {
                         results.updated++;
@@ -356,7 +593,6 @@ export async function bulkManageMembers(
             if (row.command === 'add') {
                 if (row.name) {
                     let targetId: string | null = null;
-
                     const { data: existingMember } = await supabase
                         .from("members")
                         .select("id, family_id, claim_code")
@@ -367,12 +603,10 @@ export async function bulkManageMembers(
 
                     if (existingMember) {
                         targetId = existingMember.id;
-
                         if (!existingMember.claim_code) {
                             const newCode = Math.random().toString(36).substring(2, 8).toUpperCase();
                             await supabase.from("members").update({ claim_code: newCode }).eq("id", targetId);
                         }
-
                         const updates: any = {};
                         if (row.birthday) {
                             updates.birthday = row.birthday;
@@ -382,11 +616,12 @@ export async function bulkManageMembers(
                             }
                         }
                         if (row.role) updates.role = row.role;
-
+                        if (row.parentEmail) {
+                            updates.email = normalizeEmail(row.parentEmail);
+                        }
                         if (Object.keys(updates).length > 0) {
                             await supabase.from("members").update(updates).eq("id", targetId);
                         }
-
                         results.updated++;
                     } else {
                         let retryCount = 0;
@@ -394,10 +629,11 @@ export async function bulkManageMembers(
                             const gradYear = (isSchool && row.birthday)
                                 ? calculateGraduationYearFromDob(row.birthday, baseAge, fMonth, fDay)
                                 : null;
-
                             const birthMonth = row.birthday
                                 ? new Date(row.birthday).getMonth() + 1
                                 : 4;
+
+                            const email = normalizeEmail(row.parentEmail);
 
                             const { data, error } = await supabase.from("members").insert({
                                 team_id: teamId,
@@ -407,8 +643,8 @@ export async function bulkManageMembers(
                                 graduation_year: gradYear,
                                 claim_code: Math.random().toString(36).substring(2, 8).toUpperCase(),
                                 role: row.role || 'general',
+                                email: email
                             }).select("id").single();
-
                             if (!error && data) {
                                 targetId = data.id;
                                 await syncMemberGroups(teamId, targetId);
@@ -420,7 +656,6 @@ export async function bulkManageMembers(
                             }
                         }
                     }
-
                     if (targetId) {
                         insertedMembersMap[i] = targetId;
                     }
@@ -428,16 +663,16 @@ export async function bulkManageMembers(
             }
         }
 
+        // --- 招待メール生成 ---
         rows.forEach((row, index) => {
             if (row.command !== 'add' || !insertedMembersMap[index]) return;
 
-            const email = row.parentEmail?.trim().toLowerCase();
+            const email = normalizeEmail(row.parentEmail);
             if (!email) return;
-            if (!emailGroups[email]) emailGroups[email] = { memberIds: [], role: 'general', names: [] };
 
+            if (!emailGroups[email]) emailGroups[email] = { memberIds: [], role: 'general', names: [] };
             emailGroups[email].memberIds.push(insertedMembersMap[index]);
             if (row.name) emailGroups[email].names.push(row.name);
-
             const roles = ['general', 'coach', 'manager', 'admin'];
             if (roles.indexOf(row.role || 'general') > roles.indexOf(emailGroups[email].role)) {
                 emailGroups[email].role = row.role || 'general';
@@ -460,7 +695,7 @@ export async function bulkManageMembers(
                     .from("member_invitations")
                     .select("*")
                     .eq("team_id", teamId)
-                    .eq("email", email)
+                    .ilike("email", email)
                     .is("used_at", null)
                     .gt("expires_at", new Date().toISOString())
                     .maybeSingle();
@@ -479,6 +714,7 @@ export async function bulkManageMembers(
                         target_member_ids: mergedTargets,
                         role: finalRole,
                         expires_at: expiresAt,
+                        email: email
                     }).eq("id", existingInvite.id);
 
                     token = existingInvite.token;
@@ -509,5 +745,23 @@ export async function bulkManageMembers(
         return { success: true, results };
     } catch (e: any) {
         return { success: false, message: "インポート処理中に予期せぬエラーが発生しました" };
+    }
+}
+
+export async function bulkInsertMembers(teamId: string, rows: any[], origin: string, expiresIn: string = "30") {
+    const newRows: CsvImportRow[] = rows.map((r: any) => ({
+        command: 'add',
+        name: r.name,
+        birthday: r.birthday,
+        parentEmail: r.parentEmail,
+        role: r.role
+    }));
+
+    const res = await bulkManageMembers(teamId, newRows, origin, expiresIn);
+
+    if (res.success) {
+        return { success: true, invites: res.results.invites };
+    } else {
+        return { success: false, message: res.message };
     }
 }

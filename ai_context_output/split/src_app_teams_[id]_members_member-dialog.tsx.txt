@@ -8,7 +8,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-// ImageUpload のインポートを削除
 import { Undo2, Loader2, Shield, User, UserCog, CalendarDays, Mail, Clock } from "lucide-react";
 import { toast } from "sonner";
 import { FormError } from "@/components/ui/form-error";
@@ -53,6 +52,7 @@ export function MemberDialog({
     const [birthday, setBirthday] = useState<string>("");
     const [role, setRole] = useState<string>("general");
     const [regType, setRegType] = useState<"player" | "staff">("player");
+    const [email, setEmail] = useState<string>("");
 
     useEffect(() => {
         if (open) {
@@ -64,11 +64,13 @@ export function MemberDialog({
                 setSelectedGroupIds(member.group_ids || []);
                 setBirthday(member.birthday || "");
                 setRole(member.role || "general");
+                setEmail(member.email || ""); // 既存メールをセット
             } else {
                 // 新規モード
                 setRegType("player");
                 setBirthday("");
                 setRole("general");
+                setEmail(""); // リセット
                 // 初期化時は「選手」グループを選択状態にする
                 const playerGroup = groups.find(g => g.name === "選手");
                 setSelectedGroupIds(playerGroup ? [playerGroup.id] : []);
@@ -76,7 +78,7 @@ export function MemberDialog({
         }
     }, [open, member, groups]);
 
-    // ★追加: 登録タイプ切り替え時にデフォルトグループを自動選択
+    // 登録タイプ切り替え時にデフォルトグループを自動選択
     useEffect(() => {
         if (member || !open) return; // 編集モードやダイアログが閉じている時は自動変更しない
 
@@ -106,6 +108,7 @@ export function MemberDialog({
         setErrors({});
 
         formData.set("role", role);
+        if (email) formData.set("email", email);
 
         if (teamCategory === TEAM_CATEGORY.SCHOOL) {
             if (birthday) formData.set("birthday", birthday);
@@ -162,7 +165,6 @@ export function MemberDialog({
                 <form action={handleSave} className="space-y-5 py-4">
                     <input type="hidden" name="teamId" value={teamId} />
                     <input type="hidden" name="id" value={member?.id || ""} />
-                    {/* 画像アップロード削除に伴い、avatar_urlは空文字または既存の値を維持 */}
                     <input type="hidden" name="avatar_url" value={avatarUrl} />
 
                     <div className="bg-slate-100 p-1 rounded-xl flex">
@@ -188,8 +190,6 @@ export function MemberDialog({
                         </button>
                     </div>
 
-                    {/* ImageUpload コンポーネントを削除しました */}
-
                     <div className="grid gap-4">
                         <div className="space-y-2">
                             <Label htmlFor="name">名前 <span className="text-red-500">*</span></Label>
@@ -204,23 +204,26 @@ export function MemberDialog({
                             <FormError messages={errors.name} />
                         </div>
 
-                        {/* 新規登録時のみメールアドレス入力（招待用） */}
-                        {!member && (
-                            <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 space-y-3">
-                                <div className="space-y-2">
-                                    <Label htmlFor="email" className="flex items-center gap-2 text-xs font-bold text-slate-500">
-                                        <Mail className="h-3 w-3" /> 保護者のメールアドレス (任意)
-                                    </Label>
-                                    <Input
-                                        id="email"
-                                        name="email"
-                                        type="email"
-                                        placeholder="parent@example.com"
-                                        className={cn("rounded-xl h-10 bg-white", errors.email && "border-red-300")}
-                                    />
-                                    <FormError messages={errors.email} />
-                                </div>
+                        {/* メールアドレス入力 (常時表示) */}
+                        <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 space-y-3">
+                            <div className="space-y-2">
+                                <Label htmlFor="email" className="flex items-center gap-2 text-xs font-bold text-slate-500">
+                                    <Mail className="h-3 w-3" /> 保護者のメールアドレス (招待・連絡用)
+                                </Label>
+                                <Input
+                                    id="email"
+                                    name="email"
+                                    type="email"
+                                    placeholder="parent@example.com"
+                                    value={email}
+                                    onChange={(e) => setEmail(e.target.value)}
+                                    className={cn("rounded-xl h-10 bg-white", errors.email && "border-red-300")}
+                                />
+                                <FormError messages={errors.email} />
+                            </div>
 
+                            {/* 新規登録時のみ: 招待リンクの有効期限 */}
+                            {!member && (
                                 <div className="space-y-2">
                                     <Label htmlFor="expiresIn" className="flex items-center gap-2 text-xs font-bold text-slate-500">
                                         <Clock className="h-3 w-3" /> 招待リンクの有効期限
@@ -237,8 +240,8 @@ export function MemberDialog({
                                         </SelectContent>
                                     </Select>
                                 </div>
-                            </div>
-                        )}
+                            )}
+                        </div>
 
                         {teamCategory === TEAM_CATEGORY.SCHOOL && (
                             <div className="space-y-2">

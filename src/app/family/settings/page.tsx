@@ -1,31 +1,30 @@
 import { createClient } from "@/utils/supabase/server";
-import { createClient as createSupabaseClient } from "@supabase/supabase-js"; // 追加
+import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { redirect } from "next/navigation";
 import { Card, CardHeader, CardTitle, CardContent, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
-import { createFamilyAction, deleteFamilyAction, unlinkMemberAction } from "@/actions/family-actions";
+import { createFamilyAction, deleteFamilyAction } from "@/actions/family-actions";
 import { InviteButton } from "./invite-button";
 import { ClaimMemberDialog } from "@/app/family/claim-dialog";
-import { Users, Smile, Home, Trash2, Unlink, Crown } from "lucide-react";
+import { Users, Smile, Home, Trash2, Crown } from "lucide-react";
 import { DeleteAccountSection } from "./delete-account-section";
 import { FamilyNameForm } from "./family-name-form";
-import { Database } from "@/types/supabase"; // 追加
+import { UnlinkButton } from "./unlink-button"; // ★追加
+import { Database } from "@/types/supabase";
 
 export default async function FamilySettingsPage() {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) redirect("/login");
 
-    // 認証チェック後、Adminクライアントを作成してデータ取得に使用
     const supabaseAdmin = createSupabaseClient<Database>(
         process.env.NEXT_PUBLIC_SUPABASE_URL!,
         process.env.SUPABASE_SERVICE_ROLE_KEY!,
         { auth: { persistSession: false } }
     );
 
-    // 自分の所属を確認
     const { data: familyUser } = await supabase.from("family_users").select("family_id, families(id, name, owner_id)").eq("user_id", user.id).single();
 
     if (!familyUser) {
@@ -60,7 +59,6 @@ export default async function FamilySettingsPage() {
     const family = familyUser.families as any;
     const isOwner = family.owner_id === user.id;
 
-    // ★修正: Adminクライアントを使用して、家族全員のIDを取得
     const { data: familyUsers } = await supabaseAdmin
         .from("family_users")
         .select("user_id")
@@ -70,7 +68,6 @@ export default async function FamilySettingsPage() {
 
     let members: any[] = [];
     if (userIds.length > 0) {
-        // プロフィール情報も取得
         const { data: profiles } = await supabaseAdmin
             .from("profiles")
             .select("id, name, email, avatar_url")
@@ -78,7 +75,6 @@ export default async function FamilySettingsPage() {
         members = profiles || [];
     }
 
-    // 子供（選手）情報の取得 (Adminクライアントを使用するとより確実)
     const { data: children } = await supabaseAdmin
         .from("members")
         .select("id, name, teams(name)")
@@ -164,20 +160,8 @@ export default async function FamilySettingsPage() {
                                             {child.teams?.name}
                                         </Badge>
                                     </div>
-                                    <form action={async () => {
-                                        "use server";
-                                        await unlinkMemberAction(child.id);
-                                    }}>
-                                        <Button
-                                            type="submit"
-                                            variant="ghost"
-                                            size="sm"
-                                            className="h-8 w-8 p-0 text-slate-300 hover:text-red-500 hover:bg-red-50 rounded-full"
-                                            title="連携を解除"
-                                        >
-                                            <Unlink className="h-4 w-4" />
-                                        </Button>
-                                    </form>
+                                    {/* ★修正: UnlinkButtonを使用 */}
+                                    <UnlinkButton memberId={child.id} memberName={child.name} />
                                 </div>
                             ))}
                         </div>

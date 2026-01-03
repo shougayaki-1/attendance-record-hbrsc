@@ -9,6 +9,9 @@ import { format, isBefore } from "date-fns";
 import { ja } from "date-fns/locale";
 import { z } from "zod";
 import { requireManagerRole } from "@/lib/auth-check";
+// ★追加インポート
+import { getTargetEmails, isGasEmailEnabled } from "@/lib/mail-utils";
+import { sendNotificationMail } from "@/actions/gas-actions";
 
 export type ActionResponse = {
     success?: boolean;
@@ -56,11 +59,8 @@ export async function createEvent(formData: FormData): Promise<ActionResponse> {
         targetGradYears = gradeOffsets.map(offset => calculateGraduationYear(offset, fMonth, fDay));
     }
 
-    // お知らせ・イベントフォームの学年選択 (targetGradYears) も同様に変換
     const formGradOffsets = formData.getAll("targetGradYears").map(v => parseInt(v as string));
     if (formGradOffsets.length > 0) {
-        // 重複する可能性があるのでマージまたは優先順位を考慮
-        // ここではCreateEventFormの実装に合わせて、targetGradYearsを使用
         targetGradYears = formGradOffsets.map(offset => calculateGraduationYear(offset, fMonth, fDay));
     }
 
@@ -93,8 +93,11 @@ export async function createEvent(formData: FormData): Promise<ActionResponse> {
 
     if (error) return { error: "作成に失敗しました: " + error.message };
 
+    // Notification & Email Logic
     if (!validatedFields.data.scheduledAt || new Date(validatedFields.data.scheduledAt) <= new Date()) {
         const dateStr = formatJst(validatedFields.data.startAt, "M/d(E) HH:mm");
+        
+        // 1. Push Notification
         await sendNotificationToTeam(teamId, {
             title: `【${team?.name}】新しい予定`,
             body: `${dateStr} ${validatedFields.data.title}`,
@@ -102,6 +105,35 @@ export async function createEvent(formData: FormData): Promise<ActionResponse> {
             targetGradYears: insertedEvent.target_grad_years,
             targetGroupIds: insertedEvent.target_group_ids,
         });
+
+        // 2. Email Notification (GAS)
+        if (await isGasEmailEnabled(teamId)) {
+            try {
+                const emails = await getTargetEmails(teamId, {
+                    targetGradYears: insertedEvent.target_grad_years,
+                    targetGroupIds: insertedEvent.target_group_ids
+                });
+
+                if (emails.length > 0) {
+                    const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'https://attendance-app.com';
+                    const mailBody = 
+`${team?.name || "チーム"} に新しい予定が追加されました。
+
+■ ${validatedFields.data.title}
+日時: ${dateStr}
+場所: ${validatedFields.data.location || "未定"}
+
+詳細・出欠回答はこちら:
+${baseUrl}/events/${insertedEvent.id}`;
+
+                    // Send asynchronously
+                    sendNotificationMail(emails, `【${team?.name}】予定のお知らせ`, mailBody)
+                        .catch(e => console.error("Mail Send Error:", e));
+                }
+            } catch (e) {
+                console.error("Failed to process email notifications:", e);
+            }
+        }
     }
 
     revalidatePath(`/teams/${teamId}`);
@@ -150,7 +182,6 @@ export async function createRecurringEvents(formData: FormData): Promise<ActionR
     if (selectedDays.length === 0) return { error: "曜日を1つ以上選択してください" };
     if (isBefore(endDate, startDate)) return { error: "終了日は開始日以降にしてください" };
 
-    // 学年指定 (gradeOffsets または targetGradYears)
     let gradeOffsets = formData.getAll("gradeOffsets").map(v => parseInt(v as string));
     if (gradeOffsets.length === 0) {
         gradeOffsets = formData.getAll("targetGradYears").map(v => parseInt(v as string));
@@ -212,6 +243,7 @@ export async function createRecurringEvents(formData: FormData): Promise<ActionR
     const { error } = await supabase.from("events").insert(eventsToInsert);
     if (error) return { error: "一括作成中にエラーが発生しました" };
 
+    // 1. Push Notification
     await sendNotificationToTeam(teamId, {
         title: `【${team?.name}】予定の一括追加`,
         body: `${eventsToInsert.length}件の予定（${title}）が追加されました`,
@@ -219,6 +251,36 @@ export async function createRecurringEvents(formData: FormData): Promise<ActionR
         targetGradYears: targetGradYears,
         targetGroupIds: targetGroupIds && targetGroupIds.length > 0 ? targetGroupIds : null
     });
+
+    // 2. Email Notification (GAS)
+    if (await isGasEmailEnabled(teamId)) {
+        try {
+            const emails = await getTargetEmails(teamId, {
+                targetGradYears: targetGradYears,
+                targetGroupIds: targetGroupIds && targetGroupIds.length > 0 ? targetGroupIds : null
+            });
+
+            if (emails.length > 0) {
+                const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'https://attendance-app.com';
+                const dateRangeStr = `${formatJst(startDate.toISOString(), "M/d")} 〜 ${formatJst(endDate.toISOString(), "M/d")}`;
+
+                const mailBody = 
+`${team?.name} に予定が一括追加されました。
+
+イベント名: ${title}
+追加件数: ${eventsToInsert.length}件
+期間: ${dateRangeStr}
+
+カレンダーをご確認ください:
+${baseUrl}/events`;
+
+                sendNotificationMail(emails, `【${team?.name}】予定一括追加のお知らせ`, mailBody)
+                    .catch(e => console.error("Mail Send Error:", e));
+            }
+        } catch (e) {
+            console.error("Failed to process email notifications:", e);
+        }
+    }
 
     revalidatePath(`/teams/${teamId}`);
     revalidatePath(`/events`);
@@ -259,8 +321,6 @@ export async function updateEvent(formData: FormData): Promise<ActionResponse> {
     if (gradeOffsets.length > 0) {
         targetGradYears = gradeOffsets.map(offset => calculateGraduationYear(offset, fMonth, fDay));
     } else {
-        // 更新時は空配列が「全員」を意味する場合と「変更なし」を意味する場合があるが、
-        // ここではフォームから送信された場合はそれを優先する
         targetGradYears = undefined;
     }
 
@@ -355,7 +415,6 @@ export async function sendAttendanceReminder(eventId: string): Promise<ActionRes
 
     if (!(await requireManagerRole(supabase, event.team_id, user.id))) return { error: "権限がありません" };
 
-    // メンバー取得時にグループ情報も含める
     const { data: members } = await supabase.from("members")
         .select("id, family_id, graduation_year, status, group_members(group_id)")
         .eq("team_id", event.team_id);
@@ -369,19 +428,16 @@ export async function sendAttendanceReminder(eventId: string): Promise<ActionRes
             if (answeredIds.has(m.id)) return false;
             if (m.status === 'archived') return false;
 
-            // ターゲット絞り込みロジック
             let isTarget = true;
             if ((event.target_grad_years && event.target_grad_years.length > 0) || (event.target_group_ids && event.target_group_ids.length > 0)) {
                 isTarget = false;
 
-                // 学年チェック
                 if (event.target_grad_years && event.target_grad_years.length > 0) {
                     if (m.graduation_year && event.target_grad_years.includes(m.graduation_year)) {
                         isTarget = true;
                     }
                 }
 
-                // グループチェック
                 if (!isTarget && event.target_group_ids && event.target_group_ids.length > 0 && m.group_members) {
                     const myGroups = m.group_members.map((gm: any) => gm.group_id);
                     if (myGroups.some((gid: string) => event.target_group_ids!.includes(gid))) {

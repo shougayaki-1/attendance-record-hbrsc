@@ -549,6 +549,7 @@ export type Database = {
           team_id: string
           role: string | null
           birthday: string | null
+          email: string | null // ★追加
         }
         Insert: {
           avatar_url?: string | null
@@ -563,6 +564,7 @@ export type Database = {
           team_id: string
           role?: string | null
           birthday?: string | null
+          email?: string | null // ★追加
         }
         Update: {
           avatar_url?: string | null
@@ -577,6 +579,7 @@ export type Database = {
           team_id?: string
           role?: string | null
           birthday?: string | null
+          email?: string | null // ★追加
         }
         Relationships: [
           {
@@ -669,6 +672,21 @@ export type Database = {
         }
         Relationships: []
       }
+      super_admins: {
+        Row: {
+          user_id: string
+          created_at: string | null
+        }
+        Insert: {
+          user_id: string
+          created_at?: string | null
+        }
+        Update: {
+          user_id?: string
+          created_at?: string | null
+        }
+        Relationships: []
+      }
       team_admins: {
         Row: {
           created_at: string | null
@@ -719,6 +737,8 @@ export type Database = {
           logo_url: string | null
           name: string
           owner_id: string
+          billing_plan: string
+          is_gas_enabled: boolean
         }
         Insert: {
           base_graduation_age?: number | null
@@ -733,6 +753,8 @@ export type Database = {
           logo_url?: string | null
           name: string
           owner_id: string
+          billing_plan?: string
+          is_gas_enabled?: boolean
         }
         Update: {
           base_graduation_age?: number | null
@@ -745,8 +767,10 @@ export type Database = {
           grade_config?: Json | null
           id?: string
           logo_url?: string | null
-          name: string
+          name?: string // ★修正: optionalに変更
           owner_id?: string
+          billing_plan?: string
+          is_gas_enabled?: boolean
         }
         Relationships: [
           {
@@ -766,6 +790,7 @@ export type Database = {
       claim_member: {
         Args: {
           p_claim_code: string
+          p_birth_month: number
         }
         Returns: boolean
       }

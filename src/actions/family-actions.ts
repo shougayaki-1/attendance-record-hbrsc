@@ -27,7 +27,7 @@ const familyNameSchema = z.object({
     name: z.string().min(1, "家族名を入力してください").max(30),
 });
 
-// 管理者権限クライアントの作成ヘルパー
+// 管理者権限クライアントの作成ヘルパー (既存のものをそのまま使用)
 function createAdminClient() {
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -291,25 +291,40 @@ export async function createFamilyAction() {
     revalidatePath("/");
 }
 
-// 連携解除アクション
+// ★修正: 連携解除アクション
 export async function unlinkMemberAction(memberId: string) {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { error: "Unauthorized" };
 
+    // 権限チェック: 通常クライアントで「自分がこのメンバーの保護者であるか」を確認
     const { data: m } = await supabase.from("members").select("family_id").eq("id", memberId).single();
     const { data: fu } = await supabase.from("family_users").select("family_id").eq("user_id", user.id).single();
 
-    if (!m || !fu || m.family_id !== fu.family_id) return { error: "権限がありません" };
+    if (!m || !fu || m.family_id !== fu.family_id) {
+        return { error: "権限がありません" };
+    }
+
+    // ★変更点: 書き込みは Admin Client を使用して RLS を回避する
+    const supabaseAdmin = createAdminClient();
 
     // 新しい連携コードを生成
     const newCode = Math.random().toString(36).substring(2, 8).toUpperCase();
 
     // family_idを解除し、新しいコードを付与
-    await supabase.from("members").update({
-        family_id: null,
-        claim_code: newCode
-    }).eq("id", memberId);
+    const { error } = await supabaseAdmin
+        .from("members")
+        .update({
+            family_id: null,
+            claim_code: newCode
+        })
+        .eq("id", memberId);
+
+    if (error) {
+        console.error("Unlink Error:", error);
+        return { error: "解除に失敗しました" };
+    }
 
     revalidatePath("/family/settings");
+    return { success: true };
 }
