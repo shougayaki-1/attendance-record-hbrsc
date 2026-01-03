@@ -58,18 +58,30 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <Toaster />
         <OfflineIndicator />
 
-        {/* Service Worker登録スクリプト */}
+        {/* Service Worker登録・更新スクリプト */}
         <Script id="register-sw" strategy="afterInteractive">
           {`
             if ('serviceWorker' in navigator) {
-              window.addEventListener('load', function() {
-                navigator.serviceWorker.register('/custom-sw.js')
-                  .then(function(registration) {
-                    console.log('SW registered:', registration.scope);
-                  })
-                  .catch(function(err) {
-                    console.log('SW registration failed:', err);
-                  });
+              window.addEventListener('load', async function() {
+                try {
+                  // 1. 既存のService Worker登録情報をすべて取得
+                  const registrations = await navigator.serviceWorker.getRegistrations();
+                  
+                  for (let registration of registrations) {
+                    // 2. 'custom-sw.js' 以外（以前の sw.js や workbox など）は削除する
+                    if (registration.active && !registration.active.scriptURL.includes('custom-sw.js')) {
+                      await registration.unregister();
+                      console.log('Unregistered old SW:', registration.scope);
+                    }
+                  }
+
+                  // 3. 正しい 'custom-sw.js' を登録
+                  const registration = await navigator.serviceWorker.register('/custom-sw.js');
+                  console.log('Custom SW registered:', registration.scope);
+                  
+                } catch (err) {
+                  console.error('SW registration failed:', err);
+                }
               });
             }
           `}
