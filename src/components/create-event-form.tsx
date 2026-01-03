@@ -6,16 +6,15 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Calendar } from "@/components/ui/calendar";
+// Calendar, Popover関連はOS準拠のInput type="date"に変更するため削除
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { format, addDays, getDay } from "date-fns";
 import { ja } from "date-fns/locale";
-import { CalendarIcon, Loader2, Plus, CalendarClock, Repeat, Copy, MapPin, Target } from "lucide-react";
+import { Loader2, Plus, CalendarClock, Repeat, Copy, MapPin, Target, X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { DEFAULT_GRADE_CONFIG, GradeConfig } from "@/lib/grade-logic";
+import { DEFAULT_GRADE_CONFIG } from "@/lib/grade-logic";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 import { FormError } from "@/components/ui/form-error";
@@ -123,8 +122,6 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
         }
 
         setIsSubmitting(true);
-
-        // 即時クローズのためにonSuccessを呼ぶ
         if (onSuccess) onSuccess();
         const loadingToast = toast.loading("イベントを作成中...");
 
@@ -173,17 +170,10 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
             if (res.error || res.fieldErrors) {
                 if (res.fieldErrors) setErrors(res.fieldErrors);
                 if (res.error) toast.error(res.error);
-                // エラー時はユーザーに通知するが、ダイアログは閉じてしまっているため、
-                // 深刻なエラーの場合はToastで内容を伝える。
             } else {
                 toast.success(res.count ? `${res.count}件の予定を作成しました` : "作成しました");
-                if (!isRecurring && res.id) {
-                    // 個別作成時は詳細へ飛ぶかもしれないが、一覧で確認させるならリフレッシュのみでも良い
-                    // ここでは元の挙動に合わせてリダイレクトさせる
-                    router.push(`/events/${res.id}`);
-                } else {
-                    router.push("/events");
-                }
+                if (!isRecurring && res.id) router.push(`/events/${res.id}`);
+                else router.push("/events");
                 router.refresh();
             }
         } catch (e) {
@@ -200,7 +190,7 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
     ];
 
     return (
-        <form action={handleAction} className="space-y-6 text-left">
+        <form action={handleAction} className="space-y-6 text-left w-full max-w-full overflow-x-hidden">
             <input type="hidden" name="teamId" value={selectedTeamId} />
 
             <div className="flex items-center justify-between bg-blue-50/50 p-4 rounded-2xl border border-blue-100">
@@ -258,17 +248,23 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
             ) : (
                 <div className="space-y-2">
                     <Label>日付</Label>
-                    <Popover modal={true}>
-                        <PopoverTrigger asChild>
-                            <Button variant="outline" className={cn("w-full justify-start rounded-xl h-11 bg-white border-slate-200 text-left font-normal", errors.startAt ? "border-red-300 bg-red-50" : "")}>
-                                <CalendarIcon className="mr-2 h-4 w-4 text-primary" />
-                                {date ? format(date, "yyyy/MM/dd (E)", { locale: ja }) : "日付を選択"}
-                            </Button>
-                        </PopoverTrigger>
-                        <PopoverContent className="w-auto p-0" align="start">
-                            <Calendar mode="single" selected={date} onSelect={setDate} initialFocus />
-                        </PopoverContent>
-                    </Popover>
+                    <Input
+                        type="date"
+                        required
+                        className={cn(
+                            "rounded-xl h-11 bg-white border-slate-200 w-full block",
+                            errors.startAt ? "border-red-300 bg-red-50" : ""
+                        )}
+                        value={date ? format(date, "yyyy-MM-dd") : ""}
+                        onChange={(e) => {
+                            const val = e.target.value;
+                            if (val) {
+                                setDate(new Date(val));
+                            } else {
+                                setDate(undefined);
+                            }
+                        }}
+                    />
                     <FormError messages={errors.startAt} />
                 </div>
             )}
@@ -276,11 +272,11 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-2">
                     <Label>開始時間</Label>
-                    <Input type="time" name="startTime" value={formData.startTime} onChange={(e) => setFormData({ ...formData, startTime: e.target.value })} required className="rounded-xl h-11" />
+                    <Input type="time" name="startTime" value={formData.startTime} onChange={(e) => setFormData({ ...formData, startTime: e.target.value })} required className="rounded-xl h-11 min-w-0" />
                 </div>
                 <div className="space-y-2">
                     <Label>終了時間 (任意)</Label>
-                    <Input type="time" name="endTime" value={formData.endTime} onChange={(e) => setFormData({ ...formData, endTime: e.target.value })} className="rounded-xl h-11" />
+                    <Input type="time" name="endTime" value={formData.endTime} onChange={(e) => setFormData({ ...formData, endTime: e.target.value })} className="rounded-xl h-11 min-w-0" />
                 </div>
             </div>
 
@@ -302,9 +298,9 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
 
             <div className="space-y-2">
                 <Label>場所</Label>
-                <div className="flex gap-2">
-                    <div className="flex-1">
-                        <Input placeholder="グラウンド名など" name="location" value={formData.location} onChange={(e) => setFormData({ ...formData, location: e.target.value })} className={cn("rounded-xl h-11", errors.location && "border-red-300")} />
+                <div className="flex gap-2 w-full">
+                    <div className="flex-1 min-w-0">
+                        <Input placeholder="グラウンド名など" name="location" value={formData.location} onChange={(e) => setFormData({ ...formData, location: e.target.value })} className={cn("rounded-xl h-11 w-full", errors.location && "border-red-300")} />
                         <FormError messages={errors.location} />
                     </div>
                     {myLocTemplates.length > 0 && (
@@ -312,7 +308,9 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
                             const loc = myLocTemplates.find(l => l.id === id);
                             if (loc) setFormData(prev => ({ ...prev, location: loc.name, locationUrl: loc.url || "" }));
                         }}>
-                            <SelectTrigger className="w-[100px] h-11 rounded-xl text-[10px]"><SelectValue placeholder="登録済" /></SelectTrigger>
+                            <SelectTrigger className="w-[100px] max-w-[30%] h-11 rounded-xl text-[10px] px-2 [&>span]:truncate">
+                                <SelectValue placeholder="登録済" />
+                            </SelectTrigger>
                             <SelectContent>{myLocTemplates.map(l => <SelectItem key={l.id} value={l.id}>{l.name}</SelectItem>)}</SelectContent>
                         </Select>
                     )}
@@ -418,17 +416,33 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
             </div>
 
             {!isRecurring && (
-                <div className="bg-slate-100 p-4 rounded-2xl border border-slate-200 space-y-2 mt-4">
+                <div className="bg-slate-100 p-4 rounded-2xl border border-slate-200 space-y-2 mt-4 w-full overflow-hidden">
                     <Label className="flex items-center gap-2 text-sm font-bold text-slate-700">
                         <CalendarClock className="h-4 w-4 text-primary" /> 予約投稿 (任意)
                     </Label>
-                    <Input
-                        type="datetime-local"
-                        name="scheduledAt"
-                        value={formData.scheduledAt}
-                        onChange={(e) => setFormData({ ...formData, scheduledAt: e.target.value })}
-                        className={cn("rounded-xl h-11 bg-white w-full sm:w-auto", errors.scheduledAt && "border-red-300")}
-                    />
+                    <div className="flex gap-2 items-center w-full">
+                        <Input
+                            type="datetime-local"
+                            name="scheduledAt"
+                            value={formData.scheduledAt}
+                            onChange={(e) => setFormData({ ...formData, scheduledAt: e.target.value })}
+                            className={cn(
+                                "rounded-xl h-11 bg-white flex-1 min-w-0",
+                                errors.scheduledAt && "border-red-300"
+                            )}
+                        />
+                        {formData.scheduledAt && (
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="h-11 w-11 shrink-0 rounded-xl bg-white border border-slate-200 hover:bg-red-50 text-slate-500 hover:text-red-500"
+                                onClick={() => setFormData({ ...formData, scheduledAt: "" })}
+                            >
+                                <X className="h-5 w-5" />
+                            </Button>
+                        )}
+                    </div>
                     <FormError messages={errors.scheduledAt} />
                     <p className="text-[10px] text-slate-400">指定した日時になるまで一般メンバーには表示されません。</p>
                 </div>
