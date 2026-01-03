@@ -3,8 +3,8 @@ import { redirect } from "next/navigation";
 import { EventsClient } from "./events-client";
 import { PaginationControls } from "@/components/ui/pagination-controls";
 import { EventWithTeam } from "@/types/app";
-import { ATTENDANCE_STATUS } from "@/lib/constants";
-import { getCurrentFiscalYear } from "@/lib/grade-logic"; // 追加
+import { ATTENDANCE_STATUS, ROLES } from "@/lib/constants";
+import { Role, hasRole } from "@/lib/permissions";
 
 export default async function EventsPage({
   searchParams,
@@ -24,8 +24,7 @@ export default async function EventsPage({
   const { data: familyUser } = await supabase.from("family_users").select("family_id").eq("user_id", user.id).single();
   const { data: ownedTeams } = await supabase.from("teams").select("id").eq("owner_id", user.id);
 
-  // 家族メンバー（子供）を取得
-  // ★修正: グループ情報も含めて取得
+  // 家族メンバー（子供）を取得 (判定用に属性も取得)
   let familyMembers: any[] = [];
   let familyTeamIds: string[] = [];
   if (familyUser) {
@@ -45,11 +44,17 @@ export default async function EventsPage({
     ...(ownedTeams?.map((t) => t.id) || [])
   ]));
 
+  // 権限マップ作成
+  const roleMap = new Map<string, Role>();
+  ownedTeams?.forEach(t => roleMap.set(t.id, ROLES.OWNER));
+  adminRoles?.forEach(a => roleMap.set(a.team_id, a.role as Role));
+
   // 管理権限を持つチームID
-  const manageableTeamIds = new Set([
-    ...(ownedTeams?.map((t) => t.id) || []),
-    ...(adminRoles?.filter((r) => ['admin', 'manager'].includes(r.role)).map((r) => r.team_id) || [])
-  ]);
+  const manageableTeamIds = new Set(
+    Array.from(roleMap.entries())
+      .filter(([_, role]) => hasRole(role, 'manager'))
+      .map(([id]) => id)
+  );
 
   let events: any[] = [];
   let calendarEvents: Partial<EventWithTeam>[] = [];
@@ -59,16 +64,10 @@ export default async function EventsPage({
   if (allTeamIds.length > 0) {
     const { data: teamsData } = await supabase
       .from("teams")
-      .select("id, name, fiscal_year_start_month, fiscal_year_start_day")
+      .select("id, name")
       .in("id", allTeamIds)
       .order("name");
     myTeams = teamsData || [];
-
-    // チームごとの年度設定をマップ化
-    const teamFiscalMap = new Map();
-    teamsData?.forEach(t => {
-      teamFiscalMap.set(t.id, { month: t.fiscal_year_start_month || 4, day: t.fiscal_year_start_day || 1 });
-    });
 
     const start = (page - 1) * per_page;
     const end = start + per_page - 1;
@@ -76,6 +75,7 @@ export default async function EventsPage({
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
+    // 1. リスト表示用
     const listQuery = supabase
       .from("events")
       .select("*, teams(name, logo_url), attendances(status, member_id)", { count: "exact" })
@@ -84,6 +84,7 @@ export default async function EventsPage({
       .order("start_at", { ascending: true })
       .range(start, end);
 
+    // 2. カレンダーマーカー用
     const oneYearLater = new Date();
     oneYearLater.setFullYear(oneYearLater.getFullYear() + 1);
     const oneYearAgo = new Date();
@@ -91,7 +92,7 @@ export default async function EventsPage({
 
     const calendarQuery = supabase
       .from("events")
-      .select("id, start_at, team_id, scheduled_at")
+      .select("id, start_at, team_id, scheduled_at, target_grad_years, target_group_ids")
       .in("team_id", allTeamIds)
       .gte("start_at", oneYearAgo.toISOString())
       .lte("start_at", oneYearLater.toISOString());
@@ -104,37 +105,49 @@ export default async function EventsPage({
 
     const now = new Date();
 
+    // 共通フィルタリングロジック
+    const isVisibleEvent = (event: any) => {
+      // 1. 管理者権限(Manager以上)なら予約投稿も含めて表示
+      if (manageableTeamIds.has(event.team_id)) return true;
+
+      // 2. 予約投稿チェック (一般ユーザーは未来の予約投稿不可)
+      if (event.scheduled_at && new Date(event.scheduled_at) > now) return false;
+
+      // 3. スタッフ権限(Coach)ならターゲットに関わらず表示
+      const role = roleMap.get(event.team_id);
+      if (role && hasRole(role, 'coach')) return true;
+
+      // 4. ターゲットチェック
+      const hasGradTarget = event.target_grad_years && event.target_grad_years.length > 0;
+      const hasGroupTarget = event.target_group_ids && event.target_group_ids.length > 0;
+
+      // ターゲット指定がないなら全員表示
+      if (!hasGradTarget && !hasGroupTarget) return true;
+
+      // 自分の子供が対象に含まれているかチェック
+      const myChildren = familyMembers.filter(m => m.team_id === event.team_id);
+
+      return myChildren.some(child => {
+        const isGradMatch = hasGradTarget && event.target_grad_years.includes(child.graduation_year || 0);
+        const isGroupMatch = hasGroupTarget && child.group_members?.some((gm: any) => event.target_group_ids.includes(gm.group_id));
+        return isGradMatch || isGroupMatch;
+      });
+    };
+
     events = rawEvents.map((e: any) => {
       const teamData = Array.isArray(e.teams) ? e.teams[0] : e.teams;
 
-      // ★修正: イベントのターゲット設定に基づいて、回答が必要な子供を絞り込む
+      // このイベントのチームに所属している自分の子供を特定
       const targetChildren = familyMembers.filter(m => {
         if (m.team_id !== e.team_id) return false;
-
-        // ターゲット指定がない場合は全員対象
+        // イベントのターゲット条件に合致するか
         if ((!e.target_grad_years || e.target_grad_years.length === 0) &&
           (!e.target_group_ids || e.target_group_ids.length === 0)) {
           return true;
         }
-
-        let isTarget = false;
-
-        // 学年チェック
-        if (e.target_grad_years && e.target_grad_years.length > 0 && m.graduation_year) {
-          if (e.target_grad_years.includes(m.graduation_year)) {
-            isTarget = true;
-          }
-        }
-
-        // グループチェック
-        if (!isTarget && e.target_group_ids && e.target_group_ids.length > 0 && m.group_members) {
-          const myGroupIds = m.group_members.map((gm: any) => gm.group_id);
-          if (myGroupIds.some((gid: string) => e.target_group_ids.includes(gid))) {
-            isTarget = true;
-          }
-        }
-
-        return isTarget;
+        const isGradMatch = e.target_grad_years?.includes(m.graduation_year || 0);
+        const isGroupMatch = m.group_members?.some((gm: any) => e.target_group_ids?.includes(gm.group_id));
+        return isGradMatch || isGroupMatch;
       });
 
       const required = targetChildren.length;
@@ -154,17 +167,9 @@ export default async function EventsPage({
         attendances: e.attendances || [],
         myAttendance: { required, completed }
       };
-    }).filter(event => {
-      if (manageableTeamIds.has(event.team_id)) return true;
-      if (event.scheduled_at && new Date(event.scheduled_at) > now) return false;
-      return true;
-    });
+    }).filter(isVisibleEvent); // ★フィルタリング適用
 
-    calendarEvents = rawCalendarEvents.filter((event: any) => {
-      if (manageableTeamIds.has(event.team_id)) return true;
-      if (event.scheduled_at && new Date(event.scheduled_at) > now) return false;
-      return true;
-    });
+    calendarEvents = rawCalendarEvents.filter(isVisibleEvent); // ★カレンダーマーカーも同様にフィルタリング
   }
 
   return (

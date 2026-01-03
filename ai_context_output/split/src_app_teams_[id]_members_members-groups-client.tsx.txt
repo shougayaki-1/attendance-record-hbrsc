@@ -1,29 +1,26 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
-import { UnifiedMember, MemberWithTeam } from "@/types/app";
+import { useState, useMemo } from "react";
+import { UnifiedMember } from "@/types/app";
 import { MEMBER_STATUS, TEAM_CATEGORY } from "@/lib/constants";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { UserPlus, Archive, RefreshCw, Loader2 } from "lucide-react";
+import { UserPlus, RefreshCw } from "lucide-react";
 import { CsvManager } from "@/components/csv-manager";
-import { CsvGroupManager } from "@/components/csv-group-manager";
-import { createClient } from "@/utils/supabase/client";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { getGradeLabel, GradeConfig } from "@/lib/grade-logic";
 import { Database } from "@/types/supabase";
 import { toast } from "sonner";
-// ★追加: 同期アクション
 import { syncAllTeamMembersGroups } from "./actions";
 
-// Sub Components
 import { GroupList } from "./group-list";
 import { MemberList } from "./member-list";
 import { MemberDialog } from "./member-dialog";
 import { GroupDialog } from "./group-dialog";
+import { InvitationManagerDialog, InvitationData } from "./invitation-manager-dialog";
 
 type Group = Database['public']['Tables']['groups']['Row'];
 
@@ -36,6 +33,7 @@ type Props = {
     fMonth: number;
     fDay: number;
     baseGraduationAge?: number;
+    invitations: InvitationData[];
 };
 
 export function MembersGroupsClient({
@@ -46,22 +44,39 @@ export function MembersGroupsClient({
     teamCategory,
     fMonth,
     fDay,
-    baseGraduationAge = 12
+    baseGraduationAge = 12,
+    invitations
 }: Props) {
     const [currentTab, setCurrentTab] = useState<"player" | "staff" | "all">("player");
     const [showArchived, setShowArchived] = useState(false);
     const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
     const [searchQuery, setSearchQuery] = useState("");
     const [filterGrade, setFilterGrade] = useState<string>("all");
-    const [isSyncing, setIsSyncing] = useState(false); // ★追加
+    const [isSyncing, setIsSyncing] = useState(false);
 
-    // Dialog States
     const [isMemberDialogOpen, setIsMemberDialogOpen] = useState(false);
     const [editMember, setEditMember] = useState<UnifiedMember | null>(null);
     const [isGroupDialogOpen, setIsGroupDialogOpen] = useState(false);
     const [editingGroup, setEditingGroup] = useState<Group | null>(null);
 
-    // フィルタリングロジック... (変更なし)
+    // グループごとの人数集計 (現役メンバーのみ)
+    const groupCounts = useMemo(() => {
+        const counts: Record<string, number> = {};
+        // 初期化
+        initialGroups.forEach(g => counts[g.id] = 0);
+
+        // 集計
+        initialMembers.forEach(m => {
+            if (m.status !== MEMBER_STATUS.ACTIVE) return;
+            m.group_ids?.forEach(gid => {
+                if (counts[gid] !== undefined) {
+                    counts[gid]++;
+                }
+            });
+        });
+        return counts;
+    }, [initialGroups, initialMembers]);
+
     const filteredMembers = useMemo(() => {
         return initialMembers.filter((m) => {
             if (showArchived) {
@@ -100,11 +115,7 @@ export function MembersGroupsClient({
     };
 
     const handleEditMember = (member: UnifiedMember) => {
-        if (member.is_owner) {
-            setEditMember(member);
-        } else {
-            setEditMember(member);
-        }
+        setEditMember(member);
         setIsMemberDialogOpen(true);
     };
 
@@ -113,9 +124,8 @@ export function MembersGroupsClient({
         setIsGroupDialogOpen(true);
     };
 
-    // ★追加: グループ同期ハンドラ
     const handleSyncGroups = async () => {
-        if (!confirm("全メンバーのグループ所属を再計算しますか？\n（選手/スタッフ、学年、親子関係に基づいて自動修正されます）")) return;
+        if (!confirm("全メンバーのグループ所属を再計算しますか？")) return;
         setIsSyncing(true);
         try {
             const res = await syncAllTeamMembersGroups(teamId);
@@ -129,9 +139,10 @@ export function MembersGroupsClient({
     };
 
     return (
-        <div className="h-[calc(100vh-200px)] min-h-[600px] flex flex-col lg:flex-row gap-6 text-left">
+        // ★修正: 高さ計算を調整 (140px -> 280px) して画面内に収める
+        <div className="h-[calc(100vh-280px)] min-h-[500px] flex flex-col lg:flex-row gap-6 text-left">
 
-            <div className="w-full lg:w-72 flex-shrink-0 flex flex-col gap-2">
+            <div className="w-full lg:w-72 flex-shrink-0 flex flex-col gap-2 h-full">
                 <GroupList
                     groups={initialGroups}
                     selectedGroupId={selectedGroupId}
@@ -139,6 +150,7 @@ export function MembersGroupsClient({
                     teamId={teamId}
                     totalActiveMembers={activeMembersCount}
                     showArchived={showArchived}
+                    groupCounts={groupCounts}
                     onToggleArchived={() => {
                         setShowArchived(!showArchived);
                         setSelectedGroupId(null);
@@ -150,14 +162,10 @@ export function MembersGroupsClient({
                         setIsGroupDialogOpen(true);
                     }}
                 />
-
-                <div className="hidden lg:flex justify-end pr-2">
-                    <CsvGroupManager teamId={teamId} />
-                </div>
             </div>
 
-            <Card className="flex-1 flex flex-col border-0 shadow-soft rounded-3xl overflow-hidden bg-white">
-                <div className="p-4 border-b bg-white space-y-4">
+            <Card className="flex-1 flex flex-col border-0 shadow-soft rounded-3xl overflow-hidden bg-white h-full">
+                <div className="p-4 border-b bg-white space-y-4 flex-shrink-0 z-10">
                     <div className="flex flex-col gap-4">
 
                         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -170,7 +178,6 @@ export function MembersGroupsClient({
                             </Tabs>
 
                             <div className="flex items-center gap-2">
-                                {/* ★追加: 同期ボタン */}
                                 <Button
                                     variant="ghost"
                                     size="sm"
@@ -198,7 +205,6 @@ export function MembersGroupsClient({
                                 onChange={(e) => setSearchQuery(e.target.value)}
                             />
 
-                            {/* Grade Filter */}
                             {!showArchived && teamCategory === TEAM_CATEGORY.SCHOOL && currentTab !== "staff" && (
                                 <Select value={filterGrade} onValueChange={setFilterGrade}>
                                     <SelectTrigger className="w-[110px] rounded-xl h-10 border-slate-200">
@@ -215,6 +221,8 @@ export function MembersGroupsClient({
                             )}
 
                             <div className="flex items-center gap-2 ml-auto pl-2 border-l border-slate-100">
+                                <InvitationManagerDialog teamId={teamId} invitations={invitations} />
+
                                 <CsvManager
                                     teamId={teamId}
                                     members={initialMembers}

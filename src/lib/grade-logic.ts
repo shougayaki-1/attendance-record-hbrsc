@@ -26,6 +26,48 @@ export function calculateGraduationYear(offset: number, startMonth: number = 4, 
     return currentFY + offset;
 }
 
+// 自動ラベル生成ロジック
+function getAutomaticLabel(offset: number): string | null {
+    // offset 0 = 小6 (基準)
+
+    // 大学院や社会人など (マイナス方向へ拡張)
+    if (offset <= -11) return "OB/OG";
+
+    // 大学: -7(大1) ~ -10(大4)
+    if (offset >= -10 && offset <= -7) {
+        const grade = 4 - (-7 - offset);
+        return `大${grade}`;
+    }
+    // 高校: -4(高1) ~ -6(高3)
+    if (offset >= -6 && offset <= -4) {
+        const grade = 3 - (-4 - offset);
+        return `高${grade}`;
+    }
+    // 中学: -1(中1) ~ -3(中3)
+    if (offset >= -3 && offset <= -1) {
+        const grade = 3 - (-1 - offset);
+        return `中${grade}`;
+    }
+    // 小学校: 0(小6) ~ 5(小1)
+    if (offset >= 0 && offset <= 5) {
+        const grade = 6 - offset;
+        return `小${grade}`;
+    }
+    // 幼稚園: 6(年長) ~ 8(年少)
+    if (offset === 6) return "年長";
+    if (offset === 7) return "年中";
+    if (offset === 8) return "年少";
+
+    // 未就園児など (プラス方向へ拡張)
+    if (offset === 9) return "2歳児";
+    if (offset === 10) return "1歳児";
+    if (offset === 11) return "0歳児";
+
+    // 範囲外でも計算可能な場合は「小-1」のような表示を避けるためnullを返す
+    // -> 呼び出し元で "〇年卒" にフォールバックされる
+    return null;
+}
+
 export function getGradeLabel(
     graduationYear: number | null,
     config: GradeConfig[] = DEFAULT_GRADE_CONFIG,
@@ -37,13 +79,15 @@ export function getGradeLabel(
     const currentFY = getCurrentFiscalYear(startMonth, startDay);
     const diff = graduationYear - currentFY;
 
-    // ★修正: 設定リストにある場合はそれを最優先で返す（マイナス値でも設定があれば有効）
+    // 1. 設定リストにある場合はそれを最優先
     const match = config.find((c) => c.offset === diff);
     if (match) return match.label;
 
-    // 設定になく、かつマイナスの場合はOB/OG
-    if (diff < 0) return "OB/OG";
+    // 2. 設定になくても、一般的な学校範囲なら自動生成する
+    const autoLabel = getAutomaticLabel(diff);
+    if (autoLabel) return autoLabel;
 
+    // 3. それでも当てはまらない場合は年卒表記
     return `${graduationYear}卒`;
 }
 
@@ -56,15 +100,14 @@ export const DEFAULT_GRADE_CONFIG: GradeConfig[] = [
     { label: "小1", offset: 5 },
 ];
 
-// プリセット定義 (GradeConfigEditorで使用)
 export const GRADE_PRESETS = {
     kindergarten: [
-        { label: "年長", offset: 0 },
+        { label: "年長", offset: 0 }, // 基準年齢6歳の場合
         { label: "年中", offset: 1 },
         { label: "年少", offset: 2 },
     ],
     elementary: [
-        { label: "小6", offset: 0 },
+        { label: "小6", offset: 0 }, // 基準年齢12歳の場合
         { label: "小5", offset: 1 },
         { label: "小4", offset: 2 },
         { label: "小3", offset: 3 },
@@ -89,7 +132,6 @@ export const GRADE_PRESETS = {
     ],
 };
 
-// 生年月日から卒業年度を算出
 export function calculateGraduationYearFromDob(dobStr: string, baseAge: number = 12, startMonth: number = 4, startDay: number = 1): number {
     if (!dobStr) return 0;
 

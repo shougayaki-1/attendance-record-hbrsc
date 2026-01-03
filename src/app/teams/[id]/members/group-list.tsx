@@ -13,6 +13,7 @@ import {
 import { FolderOpen, Plus, Trash2, Archive, Settings, CornerDownRight, Search, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import { CsvGroupManager } from "@/components/csv-group-manager";
 
 type Group = Database['public']['Tables']['groups']['Row'];
 
@@ -23,6 +24,7 @@ type Props = {
     teamId: string;
     totalActiveMembers: number;
     showArchived: boolean;
+    groupCounts: Record<string, number>;
     onToggleArchived: () => void;
     onOpenCreateDialog: () => void;
     onEditGroup: (group: Group) => void;
@@ -35,6 +37,7 @@ export function GroupList({
     teamId,
     totalActiveMembers,
     showArchived,
+    groupCounts,
     onToggleArchived,
     onOpenCreateDialog,
     onEditGroup
@@ -43,7 +46,6 @@ export function GroupList({
     const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
     const [isDeleting, setIsDeleting] = useState(false);
 
-    // ★追加: グループのフィルタリング
     const filteredGroups = groups.filter(g =>
         g.name.toLowerCase().includes(searchQuery.toLowerCase())
     );
@@ -63,7 +65,6 @@ export function GroupList({
         }
     };
 
-    // グループを階層構造に整理して表示
     const renderGroupItem = (g: Group, level: number = 0) => (
         <div
             key={g.id}
@@ -74,59 +75,74 @@ export function GroupList({
             )}
             onClick={() => onSelectGroup(g.id)}
         >
-            <div className="flex items-center gap-2 overflow-hidden">
-                {level > 0 && <CornerDownRight size={12} className="text-slate-300" />}
+            <div className="flex items-center gap-2 overflow-hidden flex-1 min-w-0">
+                {level > 0 && <CornerDownRight size={12} className={cn("flex-shrink-0", selectedGroupId === g.id ? "text-white/70" : "text-slate-300")} />}
                 <FolderOpen size={16} className="flex-shrink-0" />
                 <span className="truncate">{g.name}</span>
             </div>
 
-            <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                <Button
-                    variant="ghost"
-                    size="icon"
-                    className={cn(
-                        "h-6 w-6 hover:bg-white/20",
-                        selectedGroupId === g.id ? "text-white hover:text-white" : "text-slate-400 hover:text-primary"
-                    )}
-                    onClick={(e) => {
-                        e.stopPropagation();
-                        onEditGroup(g);
-                    }}
-                >
-                    <Settings size={12} />
-                </Button>
-                <Button
-                    variant="ghost"
-                    size="icon"
-                    className={cn(
-                        "h-6 w-6 hover:bg-white/20",
-                        selectedGroupId === g.id ? "text-white hover:text-white" : "text-slate-400 hover:text-red-500"
-                    )}
-                    onClick={(e) => {
-                        e.stopPropagation();
-                        setDeleteTarget({ id: g.id, name: g.name });
-                    }}
-                >
-                    <Trash2 size={12} />
-                </Button>
+            <div className="flex items-center gap-1">
+                <div className="group-hover:hidden">
+                    <Badge
+                        variant={selectedGroupId === g.id ? "secondary" : "outline"}
+                        className={cn(
+                            "text-[10px] h-5 px-1.5",
+                            selectedGroupId !== g.id ? "text-slate-400 border-slate-200" : "bg-white/20 text-white border-transparent"
+                        )}
+                    >
+                        {groupCounts[g.id] || 0}
+                    </Badge>
+                </div>
+
+                <div className="hidden group-hover:flex items-center gap-1 animate-in fade-in duration-200">
+                    <Button
+                        variant="ghost"
+                        size="icon"
+                        className={cn(
+                            "h-6 w-6 hover:bg-white/20",
+                            selectedGroupId === g.id ? "text-white hover:text-white" : "text-slate-400 hover:text-primary"
+                        )}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            onEditGroup(g);
+                        }}
+                    >
+                        <Settings size={12} />
+                    </Button>
+                    <Button
+                        variant="ghost"
+                        size="icon"
+                        className={cn(
+                            "h-6 w-6 hover:bg-white/20",
+                            selectedGroupId === g.id ? "text-white hover:text-white" : "text-slate-400 hover:text-red-500"
+                        )}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            setDeleteTarget({ id: g.id, name: g.name });
+                        }}
+                    >
+                        <Trash2 size={12} />
+                    </Button>
+                </div>
             </div>
         </div>
     );
 
-    // 検索中は階層構造を無視してフラットに表示
     const isSearching = searchQuery.length > 0;
     const rootGroups = filteredGroups.filter(g => !g.parent_group_id);
 
     return (
-        <Card className="hidden lg:flex w-72 flex-col border-0 shadow-soft rounded-3xl overflow-hidden bg-white">
-            <div className="p-4 border-b bg-slate-50/50 space-y-3">
+        <Card className="hidden lg:flex w-72 flex-col border-0 shadow-soft rounded-3xl overflow-hidden bg-white h-full">
+            <div className="p-4 border-b bg-slate-50/50 space-y-3 flex-shrink-0">
                 <div className="flex justify-between items-center">
                     <h3 className="font-bold text-slate-700 text-sm">GROUPS</h3>
-                    <Button variant="ghost" size="icon" className="h-6 w-6" onClick={onOpenCreateDialog}>
-                        <Plus size={16} className="text-primary" />
-                    </Button>
+                    <div className="flex gap-1">
+                        <CsvGroupManager teamId={teamId} />
+                        <Button variant="ghost" size="icon" className="h-8 w-8 text-slate-400 hover:text-primary" onClick={onOpenCreateDialog} title="グループ作成">
+                            <Plus size={18} />
+                        </Button>
+                    </div>
                 </div>
-                {/* ★追加: グループ検索ボックス */}
                 <div className="relative">
                     <Search className="absolute left-2 top-2 h-3 w-3 text-slate-400" />
                     <Input
@@ -150,17 +166,21 @@ export function GroupList({
                         <FolderOpen size={16} />
                         <span>全員</span>
                     </div>
-                    <Badge variant={selectedGroupId === null ? "outline" : "secondary"}>
+                    {/* ★修正: 選択時は白文字・白枠線にする */}
+                    <Badge
+                        variant={selectedGroupId === null ? "outline" : "secondary"}
+                        className={cn(
+                            selectedGroupId === null ? "text-white border-white/50" : ""
+                        )}
+                    >
                         {totalActiveMembers}
                     </Badge>
                 </div>
 
                 <div className="mt-2 space-y-1">
                     {isSearching ? (
-                        // 検索時はフラット表示
                         filteredGroups.map(g => renderGroupItem(g, 0))
                     ) : (
-                        // 通常時は階層表示
                         rootGroups.map(parent => (
                             <div key={parent.id}>
                                 {renderGroupItem(parent, 0)}
@@ -176,7 +196,7 @@ export function GroupList({
                 </div>
             </div>
 
-            <div className="p-4 border-t bg-slate-50/30">
+            <div className="p-4 border-t bg-slate-50/30 flex-shrink-0">
                 <Button
                     variant={showArchived ? "secondary" : "ghost"}
                     className={cn(
@@ -190,7 +210,6 @@ export function GroupList({
                 </Button>
             </div>
 
-            {/* ★追加: 独自の削除確認ダイアログ */}
             <Dialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
                 <DialogContent>
                     <DialogHeader>

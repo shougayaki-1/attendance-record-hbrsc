@@ -1,14 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { addMember } from "@/app/teams/[id]/members/actions"; // パス修正: 正しいアクション場所へ
+import { addMember } from "@/app/teams/[id]/members/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DEFAULT_GRADE_CONFIG } from "@/lib/grade-logic";
-import { UserPlus, Loader2, Shield, Mail } from "lucide-react";
+import { UserPlus, Loader2, Shield, Mail, Clock } from "lucide-react";
 import { toast } from "sonner";
 import { FormError } from "@/components/ui/form-error";
 import { cn } from "@/lib/utils";
@@ -30,9 +30,6 @@ export function AddMemberDialog({ teamId, category }: { teamId: string; category
             setIsSubmitting(false);
         } else {
             toast.success("メンバーを登録しました");
-            if (res.count && res.count > 0) {
-                // 招待メール送信のメッセージがあれば表示（アクションの実装次第）
-            }
             setOpen(false);
             setIsSubmitting(false);
         }
@@ -71,21 +68,37 @@ export function AddMemberDialog({ teamId, category }: { teamId: string; category
                         <FormError messages={errors.name} />
                     </div>
 
-                    <div className="space-y-2">
-                        <Label htmlFor="email" className="flex items-center gap-2">
-                            <Mail className="h-3 w-3" /> 保護者のメールアドレス (任意)
-                        </Label>
-                        <Input
-                            id="email"
-                            name="email"
-                            type="email"
-                            placeholder="parent@example.com"
-                            className={cn("rounded-xl h-11", errors.email && "border-red-300")}
-                        />
-                        <p className="text-[10px] text-slate-400">
-                            入力すると、連携用の招待メールが自動送信されます。
-                        </p>
-                        <FormError messages={errors.email} />
+                    <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 space-y-3">
+                        <div className="space-y-2">
+                            <Label htmlFor="email" className="flex items-center gap-2 text-xs font-bold text-slate-500">
+                                <Mail className="h-3 w-3" /> 保護者のメールアドレス (任意)
+                            </Label>
+                            <Input
+                                id="email"
+                                name="email"
+                                type="email"
+                                placeholder="parent@example.com"
+                                className={cn("rounded-xl h-10 bg-white", errors.email && "border-red-300")}
+                            />
+                            <FormError messages={errors.email} />
+                        </div>
+
+                        <div className="space-y-2">
+                            <Label htmlFor="expiresIn" className="flex items-center gap-2 text-xs font-bold text-slate-500">
+                                <Clock className="h-3 w-3" /> 招待リンクの有効期限
+                            </Label>
+                            <Select name="expiresIn" defaultValue="30">
+                                <SelectTrigger className="rounded-xl h-10 bg-white border-slate-200">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="1">24時間</SelectItem>
+                                    <SelectItem value="7">7日間</SelectItem>
+                                    <SelectItem value="30">30日間 (デフォルト)</SelectItem>
+                                    <SelectItem value="forever">無期限</SelectItem>
+                                </SelectContent>
+                            </Select>
+                        </div>
                     </div>
 
                     <div className="grid grid-cols-2 gap-4">

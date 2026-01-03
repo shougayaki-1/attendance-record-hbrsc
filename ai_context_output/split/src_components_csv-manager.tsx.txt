@@ -10,14 +10,14 @@ import { Input } from "@/components/ui/input";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-// ★修正: FileDown を追加
-import { FileUp, Loader2, Download, Copy, Info, AlertTriangle, FileSpreadsheet, Check, Upload, Trash2, AlertCircle, FileDown } from "lucide-react";
+import { FileUp, Loader2, Download, Copy, Info, AlertTriangle, FileSpreadsheet, Check, Upload, Trash2, AlertCircle, Clock } from "lucide-react";
 import { bulkInsertMembers } from "@/actions/member-invite-actions";
 import { toast } from "sonner";
 import { Member } from "@/types/app";
 import { cn } from "@/lib/utils";
 import { calculateGraduationYearFromDob, getGradeLabel, GradeConfig } from "@/lib/grade-logic";
 import { TEAM_CATEGORY } from "@/lib/constants";
+import { Label } from "@/components/ui/label"; // Label追加
 
 type Props = {
     teamId: string;
@@ -50,6 +50,7 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
 
     const [previewData, setPreviewData] = useState<PreviewRow[]>([]);
     const [inviteResult, setInviteResult] = useState<{ email: string; url: string; names: string[] }[] | null>(null);
+    const [expiresIn, setExpiresIn] = useState("30"); // ★追加
 
     const handleExport = () => {
         const data = members.map(m => ({
@@ -186,7 +187,8 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
 
         setIsProcessing(true);
         try {
-            const res = await bulkInsertMembers(teamId, validData, window.location.origin);
+            // ★修正: expiresIn を渡す
+            const res = await bulkInsertMembers(teamId, validData, window.location.origin, expiresIn);
             if (res.success) {
                 toast.success("登録が完了しました");
                 if (res.invites && res.invites.length > 0) {
@@ -209,6 +211,7 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
         setStep("guide");
         setPreviewData([]);
         setInviteResult(null);
+        setExpiresIn("30"); // Reset expiration
     };
 
     const getCalculatedGrade = (dob: string) => {
@@ -376,8 +379,24 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
                                         </TableBody>
                                     </Table>
                                 </div>
-                                <div className="text-right text-xs text-slate-500">
-                                    登録予定: {previewData.filter(d => !d.error).length}件 / エラー: {previewData.filter(d => d.error).length}件
+                                <div className="text-right text-xs text-slate-500 flex justify-between items-center">
+                                    <div className="flex items-center gap-2">
+                                        <Label htmlFor="csv-expires" className="text-xs font-bold text-slate-500 flex items-center gap-1">
+                                            <Clock className="h-3 w-3" /> 招待リンク期限:
+                                        </Label>
+                                        <Select value={expiresIn} onValueChange={setExpiresIn}>
+                                            <SelectTrigger id="csv-expires" className="h-8 w-[100px] text-xs">
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="1">24時間</SelectItem>
+                                                <SelectItem value="7">7日間</SelectItem>
+                                                <SelectItem value="30">30日間</SelectItem>
+                                                <SelectItem value="forever">無期限</SelectItem>
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                    <span>登録予定: {previewData.filter(d => !d.error).length}件 / エラー: {previewData.filter(d => d.error).length}件</span>
                                 </div>
 
                                 <DialogFooter>
@@ -427,7 +446,7 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
                 </Dialog>
 
                 <Button variant="ghost" onClick={handleExport} disabled={members.length === 0} className="rounded-xl text-slate-400 hover:text-primary" title="メンバー一覧をエクスポート">
-                    <FileDown className="h-5 w-5" />
+                    <Download className="h-5 w-5" />
                 </Button>
 
                 <input type="file" ref={fileInputRef} accept=".csv" className="hidden" onChange={handleFileChange} />

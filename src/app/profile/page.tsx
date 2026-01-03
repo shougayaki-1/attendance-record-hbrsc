@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
-import { User, LogOut, ArrowLeft, Calendar, Copy, Check, Lock, RefreshCw, Bell, AlertCircle } from "lucide-react";
+import { User, LogOut, ArrowLeft, Calendar, Copy, Check, Lock, RefreshCw, Bell, AlertCircle, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { ImageUpload } from "@/components/ui/image-upload";
@@ -17,7 +17,7 @@ import { regenerateCalendarToken } from "@/actions/user-actions";
 import { FormError } from "@/components/ui/form-error";
 import { LoadingScreen } from "@/components/ui/loading-screen";
 import { PushNotificationManager } from "@/components/push-notification-manager";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 
 export default function ProfilePage() {
     const router = useRouter();
@@ -33,7 +33,11 @@ export default function ProfilePage() {
     const [avatarUrl, setAvatarUrl] = useState("");
     const [currentAvatarUrl, setCurrentAvatarUrl] = useState("");
     const [calendarToken, setCalendarToken] = useState("");
-    const [provider, setProvider] = useState<string>("email"); // ログインプロバイダ
+
+    // ログイン情報の詳細
+    const [currentMethod, setCurrentMethod] = useState<string>("");
+    const [linkedProviders, setLinkedProviders] = useState<string[]>([]);
+    const [isOAuthLogin, setIsOAuthLogin] = useState(false); // ★追加
 
     const [newEmail, setNewEmail] = useState("");
     const [newPassword, setNewPassword] = useState("");
@@ -49,14 +53,61 @@ export default function ProfilePage() {
     const fetchProfile = async () => {
         setLoading(true);
         try {
-            const { data: { user } } = await supabase.auth.getUser();
-            if (!user) {
+            const { data: { session } } = await supabase.auth.getSession();
+            if (!session) {
                 router.push("/login");
                 return;
             }
-            setEmail(user.email || "");
-            setProvider(user.app_metadata.provider || "email");
 
+            const user = session.user;
+            setEmail(user.email || "");
+
+            // --- 1. 現在のログイン方法の判定 ---
+            const amr = ((session.user as any)?.amr || []).sort((a: any, b: any) => b.timestamp - a.timestamp);
+            const latestAuth = amr.length > 0 ? amr[0] : null;
+
+            let methodLabel = "";
+            let isOAuth = false;
+
+            if (latestAuth && 'method' in latestAuth) {
+                if (latestAuth.method === 'oauth') {
+                    // @ts-ignore
+                    methodLabel = latestAuth.provider ? `Social (${latestAuth.provider})` : "Social";
+                    isOAuth = true;
+                } else if (latestAuth.method === 'password') {
+                    methodLabel = "Email/Password";
+                }
+            }
+
+            // フォールバック判定
+            if (!methodLabel) {
+                const identities = user.identities || [];
+                const sortedIdentities = identities.sort((a, b) => {
+                    return new Date(b.last_sign_in_at || 0).getTime() - new Date(a.last_sign_in_at || 0).getTime();
+                });
+
+                const latestIdentity = sortedIdentities[0];
+                if (latestIdentity) {
+                    if (latestIdentity.provider === 'email') {
+                        methodLabel = "Email/Password";
+                    } else {
+                        methodLabel = `Social (${latestIdentity.provider})`;
+                        isOAuth = true;
+                    }
+                } else {
+                    methodLabel = "不明";
+                }
+            }
+            setCurrentMethod(methodLabel);
+            setIsOAuthLogin(isOAuth); // ★セット
+
+            // --- 2. 連携済みプロバイダ一覧 ---
+            const providers = user.app_metadata.providers || [];
+            const identityProviders = (user.identities || []).map((i: any) => i.provider);
+            const allProviders = Array.from(new Set([...providers, ...identityProviders]));
+            setLinkedProviders(allProviders);
+
+            // --- 3. プロフィール取得 ---
             const { data: profile } = await supabase
                 .from("profiles")
                 .select("*")
@@ -160,7 +211,9 @@ export default function ProfilePage() {
 
     if (loading) return <LoadingScreen />;
 
-    const isEmailProvider = provider === "email";
+    // 変更可能条件: パスワードを持っていて、かつ OAuthログイン中ではない
+    const hasPasswordCapability = linkedProviders.includes("email");
+    const canChangeSecurity = hasPasswordCapability && !isOAuthLogin;
 
     return (
         <div className="max-w-2xl mx-auto p-4 md:p-8 space-y-6 pb-24 text-left">
@@ -169,6 +222,17 @@ export default function ProfilePage() {
                     <ArrowLeft className="h-5 w-5" />
                 </Button>
                 <h1 className="text-2xl font-bold">アカウント設定</h1>
+            </div>
+
+            {/* ログイン状況の表示 */}
+            <div className="flex items-center gap-2 text-xs text-slate-500 bg-slate-50 p-3 rounded-xl border border-slate-100">
+                <ShieldCheck className="h-4 w-4 text-green-600" />
+                <span>
+                    現在のログイン: <span className="font-bold">{currentMethod}</span>
+                    <span className="text-slate-400 ml-2">
+                        (連携済み: {linkedProviders.length > 0 ? linkedProviders.join(", ") : "なし"})
+                    </span>
+                </span>
             </div>
 
             <Card className="border-0 shadow-soft rounded-2xl">
@@ -191,11 +255,6 @@ export default function ProfilePage() {
                     <div className="grid gap-2">
                         <Label>現在のメールアドレス</Label>
                         <Input value={email} disabled className="rounded-xl h-11 bg-slate-50" />
-                        {!isEmailProvider && (
-                            <p className="text-xs text-slate-400">
-                                {provider} アカウントでログイン中
-                            </p>
-                        )}
                     </div>
                 </CardContent>
                 <CardFooter className="bg-slate-50/50 justify-end rounded-b-2xl p-4">
@@ -221,7 +280,7 @@ export default function ProfilePage() {
                     <CardDescription>メールアドレスやパスワードを変更できます。</CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
-                    {isEmailProvider ? (
+                    {canChangeSecurity ? (
                         <>
                             <div className="grid gap-2">
                                 <Label>新しいメールアドレス</Label>
@@ -240,13 +299,24 @@ export default function ProfilePage() {
                     ) : (
                         <Alert className="bg-slate-50 border-slate-200">
                             <AlertCircle className="h-4 w-4 text-slate-400" />
-                            <AlertDescription className="text-xs text-slate-500">
-                                Googleアカウント等でログインしているため、パスワードの変更はできません。
+                            <AlertTitle className="text-sm font-bold text-slate-700">設定変更不可</AlertTitle>
+                            <AlertDescription className="text-xs text-slate-500 mt-1">
+                                {isOAuthLogin ? (
+                                    <>
+                                        現在、Google等の外部サービスでログインしています。<br />
+                                        セキュリティ設定を変更するには、一度ログアウトし、メールアドレスとパスワードでログインし直してください。
+                                    </>
+                                ) : (
+                                    <>
+                                        パスワードが設定されていません。<br />
+                                        設定するにはログアウト後、「パスワードを忘れた場合」から手続きを行ってください。
+                                    </>
+                                )}
                             </AlertDescription>
                         </Alert>
                     )}
                 </CardContent>
-                {isEmailProvider && (
+                {canChangeSecurity && (
                     <CardFooter className="bg-slate-50/50 justify-end rounded-b-2xl p-4">
                         <Button onClick={handleUpdateSecurity} disabled={isSecSaving || (!newEmail && !newPassword)} className="rounded-xl font-bold px-8">
                             {isSecSaving ? "保存中..." : "変更を保存"}

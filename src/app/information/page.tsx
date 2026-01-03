@@ -3,6 +3,8 @@ import { redirect } from "next/navigation";
 import { InformationClient } from "./information-client";
 import { PaginationControls } from "@/components/ui/pagination-controls";
 import { AnnouncementWithTeam } from "@/types/app";
+import { hasRole, Role } from "@/lib/permissions";
+import { ROLES } from "@/lib/constants";
 
 export default async function InformationListPage({
     searchParams,
@@ -17,15 +19,19 @@ export default async function InformationListPage({
     const page = typeof params.page === "string" ? Number(params.page) : 1;
     const per_page = typeof params.per_page === "string" ? Number(params.per_page) : 10;
 
-    // 1. 権限情報の取得 (Overviewと同じ確実なロジックに変更)
     const { data: adminRoles } = await supabase.from("team_admins").select("team_id, role").eq("user_id", user.id);
     const { data: familyUser } = await supabase.from("family_users").select("family_id").eq("user_id", user.id).single();
     const { data: ownedTeams } = await supabase.from("teams").select("id").eq("owner_id", user.id);
 
+    // ★修正: 判定用メンバー情報の取得 (学年とグループ情報を含める)
+    let familyMembers: any[] = [];
     let familyTeamIds: string[] = [];
     if (familyUser) {
-        const { data: members } = await supabase.from("members").select("team_id").eq("family_id", familyUser.family_id);
-        familyTeamIds = members?.map((m) => m.team_id) || [];
+        const { data } = await supabase.from("members")
+            .select("id, team_id, graduation_year, group_members(group_id)")
+            .eq("family_id", familyUser.family_id);
+        familyMembers = data || [];
+        familyTeamIds = familyMembers.map((m) => m.team_id);
     }
 
     const allTeamIds = Array.from(new Set([
@@ -34,17 +40,23 @@ export default async function InformationListPage({
         ...(ownedTeams?.map((t) => t.id) || [])
     ]));
 
-    const manageableTeamIds = new Set([
-        ...(ownedTeams?.map((t) => t.id) || []),
-        ...(adminRoles?.filter((r) => ['admin', 'manager'].includes(r.role)).map((r) => r.team_id) || [])
-    ]);
+    // 権限マップ作成
+    const roleMap = new Map<string, Role>();
+    ownedTeams?.forEach(t => roleMap.set(t.id, ROLES.OWNER));
+    adminRoles?.forEach(a => roleMap.set(a.team_id, a.role as Role));
+
+    // 管理者権限(Manager以上)を持つチームID
+    const manageableTeamIds = new Set(
+        Array.from(roleMap.entries())
+            .filter(([_, role]) => hasRole(role, 'manager'))
+            .map(([id]) => id)
+    );
 
     let announcements: AnnouncementWithTeam[] = [];
     let totalCount = 0;
     let myTeams: { id: string; name: string }[] = [];
 
     if (allTeamIds.length > 0) {
-        // チーム情報の取得
         const { data: teamsData } = await supabase
             .from("teams")
             .select("id, name")
@@ -68,7 +80,6 @@ export default async function InformationListPage({
 
         const now = new Date();
 
-        // 型変換とフィルタリング
         announcements = rawData.map((item: any) => {
             const teamData = Array.isArray(item.teams) ? item.teams[0] : item.teams;
             return {
@@ -77,9 +88,43 @@ export default async function InformationListPage({
                 announcement_reads: item.announcement_reads || []
             };
         }).filter(item => {
+            // 1. 管理者権限(Manager以上)があれば予約投稿も含めて表示
             if (manageableTeamIds.has(item.team_id)) return true;
+
+            // 2. スタッフ権限(Coach)ならターゲットに関わらず表示
+            const role = roleMap.get(item.team_id);
+            if (role && hasRole(role, 'coach')) return true;
+
+            // 3. 予約投稿チェック (一般ユーザーは未来の投稿不可)
             if (item.scheduled_at && new Date(item.scheduled_at) > now) return false;
-            return true;
+
+            // 4. ★修正: ターゲットチェック
+            const hasGradTarget = item.target_grad_years && item.target_grad_years.length > 0;
+            const hasGroupTarget = item.target_group_ids && item.target_group_ids.length > 0;
+
+            // ターゲット指定がないなら全員対象
+            if (!hasGradTarget && !hasGroupTarget) return true;
+
+            // 自分の子供が対象かチェック
+            const myChildren = familyMembers.filter(m => m.team_id === item.team_id);
+
+            const isTarget = myChildren.some(child => {
+                let isMatch = false;
+                // 学年チェック
+                if (hasGradTarget && item.target_grad_years!.includes(child.graduation_year || 0)) {
+                    isMatch = true;
+                }
+                // グループチェック
+                if (!isMatch && hasGroupTarget && child.group_members) {
+                    const childGroups = child.group_members.map((gm: any) => gm.group_id);
+                    if (childGroups.some((gid: string) => item.target_group_ids!.includes(gid))) {
+                        isMatch = true;
+                    }
+                }
+                return isMatch;
+            });
+
+            return isTarget;
         });
     }
 

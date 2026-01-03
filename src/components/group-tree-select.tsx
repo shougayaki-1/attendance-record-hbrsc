@@ -12,11 +12,10 @@ type Props = {
     groups: Group[];
     selectedIds: string[];
     onChange: (ids: string[]) => void;
-    name?: string; // フォーム送信用のname属性
+    name?: string;
 };
 
 export function GroupTreeSelect({ groups, selectedIds, onChange, name }: Props) {
-    // 階層構造付きのリストを作成するヘルパー
     const buildTree = () => {
         const rootGroups = groups.filter(g => !g.parent_group_id);
         const result: { group: Group; level: number }[] = [];
@@ -55,7 +54,6 @@ export function GroupTreeSelect({ groups, selectedIds, onChange, name }: Props) 
                         level > 0 && "ml-4"
                     )}
                 >
-                    {/* インデントとアイコン */}
                     <div className="flex items-center text-slate-400 shrink-0">
                         {level > 0 && <CornerDownRight size={14} className="mr-1" />}
                         <Folder size={14} className={cn(level === 0 ? "text-primary/70" : "text-slate-400")} />

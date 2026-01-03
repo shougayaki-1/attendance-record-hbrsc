@@ -10,7 +10,7 @@ import { GlobalData } from "@/types/app";
 
 type Props = {
   teams: GlobalData['teams'];
-  groups: GlobalData['groups']; // ★追加
+  groups: GlobalData['groups'];
   eventTemplates: GlobalData['eventTemplates'];
   locationTemplates: GlobalData['locationTemplates'];
   descTemplates: GlobalData['descTemplates'];
@@ -49,10 +49,11 @@ export function GlobalCreateEventDialog({ teams, groups, eventTemplates, locatio
           <CreateEventForm
             key={formKey}
             teams={contextTeamId ? [...teams.filter(t => t.id === contextTeamId), ...teams.filter(t => t.id !== contextTeamId)] : teams}
-            groups={groups} // ★追加
+            groups={groups}
             eventTemplates={eventTemplates}
             locationTemplates={locationTemplates}
             descTemplates={descTemplates}
+            onSuccess={() => setOpen(false)} // ★修正: 成功時にダイアログを閉じる
           />
         </div>
       </DialogContent>

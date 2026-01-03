@@ -1967,9 +1967,11 @@ import { createClient } from "@/utils/supabase/server";
 import { revalidatePath } from "next/cache";
 import { calculateGraduationYearFromDob } from "@/lib/grade-logic";
 import { requireAdminRole } from "@/lib/auth-check";
-import { ensureDefaultGroups, syncMemberGroups } from "@/actions/member-actions";
+import { ensureDefaultGroups, syncMemberGroups } from "@/actions/member-actions"; // パス修正
 
-// ... (createMemberInvite, acceptMemberInvite は変更なしのため省略) ...
+// ... (createMemberInvite, acceptMemberInvite, acceptMemberInviteByCode, processInvite は変更なし) ...
+// ※実際の実装では、これらの関数も前回の状態のまま保持してください。
+
 export async function createMemberInvite(teamId: string, memberIds: string[], role: string = 'general') {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -1977,7 +1979,7 @@ export async function createMemberInvite(teamId: string, memberIds: string[], ro
     if (!(await requireAdminRole(supabase, teamId, user.id))) throw new Error("権限がありません");
 
     const token = crypto.randomUUID();
-    const code = Math.random().toString(36).substring(2, 8).toUpperCase(); // 手動用コード
+    const code = Math.random().toString(36).substring(2, 8).toUpperCase();
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
 
     const { error } = await supabase.from("member_invitations").insert({
@@ -1987,19 +1989,17 @@ export async function createMemberInvite(teamId: string, memberIds: string[], ro
         role: role,
         created_by: user.id,
         expires_at: expiresAt,
-        code: code // ★追加
+        code: code
     });
     if (error) throw new Error("招待リンクの生成に失敗しました");
     return token;
 }
 
-// ... (acceptMemberInvite は変更なし) ...
 export async function acceptMemberInvite(token: string) {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { success: false, message: "ログインしてください" };
 
-    // tokenで検索
     const { data: invite } = await supabase.from("member_invitations").select("*").eq("token", token).gt("expires_at", new Date().toISOString()).is("used_at", null).single();
 
     if (!invite) return { success: false, message: "無効な招待リンクです" };
@@ -2007,15 +2007,11 @@ export async function acceptMemberInvite(token: string) {
     return await processInvite(supabase, user, invite);
 }
 
-// ★追加: コードによる承認処理
 export async function acceptMemberInviteByCode(code: string) {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { success: false, message: "ログインしてください" };
 
-    // codeで検索 (大文字小文字無視)
-    // 注意: codeはユニーク制約がない可能性があるため、有効期限内で最新のものを取得するなどが必要だが、
-    // ここでは簡易的にsingle()とし、運用でカバー（重複したらエラー）とするか、limit(1)する。
     const { data: invite } = await supabase.from("member_invitations")
         .select("*")
         .eq("code", code.toUpperCase())
@@ -2028,7 +2024,6 @@ export async function acceptMemberInviteByCode(code: string) {
     return await processInvite(supabase, user, invite);
 }
 
-// 共通処理: 招待データを元に連携を実行
 async function processInvite(supabase: any, user: any, invite: any) {
     let { data: familyUser } = await supabase.from("family_users").select("family_id").eq("user_id", user.id).single();
 
@@ -2039,41 +2034,85 @@ async function processInvite(supabase: any, user: any, invite: any) {
         familyUser = { family_id: newFamily.id };
     }
 
-    // メンバーと家族を紐付け
     if (invite.target_member_ids && invite.target_member_ids.length > 0) {
         await supabase.from("members").update({ family_id: familyUser.family_id }).in("id", invite.target_member_ids);
 
-        // 紐付け後にグループ同期を実行（スタッフ権限などが反映される可能性があるため）
         for (const memberId of invite.target_member_ids) {
             await syncMemberGroups(invite.team_id, memberId);
         }
     }
 
-    // 管理者権限の付与
     if (invite.role && invite.role !== 'general') {
         await supabase.from("team_admins").upsert({ team_id: invite.team_id, user_id: user.id, role: invite.role as any }, { onConflict: 'team_id, user_id' });
     }
 
-    // 招待を使用済みにする
     await supabase.from("member_invitations").update({ used_at: new Date().toISOString() }).eq("id", invite.id);
 
     revalidatePath("/");
     return { success: true };
 }
 
+// 招待一覧取得
+export async function getTeamInvitations(teamId: string) {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return [];
+
+    if (!(await requireAdminRole(supabase, teamId, user.id))) return [];
+
+    const { data: invitations } = await supabase
+        .from("member_invitations")
+        .select("*")
+        .eq("team_id", teamId)
+        .gt("expires_at", new Date().toISOString())
+        .is("used_at", null)
+        .order("created_at", { ascending: false });
+
+    if (!invitations) return [];
+
+    const allTargetIds = Array.from(new Set(invitations.flatMap(i => i.target_member_ids)));
+
+    let memberNamesMap = new Map<string, string>();
+    if (allTargetIds.length > 0) {
+        const { data: members } = await supabase
+            .from("members")
+            .select("id, name")
+            .in("id", allTargetIds);
+        members?.forEach(m => memberNamesMap.set(m.id, m.name));
+    }
+
+    return invitations.map(inv => ({
+        ...inv,
+        target_names: inv.target_member_ids.map(id => memberNamesMap.get(id) || "不明").join(", ")
+    }));
+}
+
+// 招待取り消し
+export async function cancelInvitation(inviteId: string, teamId: string) {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return { error: "Unauthorized" };
+
+    if (!(await requireAdminRole(supabase, teamId, user.id))) return { error: "権限がありません" };
+
+    const { error } = await supabase.from("member_invitations").delete().eq("id", inviteId);
+    if (error) return { error: "削除に失敗しました" };
+
+    // メンバー管理ページを更新
+    revalidatePath(`/teams/${teamId}/members`);
+    return { success: true };
+}
 
 type CsvMemberData = { name: string; birthday: string; parentEmail: string; role?: string; };
 type BulkInsertResult = { success: true; invites: { email: string; url: string; code: string; names: string[] }[] } | { success: false; message: string };
 
-export async function bulkInsertMembers(teamId: string, rows: CsvMemberData[], origin: string): Promise<BulkInsertResult> {
+// ★修正: expiresIn パラメータを追加
+export async function bulkInsertMembers(teamId: string, rows: CsvMemberData[], origin: string, expiresIn: string = "30"): Promise<BulkInsertResult> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { success: false, message: "Unauthorized" };
 
     if (!(await requireAdminRole(supabase, teamId, user.id))) return { success: false, message: "権限がありません" };
-
-    // ... (途中省略: insertメンバー処理は同じ) ...
-    // ※前回の ensureDefaultGroups の追加などは維持してください
 
     const { data: team, error: teamError } = await supabase.from("teams").select("*").eq("id", teamId).single();
     if (teamError || !team) return { success: false, message: "チーム情報が取得できません" };
@@ -2108,7 +2147,7 @@ export async function bulkInsertMembers(teamId: string, rows: CsvMemberData[], o
                         birth_month: isNaN(birthMonth) ? 4 : birthMonth,
                         birthday: row.birthday || null,
                         graduation_year: gradYear,
-                        claim_code: Math.random().toString(36).substring(2, 8).toUpperCase(), // 旧コードも一応残す
+                        claim_code: Math.random().toString(36).substring(2, 8).toUpperCase(),
                         role: row.role || 'general',
                     }).select("id").single();
 
@@ -2138,13 +2177,22 @@ export async function bulkInsertMembers(teamId: string, rows: CsvMemberData[], o
             }
         });
 
-        const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+        // ★修正: 有効期限の計算
+        let expiresAtDate: Date;
+        if (expiresIn === "forever") {
+            expiresAtDate = new Date();
+            expiresAtDate.setFullYear(expiresAtDate.getFullYear() + 100);
+        } else {
+            const days = parseInt(expiresIn);
+            expiresAtDate = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+        }
+        const expiresAt = expiresAtDate.toISOString();
+
         const invites = [];
 
         for (const [email, group] of Object.entries(emailGroups)) {
             try {
                 const token = crypto.randomUUID();
-                // ★追加: 6桁のコード生成
                 const code = Math.random().toString(36).substring(2, 8).toUpperCase();
 
                 await supabase.from("member_invitations").insert({
@@ -2153,11 +2201,10 @@ export async function bulkInsertMembers(teamId: string, rows: CsvMemberData[], o
                     target_member_ids: group.memberIds,
                     role: group.role,
                     created_by: user.id,
-                    expires_at: expiresAt,
-                    email: email, // ★追加
-                    code: code    // ★追加
+                    expires_at: expiresAt, // 計算した日時を使用
+                    email: email,
+                    code: code
                 });
-                // 結果にコードを含める
                 invites.push({ email, url: `${origin}/invite/member/${token}`, code, names: group.names });
             } catch (e) {
                 console.error(`Invite creation failed for ${email}`, e);
@@ -3018,21 +3065,37 @@ export async function GET(request: Request) {
     const code = searchParams.get("code");
     const next = searchParams.get("next") ?? "/";
 
+    // Supabaseから返されるエラーパラメータを取得
+    const error = searchParams.get("error");
+    const errorDescription = searchParams.get("error_description");
+
+    if (error) {
+        // エラーがある場合はログイン画面へリダイレクトし、詳細を表示
+        return NextResponse.redirect(
+            `${origin}/login?error=${encodeURIComponent(error)}&message=${encodeURIComponent(errorDescription || "認証に失敗しました")}`
+        );
+    }
+
     if (code) {
         const supabase = await createClient();
-        const { error } = await supabase.auth.exchangeCodeForSession(code);
+        const { error: sessionError } = await supabase.auth.exchangeCodeForSession(code);
 
-        if (!error) {
+        if (!sessionError) {
             // パスワードリセット（type=recovery）の場合は、リセットページへ強制
             if (next === "/reset-password" || request.url.includes("type=recovery")) {
                 return NextResponse.redirect(`${origin}/reset-password`);
             }
             return NextResponse.redirect(`${origin}${next}`);
+        } else {
+            console.error("Session Exchange Error:", sessionError);
+            return NextResponse.redirect(
+                `${origin}/login?error=session_error&message=${encodeURIComponent("セッションの確立に失敗しました。もう一度お試しください。")}`
+            );
         }
     }
 
-    // エラー時はログインへ。エラーメッセージを付与
-    return NextResponse.redirect(`${origin}/login?error=auth_code_error`);
+    // コードもエラーもない場合
+    return NextResponse.redirect(`${origin}/login?error=auth_code_error&message=${encodeURIComponent("認証コードが見つかりませんでした。リンクが無効か期限切れの可能性があります。")}`);
 }
 
 
@@ -3493,6 +3556,7 @@ import { EventsClient } from "./events-client";
 import { PaginationControls } from "@/components/ui/pagination-controls";
 import { EventWithTeam } from "@/types/app";
 import { ATTENDANCE_STATUS } from "@/lib/constants";
+import { getCurrentFiscalYear } from "@/lib/grade-logic"; // 追加
 
 export default async function EventsPage({
   searchParams,
@@ -3513,10 +3577,13 @@ export default async function EventsPage({
   const { data: ownedTeams } = await supabase.from("teams").select("id").eq("owner_id", user.id);
 
   // 家族メンバー（子供）を取得
-  let familyMembers: { id: string; team_id: string }[] = [];
+  // ★修正: グループ情報も含めて取得
+  let familyMembers: any[] = [];
   let familyTeamIds: string[] = [];
   if (familyUser) {
-    const { data: members } = await supabase.from("members").select("id, team_id").eq("family_id", familyUser.family_id);
+    const { data: members } = await supabase.from("members")
+      .select("id, team_id, graduation_year, group_members(group_id)")
+      .eq("family_id", familyUser.family_id);
     if (members) {
       familyMembers = members;
       familyTeamIds = members.map((m) => m.team_id);
@@ -3536,19 +3603,24 @@ export default async function EventsPage({
     ...(adminRoles?.filter((r) => ['admin', 'manager'].includes(r.role)).map((r) => r.team_id) || [])
   ]);
 
-  let events: any[] = []; // 後で型付与
+  let events: any[] = [];
   let calendarEvents: Partial<EventWithTeam>[] = [];
   let totalCount = 0;
   let myTeams: { id: string; name: string }[] = [];
 
   if (allTeamIds.length > 0) {
-    // チーム情報の取得
     const { data: teamsData } = await supabase
       .from("teams")
-      .select("id, name")
+      .select("id, name, fiscal_year_start_month, fiscal_year_start_day")
       .in("id", allTeamIds)
       .order("name");
     myTeams = teamsData || [];
+
+    // チームごとの年度設定をマップ化
+    const teamFiscalMap = new Map();
+    teamsData?.forEach(t => {
+      teamFiscalMap.set(t.id, { month: t.fiscal_year_start_month || 4, day: t.fiscal_year_start_day || 1 });
+    });
 
     const start = (page - 1) * per_page;
     const end = start + per_page - 1;
@@ -3556,7 +3628,6 @@ export default async function EventsPage({
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
-    // 1. リスト表示用 (attendancesにmember_idを含めて取得)
     const listQuery = supabase
       .from("events")
       .select("*, teams(name, logo_url), attendances(status, member_id)", { count: "exact" })
@@ -3565,7 +3636,6 @@ export default async function EventsPage({
       .order("start_at", { ascending: true })
       .range(start, end);
 
-    // 2. カレンダーマーカー用
     const oneYearLater = new Date();
     oneYearLater.setFullYear(oneYearLater.getFullYear() + 1);
     const oneYearAgo = new Date();
@@ -3589,15 +3659,40 @@ export default async function EventsPage({
     events = rawEvents.map((e: any) => {
       const teamData = Array.isArray(e.teams) ? e.teams[0] : e.teams;
 
-      // ★追加: 自分の家族の出欠状況を集計
-      // このイベントのチームに所属している自分の子供を特定
-      const targetChildren = familyMembers.filter(m => m.team_id === e.team_id);
+      // ★修正: イベントのターゲット設定に基づいて、回答が必要な子供を絞り込む
+      const targetChildren = familyMembers.filter(m => {
+        if (m.team_id !== e.team_id) return false;
+
+        // ターゲット指定がない場合は全員対象
+        if ((!e.target_grad_years || e.target_grad_years.length === 0) &&
+          (!e.target_group_ids || e.target_group_ids.length === 0)) {
+          return true;
+        }
+
+        let isTarget = false;
+
+        // 学年チェック
+        if (e.target_grad_years && e.target_grad_years.length > 0 && m.graduation_year) {
+          if (e.target_grad_years.includes(m.graduation_year)) {
+            isTarget = true;
+          }
+        }
+
+        // グループチェック
+        if (!isTarget && e.target_group_ids && e.target_group_ids.length > 0 && m.group_members) {
+          const myGroupIds = m.group_members.map((gm: any) => gm.group_id);
+          if (myGroupIds.some((gid: string) => e.target_group_ids.includes(gid))) {
+            isTarget = true;
+          }
+        }
+
+        return isTarget;
+      });
+
       const required = targetChildren.length;
       let completed = 0;
 
       if (required > 0) {
-        // イベントの全出欠データから、自分の子供の回答済みデータをカウント
-        // undecided 以外を「回答済み」とみなす
         const childIds = new Set(targetChildren.map(c => c.id));
         const myResponses = e.attendances.filter((a: any) =>
           childIds.has(a.member_id) && a.status !== ATTENDANCE_STATUS.UNDECIDED
@@ -3609,7 +3704,7 @@ export default async function EventsPage({
         ...e,
         teams: teamData ? { name: teamData.name, logo_url: teamData.logo_url } : null,
         attendances: e.attendances || [],
-        myAttendance: { required, completed } // 集計結果を付与
+        myAttendance: { required, completed }
       };
     }).filter(event => {
       if (manageableTeamIds.has(event.team_id)) return true;
@@ -6975,7 +7070,7 @@ export default function Loading() {
 
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, Suspense } from "react"; // Suspenseを追加
 import { login, signup, loginWithGoogle, forgotPassword } from "@/actions/auth-actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -6984,21 +7079,49 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { Loader2, Eye, EyeOff } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { FormError } from "@/components/ui/form-error"; // 追加
+import { FormError } from "@/components/ui/form-error";
 import { cn } from "@/lib/utils";
+
+// 検索パラメータを処理するコンポーネントを分離
+function LoginParamsHandler() {
+    const searchParams = useSearchParams();
+    const router = useRouter();
+
+    useEffect(() => {
+        const error = searchParams.get("error");
+        const message = searchParams.get("message");
+
+        if (error || message) {
+            // 遅延させてToastを表示（レンダリング競合回避のため）
+            setTimeout(() => {
+                if (error === "access_denied" && message?.includes("expired")) {
+                    toast.error("リンクの有効期限が切れているか、既に使用されています。", {
+                        description: "もう一度パスワードリセットを行ってください。"
+                    });
+                } else {
+                    toast.error(message || "認証エラーが発生しました");
+                }
+                // URLをクリーンにする
+                router.replace("/login");
+            }, 0);
+        }
+    }, [searchParams, router]);
+
+    return null;
+}
 
 export default function LoginPage() {
     const router = useRouter();
     const [isLoading, setIsLoading] = useState(false);
     const [isResetOpen, setIsResetOpen] = useState(false);
     const [showPassword, setShowPassword] = useState(false);
-    const [errors, setErrors] = useState<Record<string, string[]>>({}); // エラー状態
+    const [errors, setErrors] = useState<Record<string, string[]>>({});
 
     const handleAuth = async (formData: FormData, type: 'login' | 'signup') => {
         setIsLoading(true);
-        setErrors({}); // リセット
+        setErrors({});
 
         const action = type === 'login' ? login : signup;
         const res = await action(formData);
@@ -7009,14 +7132,17 @@ export default function LoginPage() {
             setIsLoading(false);
         } else if (res?.success) {
             toast.success(type === 'login' ? "ログインしました" : "登録しました。メールを確認してください。");
-            router.push("/");
-            router.refresh();
+            if (type === 'login') {
+                router.push("/");
+                router.refresh();
+            }
         }
+        // signupの場合はローディング解除しないとボタンが押せないままになる場合があるため解除
+        if (type === 'signup') setIsLoading(false);
     };
 
     const handleReset = async (formData: FormData) => {
         setIsLoading(true);
-        // パスワードリセットフォームのエラーはToastで簡易表示（項目が少ないため）
         const res = await forgotPassword(formData);
         setIsLoading(false);
 
@@ -7032,6 +7158,10 @@ export default function LoginPage() {
 
     return (
         <div className="flex min-h-screen items-center justify-center bg-[#F8F9FA] px-4 py-8">
+            <Suspense fallback={null}>
+                <LoginParamsHandler />
+            </Suspense>
+
             <Card className="w-full max-w-md border-0 shadow-soft rounded-2xl">
                 <CardHeader className="space-y-1 text-center">
                     <CardTitle className="text-2xl font-poppins font-extrabold text-primary">Attendance</CardTitle>
@@ -7722,13 +7852,13 @@ import { AnnouncementCard } from "@/components/announcement-card";
 import { AttendanceToggle } from "@/app/family/attendance-toggle";
 import { formatJst } from "@/lib/date-utils";
 import { EventWithTeam, AnnouncementWithTeam } from "@/types/app";
+import { ClaimMemberDialog } from "@/app/family/claim-dialog"; // ★追加
 
 export default async function OverviewPage() {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect("/login");
 
-  // 直列実行に変更して型推論を安定させる
   const { data: adminRoles } = await supabase.from("team_admins").select("team_id, role").eq("user_id", user.id);
   const { data: familyUser } = await supabase.from("family_users").select("family_id").eq("user_id", user.id).single();
   const { data: ownedTeams } = await supabase.from("teams").select("id").eq("owner_id", user.id);
@@ -7745,12 +7875,10 @@ export default async function OverviewPage() {
     ...(ownedTeams?.map(t => t.id) || [])
   ]));
 
-  // ★修正: チーム未所属の場合はOnboardingへリダイレクト
   if (allTeamIds.length === 0) {
     redirect("/onboarding");
   }
 
-  // 管理権限を持つチームIDを特定（予約投稿の表示可否判定用）
   const manageableTeamIds = new Set([
     ...(ownedTeams?.map((t) => t.id) || []),
     ...(adminRoles?.filter((r) => ['admin', 'manager', 'owner'].includes(r.role)).map((r) => r.team_id) || [])
@@ -7758,7 +7886,6 @@ export default async function OverviewPage() {
 
   const now = new Date();
 
-  // イベントとお知らせも個別に取得
   const eventsRes = await supabase
     .from("events")
     .select("*, teams(name), attendances(status)")
@@ -7774,7 +7901,6 @@ export default async function OverviewPage() {
     .order("created_at", { ascending: false })
     .limit(10);
 
-  // 型変換とフィルタリング
   const events: EventWithTeam[] = (eventsRes.data || [])
     .map(e => {
       const team = Array.isArray(e.teams) ? e.teams[0] : e.teams;
@@ -7785,9 +7911,7 @@ export default async function OverviewPage() {
       };
     })
     .filter(e => {
-      // 管理権限があれば全て表示
       if (manageableTeamIds.has(e.team_id)) return true;
-      // 予約日時が未来なら非表示
       if (e.scheduled_at && new Date(e.scheduled_at) > now) return false;
       return true;
     })
@@ -7803,19 +7927,15 @@ export default async function OverviewPage() {
       };
     })
     .filter(a => {
-      // ★追加: 既読済みなら非表示
       const isRead = a.announcement_reads.some(r => r.user_id === user.id);
       if (isRead) return false;
 
-      // 管理権限があれば全て表示
       if (manageableTeamIds.has(a.team_id)) return true;
-      // 予約日時が未来なら非表示
       if (a.scheduled_at && new Date(a.scheduled_at) > now) return false;
       return true;
     })
     .slice(0, 5);
 
-  // 表示するイベントに関連する、自分の子供の出欠情報を取得
   const eventIds = events.map(e => e.id);
   const familyMemberIds = familyMembers.map(m => m.id);
 
@@ -7831,7 +7951,12 @@ export default async function OverviewPage() {
 
   return (
     <div className="max-w-6xl mx-auto space-y-8 pb-24 p-4 md:p-8">
-      <h1 className="text-3xl font-extrabold text-slate-800">Overview</h1>
+      <div className="flex justify-between items-center">
+        <h1 className="text-3xl font-extrabold text-slate-800">Overview</h1>
+        {/* ★追加: 子供連携ボタン */}
+        <ClaimMemberDialog />
+      </div>
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
         <section className="space-y-4">
           <div className="flex items-center justify-between">
@@ -7905,23 +8030,21 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
-import { User, LogOut, ArrowLeft, Sun, Calendar, Copy, Check, Lock, RefreshCw, Bell } from "lucide-react";
+import { User, LogOut, ArrowLeft, Calendar, Copy, Check, Lock, RefreshCw, Bell, AlertCircle, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
-import { useTheme } from "next-themes";
 import { cn } from "@/lib/utils";
 import { ImageUpload } from "@/components/ui/image-upload";
 import { updateEmail, updatePassword, updateProfile } from "@/actions/auth-actions";
 import { regenerateCalendarToken } from "@/actions/user-actions";
 import { FormError } from "@/components/ui/form-error";
 import { LoadingScreen } from "@/components/ui/loading-screen";
-// ★追加: PushNotificationManagerをインポート
 import { PushNotificationManager } from "@/components/push-notification-manager";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 
 export default function ProfilePage() {
     const router = useRouter();
     const supabase = createClient();
 
-    // ... (既存のstate定義などはそのまま) ...
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [isCopied, setIsCopied] = useState(false);
@@ -7932,6 +8055,11 @@ export default function ProfilePage() {
     const [avatarUrl, setAvatarUrl] = useState("");
     const [currentAvatarUrl, setCurrentAvatarUrl] = useState("");
     const [calendarToken, setCalendarToken] = useState("");
+
+    // ログイン情報の詳細
+    const [currentMethod, setCurrentMethod] = useState<string>("");
+    const [linkedProviders, setLinkedProviders] = useState<string[]>([]);
+    const [isOAuthLogin, setIsOAuthLogin] = useState(false); // ★追加
 
     const [newEmail, setNewEmail] = useState("");
     const [newPassword, setNewPassword] = useState("");
@@ -7947,13 +8075,61 @@ export default function ProfilePage() {
     const fetchProfile = async () => {
         setLoading(true);
         try {
-            const { data: { user } } = await supabase.auth.getUser();
-            if (!user) {
+            const { data: { session } } = await supabase.auth.getSession();
+            if (!session) {
                 router.push("/login");
                 return;
             }
+
+            const user = session.user;
             setEmail(user.email || "");
 
+            // --- 1. 現在のログイン方法の判定 ---
+            const amr = ((session.user as any)?.amr || []).sort((a: any, b: any) => b.timestamp - a.timestamp);
+            const latestAuth = amr.length > 0 ? amr[0] : null;
+
+            let methodLabel = "";
+            let isOAuth = false;
+
+            if (latestAuth && 'method' in latestAuth) {
+                if (latestAuth.method === 'oauth') {
+                    // @ts-ignore
+                    methodLabel = latestAuth.provider ? `Social (${latestAuth.provider})` : "Social";
+                    isOAuth = true;
+                } else if (latestAuth.method === 'password') {
+                    methodLabel = "Email/Password";
+                }
+            }
+
+            // フォールバック判定
+            if (!methodLabel) {
+                const identities = user.identities || [];
+                const sortedIdentities = identities.sort((a, b) => {
+                    return new Date(b.last_sign_in_at || 0).getTime() - new Date(a.last_sign_in_at || 0).getTime();
+                });
+
+                const latestIdentity = sortedIdentities[0];
+                if (latestIdentity) {
+                    if (latestIdentity.provider === 'email') {
+                        methodLabel = "Email/Password";
+                    } else {
+                        methodLabel = `Social (${latestIdentity.provider})`;
+                        isOAuth = true;
+                    }
+                } else {
+                    methodLabel = "不明";
+                }
+            }
+            setCurrentMethod(methodLabel);
+            setIsOAuthLogin(isOAuth); // ★セット
+
+            // --- 2. 連携済みプロバイダ一覧 ---
+            const providers = user.app_metadata.providers || [];
+            const identityProviders = (user.identities || []).map((i: any) => i.provider);
+            const allProviders = Array.from(new Set([...providers, ...identityProviders]));
+            setLinkedProviders(allProviders);
+
+            // --- 3. プロフィール取得 ---
             const { data: profile } = await supabase
                 .from("profiles")
                 .select("*")
@@ -7964,7 +8140,7 @@ export default function ProfilePage() {
                 setName(profile.name || "");
                 setAvatarUrl(profile.avatar_url || "");
                 setCurrentAvatarUrl(profile.avatar_url || "");
-                setCalendarToken(profile.calendar_token || ""); // トークンがなければ空でOK（生成ボタンで生成）
+                setCalendarToken(profile.calendar_token || "");
             }
         } catch (error) {
             console.error(error);
@@ -7973,7 +8149,6 @@ export default function ProfilePage() {
         }
     };
 
-    // ... (各種ハンドラ関数: handleCopyCalendarUrl, handleRegenerateToken, handleUpdateProfile, handleUpdateSecurity はそのまま維持) ...
     const handleCopyCalendarUrl = () => {
         if (!calendarToken) return toast.error("トークンがありません。再発行してください。");
         const url = `${window.location.origin}/api/calendar/${calendarToken}`;
@@ -8030,7 +8205,7 @@ export default function ProfilePage() {
                     if (res.error) toast.error("メール変更エラー: " + res.error);
                     hasError = true;
                 } else {
-                    toast.success("確認メールを送信しました。");
+                    toast.success("確認メールを送信しました。リンクをクリックして完了してください。");
                 }
             }
             if (newPassword) {
@@ -8058,6 +8233,10 @@ export default function ProfilePage() {
 
     if (loading) return <LoadingScreen />;
 
+    // 変更可能条件: パスワードを持っていて、かつ OAuthログイン中ではない
+    const hasPasswordCapability = linkedProviders.includes("email");
+    const canChangeSecurity = hasPasswordCapability && !isOAuthLogin;
+
     return (
         <div className="max-w-2xl mx-auto p-4 md:p-8 space-y-6 pb-24 text-left">
             <div className="flex items-center gap-4 mb-6">
@@ -8065,6 +8244,17 @@ export default function ProfilePage() {
                     <ArrowLeft className="h-5 w-5" />
                 </Button>
                 <h1 className="text-2xl font-bold">アカウント設定</h1>
+            </div>
+
+            {/* ログイン状況の表示 */}
+            <div className="flex items-center gap-2 text-xs text-slate-500 bg-slate-50 p-3 rounded-xl border border-slate-100">
+                <ShieldCheck className="h-4 w-4 text-green-600" />
+                <span>
+                    現在のログイン: <span className="font-bold">{currentMethod}</span>
+                    <span className="text-slate-400 ml-2">
+                        (連携済み: {linkedProviders.length > 0 ? linkedProviders.join(", ") : "なし"})
+                    </span>
+                </span>
             </div>
 
             <Card className="border-0 shadow-soft rounded-2xl">
@@ -8096,7 +8286,6 @@ export default function ProfilePage() {
                 </CardFooter>
             </Card>
 
-            {/* ★追加: 通知設定カード */}
             <Card className="border-0 shadow-soft rounded-2xl">
                 <CardHeader>
                     <CardTitle className="text-lg flex items-center gap-2"><Bell className="h-5 w-5 text-primary" /> 通知設定</CardTitle>
@@ -8113,22 +8302,49 @@ export default function ProfilePage() {
                     <CardDescription>メールアドレスやパスワードを変更できます。</CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
-                    <div className="grid gap-2">
-                        <Label>新しいメールアドレス</Label>
-                        <Input type="email" placeholder="変更する場合のみ入力" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} className={cn("rounded-xl h-11", securityErrors.email && "border-red-300")} />
-                        <FormError messages={securityErrors.email} />
-                    </div>
-                    <div className="grid gap-2">
-                        <Label>新しいパスワード</Label>
-                        <Input type="password" placeholder="変更する場合のみ入力 (6文字以上)" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className={cn("rounded-xl h-11", securityErrors.password && "border-red-300")} />
-                        <FormError messages={securityErrors.password} />
-                    </div>
+                    {canChangeSecurity ? (
+                        <>
+                            <div className="grid gap-2">
+                                <Label>新しいメールアドレス</Label>
+                                <Input type="email" placeholder="変更する場合のみ入力" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} className={cn("rounded-xl h-11", securityErrors.email && "border-red-300")} />
+                                <FormError messages={securityErrors.email} />
+                                <p className="text-[10px] text-slate-400">
+                                    ※変更後のアドレスに確認メールが送信されます。リンクをクリックすると変更が完了します。
+                                </p>
+                            </div>
+                            <div className="grid gap-2">
+                                <Label>新しいパスワード</Label>
+                                <Input type="password" placeholder="変更する場合のみ入力 (6文字以上)" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className={cn("rounded-xl h-11", securityErrors.password && "border-red-300")} />
+                                <FormError messages={securityErrors.password} />
+                            </div>
+                        </>
+                    ) : (
+                        <Alert className="bg-slate-50 border-slate-200">
+                            <AlertCircle className="h-4 w-4 text-slate-400" />
+                            <AlertTitle className="text-sm font-bold text-slate-700">設定変更不可</AlertTitle>
+                            <AlertDescription className="text-xs text-slate-500 mt-1">
+                                {isOAuthLogin ? (
+                                    <>
+                                        現在、Google等の外部サービスでログインしています。<br />
+                                        セキュリティ設定を変更するには、一度ログアウトし、メールアドレスとパスワードでログインし直してください。
+                                    </>
+                                ) : (
+                                    <>
+                                        パスワードが設定されていません。<br />
+                                        設定するにはログアウト後、「パスワードを忘れた場合」から手続きを行ってください。
+                                    </>
+                                )}
+                            </AlertDescription>
+                        </Alert>
+                    )}
                 </CardContent>
-                <CardFooter className="bg-slate-50/50 justify-end rounded-b-2xl p-4">
-                    <Button onClick={handleUpdateSecurity} disabled={isSecSaving || (!newEmail && !newPassword)} className="rounded-xl font-bold px-8">
-                        {isSecSaving ? "保存中..." : "変更を保存"}
-                    </Button>
-                </CardFooter>
+                {canChangeSecurity && (
+                    <CardFooter className="bg-slate-50/50 justify-end rounded-b-2xl p-4">
+                        <Button onClick={handleUpdateSecurity} disabled={isSecSaving || (!newEmail && !newPassword)} className="rounded-xl font-bold px-8">
+                            {isSecSaving ? "保存中..." : "変更を保存"}
+                        </Button>
+                    </CardFooter>
+                )}
             </Card>
 
             <Card className="border-0 shadow-soft rounded-2xl bg-blue-50/30 border-2 border-blue-100">
@@ -8833,6 +9049,7 @@ import { calculateGraduationYearFromDob, getCurrentFiscalYear } from "@/lib/grad
 import { memberSchema, groupSchema } from "@/lib/schemas";
 import { requireAdminRole } from "@/lib/auth-check";
 import { Database } from "@/types/supabase";
+import { z } from "zod";
 
 export type ActionResponse = {
     success?: boolean;
@@ -8849,6 +9066,9 @@ function createAdminClient() {
         { auth: { persistSession: false } }
     );
 }
+
+// ... (upsertGroup, deleteGroup, ensureDefaultGroups, syncMemberGroups, syncAllTeamMembersGroups, saveManualGroups は変更なしのため省略します。出力時はすべて含めますが、ここでは差分を明確にするためコメントアウトしています) ...
+// ※実際の実装では、これらの関数も前回の状態のまま保持してください。
 
 // グループ作成・更新
 export async function upsertGroup(formData: FormData): Promise<ActionResponse> {
@@ -8874,10 +9094,9 @@ export async function upsertGroup(formData: FormData): Promise<ActionResponse> {
     }
     const data = validated.data;
 
-    // 簡易権限チェック
     const { count } = await supabase.from("team_admins").select("*", { count: 'exact', head: true }).eq("team_id", data.teamId).eq("user_id", user.id).in("role", ["owner", "admin"]);
     const { count: ownerCount } = await supabase.from("teams").select("*", { count: 'exact', head: true }).eq("id", data.teamId).eq("owner_id", user.id);
-    
+
     if (!count && !ownerCount) return { error: "権限がありません" };
 
     const id = formData.get("id") as string;
@@ -8909,11 +9128,7 @@ export async function deleteGroup(id: string, teamId: string): Promise<ActionRes
     return { success: true };
 }
 
-// ----------------------------------------------------------------------
-// ★ グループ自動同期ロジック (Admin権限で実行)
-// ----------------------------------------------------------------------
-
-// デフォルトグループの存在確認・作成
+// --- グループ自動同期ロジック ---
 export async function ensureDefaultGroups(teamId: string) {
     const supabase = createAdminClient();
     const { data: groups } = await supabase.from("groups").select("name").eq("team_id", teamId);
@@ -8928,11 +9143,9 @@ export async function ensureDefaultGroups(teamId: string) {
     }
 }
 
-// 単一メンバーのグループ同期
 export async function syncMemberGroups(teamId: string, memberId: string) {
     const supabase = createAdminClient();
 
-    // 1. データ取得
     const [memberRes, groupsRes, currentGroupsRes, teamRes] = await Promise.all([
         supabase.from("members").select("role, graduation_year, birthday").eq("id", memberId).single(),
         supabase.from("groups").select("*").eq("team_id", teamId),
@@ -8946,7 +9159,6 @@ export async function syncMemberGroups(teamId: string, memberId: string) {
     const allGroups = groupsRes.data;
     const currentGroupIds = new Set(currentGroupsRes.data?.map((g) => g.group_id) || []);
 
-    // 2. 自動管理対象グループを特定
     const autoRoleGroups = new Set<string>();
     const autoGradeGroups = new Set<string>();
 
@@ -8967,7 +9179,6 @@ export async function syncMemberGroups(teamId: string, memberId: string) {
         }
     });
 
-    // 3. 手動設定分のみ維持
     const nextGroupIds = new Set<string>();
     currentGroupIds.forEach(id => {
         if (!autoRoleGroups.has(id) && !autoGradeGroups.has(id)) {
@@ -8975,7 +9186,6 @@ export async function syncMemberGroups(teamId: string, memberId: string) {
         }
     });
 
-    // 4. Roleに基づく自動追加
     const role = member.role || "general";
     if (role === "general") {
         if (playerGroupId) nextGroupIds.add(playerGroupId);
@@ -8983,7 +9193,6 @@ export async function syncMemberGroups(teamId: string, memberId: string) {
         if (staffGroupId) nextGroupIds.add(staffGroupId);
     }
 
-    // 5. 学年に基づく自動追加
     if (member.graduation_year) {
         const fMonth = teamRes.data.fiscal_year_start_month || 4;
         const fDay = teamRes.data.fiscal_year_start_day || 1;
@@ -8997,7 +9206,6 @@ export async function syncMemberGroups(teamId: string, memberId: string) {
         });
     }
 
-    // 6. 親子関係の解決
     const resolveParents = (groupId: string) => {
         const group = allGroups.find((g) => g.id === groupId);
         if (group && group.parent_group_id) {
@@ -9009,7 +9217,6 @@ export async function syncMemberGroups(teamId: string, memberId: string) {
     };
     Array.from(nextGroupIds).forEach(id => resolveParents(id));
 
-    // 7. DB更新
     await supabase.from("group_members").delete().eq("member_id", memberId);
 
     if (nextGroupIds.size > 0) {
@@ -9021,7 +9228,6 @@ export async function syncMemberGroups(teamId: string, memberId: string) {
     }
 }
 
-// チーム全員のグループ同期（修復用）
 export async function syncAllTeamMembersGroups(teamId: string): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -9030,7 +9236,7 @@ export async function syncAllTeamMembersGroups(teamId: string): Promise<ActionRe
 
     try {
         await ensureDefaultGroups(teamId);
-        
+
         const { data: members } = await supabase.from("members").select("id").eq("team_id", teamId);
         if (!members) return { success: true, count: 0 };
 
@@ -9046,7 +9252,6 @@ export async function syncAllTeamMembersGroups(teamId: string): Promise<ActionRe
     }
 }
 
-// 内部利用: 手動選択されたグループを保存する
 async function saveManualGroups(supabase: any, memberId: string, groupIds: string[]) {
     await supabase.from("group_members").delete().eq("member_id", memberId);
     if (groupIds.length > 0) {
@@ -9055,9 +9260,7 @@ async function saveManualGroups(supabase: any, memberId: string, groupIds: strin
     }
 }
 
-// ----------------------------------------------------------------------
-
-// メンバー追加
+// --- メンバー追加 ---
 export async function addMemberSimple(formData: FormData): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -9069,7 +9272,9 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
     const rawName = formData.get("name");
     const rawBirthday = formData.get("birthday") as string;
     const rawRole = formData.get("role") as string;
-    
+    const email = formData.get("email") as string;
+    const expiresIn = formData.get("expiresIn") as string || "30"; // ★追加
+
     let calculatedBirthMonth = 4;
     if (rawBirthday) {
         const d = new Date(rawBirthday);
@@ -9086,6 +9291,16 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
         role: rawRole,
     };
 
+    if (email) {
+        const emailResult = z.string().email().safeParse(email);
+        if (!emailResult.success) {
+            return {
+                error: "メールアドレスの形式が正しくありません",
+                fieldErrors: { email: ["有効なメールアドレスを入力してください"] }
+            };
+        }
+    }
+
     const validatedFields = memberSchema.safeParse(validationTarget);
 
     if (!validatedFields.success) {
@@ -9094,7 +9309,7 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
             fieldErrors: validatedFields.error.flatten().fieldErrors as Record<string, string[]>
         };
     }
-    
+
     const data = validatedFields.data;
     const avatarUrl = formData.get("avatar_url") as string;
     const manualGroupIds = formData.getAll("groups") as string[];
@@ -9111,7 +9326,7 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
     }
 
     let retryCount = 0;
-    let insertedId = null;
+    let insertedId: string | null = null;
     const finalBirthMonth: number = data.birthMonth ?? calculatedBirthMonth;
 
     while (retryCount < 3 && !insertedId) {
@@ -9145,13 +9360,48 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
     await ensureDefaultGroups(teamId);
     await syncMemberGroups(teamId, insertedId);
 
+    // 招待メールの作成処理
+    if (email && insertedId) {
+        try {
+            const token = crypto.randomUUID();
+            const code = Math.random().toString(36).substring(2, 8).toUpperCase();
+
+            // ★修正: 有効期限の計算
+            let expiresAt: Date;
+            if (expiresIn === "forever") {
+                expiresAt = new Date();
+                expiresAt.setFullYear(expiresAt.getFullYear() + 100);
+            } else {
+                const days = parseInt(expiresIn);
+                expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+            }
+
+            const { error: inviteError } = await supabase.from("member_invitations").insert({
+                token,
+                team_id: teamId,
+                target_member_ids: [insertedId],
+                role: data.role || "general",
+                created_by: user.id,
+                expires_at: expiresAt.toISOString(), // 計算した日時を使用
+                email: email,
+                code: code
+            });
+
+            if (inviteError) {
+                console.error("Invitation creation error:", inviteError);
+            }
+        } catch (e) {
+            console.error("Invite Exception:", e);
+        }
+    }
+
     revalidatePath(`/teams/${teamId}/members`);
     return { success: true };
 }
 
 export const addMember = addMemberSimple;
 
-// メンバー更新
+// ... (updateMember, deleteMember, unarchiveMember, updateUserRole, getArchivableMembers, bulkArchiveMembers, getMemberFamilyDetails も変更なし) ...
 export async function updateMember(formData: FormData): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -9244,7 +9494,6 @@ export async function updateMember(formData: FormData): Promise<ActionResponse> 
     return { success: true };
 }
 
-// メンバー削除
 export async function deleteMember(memberId: string, teamId: string): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -9269,7 +9518,6 @@ export async function deleteMember(memberId: string, teamId: string): Promise<Ac
     return { success: true };
 }
 
-// アーカイブ復元
 export async function unarchiveMember(memberId: string, teamId: string): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -9281,7 +9529,6 @@ export async function unarchiveMember(memberId: string, teamId: string): Promise
     return { success: true };
 }
 
-// 権限更新
 export async function updateUserRole(teamId: string, userId: string, newRole: string): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -9307,7 +9554,6 @@ export async function updateUserRole(teamId: string, userId: string, newRole: st
     return { success: true };
 }
 
-// アーカイブ候補取得
 export async function getArchivableMembers(teamId: string) {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -9334,7 +9580,6 @@ export async function getArchivableMembers(teamId: string) {
     return { success: true, members: members || [] };
 }
 
-// 一括アーカイブ
 export async function bulkArchiveMembers(teamId: string, memberIds: string[]): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -9357,7 +9602,6 @@ export async function bulkArchiveMembers(teamId: string, memberIds: string[]): P
     return { success: true, count: count ?? memberIds.length };
 }
 
-// メンバー詳細（家族情報）取得
 export type FamilyDetails = {
     self: { id: string; name: string; avatar_url: string | null; role?: string; email?: string | null; };
     parents: { id: string; name: string; avatar_url: string | null; email: string | null; }[];
@@ -9593,6 +9837,7 @@ import {
 import { FolderOpen, Plus, Trash2, Archive, Settings, CornerDownRight, Search, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import { CsvGroupManager } from "@/components/csv-group-manager";
 
 type Group = Database['public']['Tables']['groups']['Row'];
 
@@ -9603,6 +9848,7 @@ type Props = {
     teamId: string;
     totalActiveMembers: number;
     showArchived: boolean;
+    groupCounts: Record<string, number>;
     onToggleArchived: () => void;
     onOpenCreateDialog: () => void;
     onEditGroup: (group: Group) => void;
@@ -9615,6 +9861,7 @@ export function GroupList({
     teamId,
     totalActiveMembers,
     showArchived,
+    groupCounts,
     onToggleArchived,
     onOpenCreateDialog,
     onEditGroup
@@ -9623,7 +9870,6 @@ export function GroupList({
     const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
     const [isDeleting, setIsDeleting] = useState(false);
 
-    // ★追加: グループのフィルタリング
     const filteredGroups = groups.filter(g =>
         g.name.toLowerCase().includes(searchQuery.toLowerCase())
     );
@@ -9643,7 +9889,6 @@ export function GroupList({
         }
     };
 
-    // グループを階層構造に整理して表示
     const renderGroupItem = (g: Group, level: number = 0) => (
         <div
             key={g.id}
@@ -9654,59 +9899,74 @@ export function GroupList({
             )}
             onClick={() => onSelectGroup(g.id)}
         >
-            <div className="flex items-center gap-2 overflow-hidden">
-                {level > 0 && <CornerDownRight size={12} className="text-slate-300" />}
+            <div className="flex items-center gap-2 overflow-hidden flex-1 min-w-0">
+                {level > 0 && <CornerDownRight size={12} className={cn("flex-shrink-0", selectedGroupId === g.id ? "text-white/70" : "text-slate-300")} />}
                 <FolderOpen size={16} className="flex-shrink-0" />
                 <span className="truncate">{g.name}</span>
             </div>
 
-            <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                <Button
-                    variant="ghost"
-                    size="icon"
-                    className={cn(
-                        "h-6 w-6 hover:bg-white/20",
-                        selectedGroupId === g.id ? "text-white hover:text-white" : "text-slate-400 hover:text-primary"
-                    )}
-                    onClick={(e) => {
-                        e.stopPropagation();
-                        onEditGroup(g);
-                    }}
-                >
-                    <Settings size={12} />
-                </Button>
-                <Button
-                    variant="ghost"
-                    size="icon"
-                    className={cn(
-                        "h-6 w-6 hover:bg-white/20",
-                        selectedGroupId === g.id ? "text-white hover:text-white" : "text-slate-400 hover:text-red-500"
-                    )}
-                    onClick={(e) => {
-                        e.stopPropagation();
-                        setDeleteTarget({ id: g.id, name: g.name });
-                    }}
-                >
-                    <Trash2 size={12} />
-                </Button>
+            <div className="flex items-center gap-1">
+                <div className="group-hover:hidden">
+                    <Badge
+                        variant={selectedGroupId === g.id ? "secondary" : "outline"}
+                        className={cn(
+                            "text-[10px] h-5 px-1.5",
+                            selectedGroupId !== g.id ? "text-slate-400 border-slate-200" : "bg-white/20 text-white border-transparent"
+                        )}
+                    >
+                        {groupCounts[g.id] || 0}
+                    </Badge>
+                </div>
+
+                <div className="hidden group-hover:flex items-center gap-1 animate-in fade-in duration-200">
+                    <Button
+                        variant="ghost"
+                        size="icon"
+                        className={cn(
+                            "h-6 w-6 hover:bg-white/20",
+                            selectedGroupId === g.id ? "text-white hover:text-white" : "text-slate-400 hover:text-primary"
+                        )}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            onEditGroup(g);
+                        }}
+                    >
+                        <Settings size={12} />
+                    </Button>
+                    <Button
+                        variant="ghost"
+                        size="icon"
+                        className={cn(
+                            "h-6 w-6 hover:bg-white/20",
+                            selectedGroupId === g.id ? "text-white hover:text-white" : "text-slate-400 hover:text-red-500"
+                        )}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            setDeleteTarget({ id: g.id, name: g.name });
+                        }}
+                    >
+                        <Trash2 size={12} />
+                    </Button>
+                </div>
             </div>
         </div>
     );
 
-    // 検索中は階層構造を無視してフラットに表示
     const isSearching = searchQuery.length > 0;
     const rootGroups = filteredGroups.filter(g => !g.parent_group_id);
 
     return (
-        <Card className="hidden lg:flex w-72 flex-col border-0 shadow-soft rounded-3xl overflow-hidden bg-white">
-            <div className="p-4 border-b bg-slate-50/50 space-y-3">
+        <Card className="hidden lg:flex w-72 flex-col border-0 shadow-soft rounded-3xl overflow-hidden bg-white h-full">
+            <div className="p-4 border-b bg-slate-50/50 space-y-3 flex-shrink-0">
                 <div className="flex justify-between items-center">
                     <h3 className="font-bold text-slate-700 text-sm">GROUPS</h3>
-                    <Button variant="ghost" size="icon" className="h-6 w-6" onClick={onOpenCreateDialog}>
-                        <Plus size={16} className="text-primary" />
-                    </Button>
+                    <div className="flex gap-1">
+                        <CsvGroupManager teamId={teamId} />
+                        <Button variant="ghost" size="icon" className="h-8 w-8 text-slate-400 hover:text-primary" onClick={onOpenCreateDialog} title="グループ作成">
+                            <Plus size={18} />
+                        </Button>
+                    </div>
                 </div>
-                {/* ★追加: グループ検索ボックス */}
                 <div className="relative">
                     <Search className="absolute left-2 top-2 h-3 w-3 text-slate-400" />
                     <Input
@@ -9730,17 +9990,21 @@ export function GroupList({
                         <FolderOpen size={16} />
                         <span>全員</span>
                     </div>
-                    <Badge variant={selectedGroupId === null ? "outline" : "secondary"}>
+                    {/* ★修正: 選択時は白文字・白枠線にする */}
+                    <Badge
+                        variant={selectedGroupId === null ? "outline" : "secondary"}
+                        className={cn(
+                            selectedGroupId === null ? "text-white border-white/50" : ""
+                        )}
+                    >
                         {totalActiveMembers}
                     </Badge>
                 </div>
 
                 <div className="mt-2 space-y-1">
                     {isSearching ? (
-                        // 検索時はフラット表示
                         filteredGroups.map(g => renderGroupItem(g, 0))
                     ) : (
-                        // 通常時は階層表示
                         rootGroups.map(parent => (
                             <div key={parent.id}>
                                 {renderGroupItem(parent, 0)}
@@ -9756,7 +10020,7 @@ export function GroupList({
                 </div>
             </div>
 
-            <div className="p-4 border-t bg-slate-50/30">
+            <div className="p-4 border-t bg-slate-50/30 flex-shrink-0">
                 <Button
                     variant={showArchived ? "secondary" : "ghost"}
                     className={cn(
@@ -9770,7 +10034,6 @@ export function GroupList({
                 </Button>
             </div>
 
-            {/* ★追加: 独自の削除確認ダイアログ */}
             <Dialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
                 <DialogContent>
                     <DialogHeader>
@@ -9794,6 +10057,167 @@ export function GroupList({
 }
 
 
+--- START OF FILE src\app\teams\[id]\members\invitation-manager-dialog.tsx ---
+
+"use client";
+
+import { useState } from "react";
+import { cancelInvitation } from "@/actions/member-invite-actions";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Badge } from "@/components/ui/badge";
+import { Mail, Trash2, Copy, Loader2, Link as LinkIcon, Check } from "lucide-react";
+import { format } from "date-fns";
+import { toast } from "sonner";
+
+export type InvitationData = {
+    id: string;
+    email: string | null;
+    code: string | null;
+    role: string | null;
+    expires_at: string;
+    target_names: string;
+    token: string;
+};
+
+type Props = {
+    teamId: string;
+    invitations: InvitationData[];
+};
+
+export function InvitationManagerDialog({ teamId, invitations }: Props) {
+    const [open, setOpen] = useState(false);
+    const [isDeleting, setIsDeleting] = useState<string | null>(null);
+    const [copiedId, setCopiedId] = useState<string | null>(null);
+
+    const handleCopyCode = (code: string, id: string) => {
+        navigator.clipboard.writeText(code);
+        toast.success("連携コードをコピーしました");
+        setCopiedId(id);
+        setTimeout(() => setCopiedId(null), 2000);
+    };
+
+    const handleCopyLink = (token: string, id: string) => {
+        const url = `${window.location.origin}/invite/member/${token}`;
+        navigator.clipboard.writeText(url);
+        toast.success("招待リンクをコピーしました");
+        setCopiedId(id);
+        setTimeout(() => setCopiedId(null), 2000);
+    };
+
+    const handleDelete = async (id: string) => {
+        if (!confirm("この招待を取り消しますか？\n招待リンクとコードは無効になります。")) return;
+        setIsDeleting(id);
+        const res = await cancelInvitation(id, teamId);
+        setIsDeleting(null);
+        if (res?.error) {
+            toast.error(res.error);
+        } else {
+            toast.success("招待を取り消しました");
+        }
+    };
+
+    return (
+        <Dialog open={open} onOpenChange={setOpen}>
+            <DialogTrigger asChild>
+                <Button variant="outline" className="rounded-xl border-slate-200 text-slate-600 hover:text-primary font-bold gap-2">
+                    <Mail className="h-4 w-4" />
+                    招待管理 ({invitations.length})
+                </Button>
+            </DialogTrigger>
+            <DialogContent className="sm:max-w-[800px] max-h-[80vh] flex flex-col">
+                <DialogHeader>
+                    <DialogTitle className="flex items-center gap-2 text-xl">
+                        <Mail className="h-6 w-6 text-primary" />
+                        招待中のメンバー
+                    </DialogTitle>
+                    <DialogDescription>
+                        現在有効な招待の一覧です。リンクやコードを再取得できます。
+                    </DialogDescription>
+                </DialogHeader>
+
+                <div className="flex-1 overflow-auto border rounded-xl bg-white mt-4">
+                    {invitations.length === 0 ? (
+                        <div className="text-center py-12 text-slate-400 text-sm">
+                            現在、保留中の招待はありません
+                        </div>
+                    ) : (
+                        <Table>
+                            <TableHeader className="bg-slate-50 sticky top-0 z-10">
+                                <TableRow>
+                                    <TableHead>送信先 / コード</TableHead>
+                                    <TableHead>対象メンバー</TableHead>
+                                    <TableHead>期限</TableHead>
+                                    <TableHead className="text-right">操作</TableHead>
+                                </TableRow>
+                            </TableHeader>
+                            <TableBody>
+                                {invitations.map((inv) => (
+                                    <TableRow key={inv.id}>
+                                        <TableCell>
+                                            <div className="flex flex-col gap-1.5">
+                                                <span className="font-bold text-sm text-slate-800">{inv.email || "メール未指定"}</span>
+                                                <div className="flex items-center gap-2">
+                                                    <Badge variant="outline" className="font-mono text-xs bg-slate-50 text-slate-600 border-slate-200">
+                                                        {inv.code}
+                                                    </Badge>
+                                                    <Button
+                                                        variant="ghost"
+                                                        size="sm"
+                                                        className="h-6 w-6 p-0"
+                                                        onClick={() => handleCopyCode(inv.code || "", `code-${inv.id}`)}
+                                                        title="コードをコピー"
+                                                    >
+                                                        {copiedId === `code-${inv.id}` ? <Check className="h-3 w-3 text-green-600" /> : <Copy className="h-3 w-3 text-slate-400" />}
+                                                    </Button>
+                                                </div>
+                                            </div>
+                                        </TableCell>
+                                        <TableCell className="text-sm">
+                                            <div className="font-medium text-slate-700">{inv.target_names}</div>
+                                            {inv.role && inv.role !== 'general' && (
+                                                <Badge variant="secondary" className="text-[10px] mt-1">{inv.role}</Badge>
+                                            )}
+                                        </TableCell>
+                                        <TableCell className="text-xs text-slate-500 tabular-nums">
+                                            {format(new Date(inv.expires_at), "MM/dd HH:mm")}
+                                        </TableCell>
+                                        <TableCell className="text-right">
+                                            <div className="flex justify-end gap-1">
+                                                <Button
+                                                    variant="outline"
+                                                    size="sm"
+                                                    className="h-8 gap-1 text-xs"
+                                                    onClick={() => handleCopyLink(inv.token, `link-${inv.id}`)}
+                                                >
+                                                    {copiedId === `link-${inv.id}` ? <Check className="h-3 w-3" /> : <LinkIcon className="h-3 w-3" />}
+                                                    リンク
+                                                </Button>
+                                                <Button
+                                                    variant="ghost"
+                                                    size="icon"
+                                                    disabled={!!isDeleting}
+                                                    onClick={() => handleDelete(inv.id)}
+                                                    className="text-slate-400 hover:text-red-500 h-8 w-8"
+                                                    title="招待を取り消す"
+                                                >
+                                                    {isDeleting === inv.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+                                                </Button>
+                                            </div>
+                                        </TableCell>
+                                    </TableRow>
+                                ))}
+                            </TableBody>
+                        </Table>
+                    )}
+                </div>
+            </DialogContent>
+        </Dialog>
+    );
+}
+
+
 --- START OF FILE src\app\teams\[id]\members\member-dialog.tsx ---
 
 "use client";
@@ -9806,13 +10230,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { ImageUpload } from "@/components/ui/image-upload";
-import { Undo2, Loader2, Shield, User, UserCog, CalendarDays } from "lucide-react";
+// ImageUpload のインポートを削除
+import { Undo2, Loader2, Shield, User, UserCog, CalendarDays, Mail, Clock } from "lucide-react";
 import { toast } from "sonner";
 import { FormError } from "@/components/ui/form-error";
 import { cn } from "@/lib/utils";
-import { GradeConfig, getCurrentFiscalYear, calculateGraduationYearFromDob, getGradeLabel } from "@/lib/grade-logic";
+import { GradeConfig, calculateGraduationYearFromDob, getGradeLabel } from "@/lib/grade-logic";
 import { TEAM_CATEGORY } from "@/lib/constants";
 import { GroupTreeSelect } from "@/components/group-tree-select";
 import { Database } from "@/types/supabase";
@@ -9858,18 +10281,43 @@ export function MemberDialog({
             setAvatarUrl(member?.avatar_url || "");
             setErrors({});
             if (member) {
+                // 編集モード
                 setRegType(member.role === 'general' || !member.role ? "player" : "staff");
                 setSelectedGroupIds(member.group_ids || []);
                 setBirthday(member.birthday || "");
                 setRole(member.role || "general");
             } else {
+                // 新規モード
                 setRegType("player");
-                setSelectedGroupIds([]);
                 setBirthday("");
                 setRole("general");
+                // 初期化時は「選手」グループを選択状態にする
+                const playerGroup = groups.find(g => g.name === "選手");
+                setSelectedGroupIds(playerGroup ? [playerGroup.id] : []);
             }
         }
-    }, [open, member]);
+    }, [open, member, groups]);
+
+    // ★追加: 登録タイプ切り替え時にデフォルトグループを自動選択
+    useEffect(() => {
+        if (member || !open) return; // 編集モードやダイアログが閉じている時は自動変更しない
+
+        const targetGroupName = regType === "player" ? "選手" : "スタッフ";
+        const defaultGroup = groups.find(g => g.name === targetGroupName);
+
+        if (defaultGroup) {
+            setSelectedGroupIds([defaultGroup.id]);
+        } else {
+            setSelectedGroupIds([]);
+        }
+
+        // スタッフの場合は権限の初期値も調整
+        if (regType === "staff" && role === "general") {
+            setRole("coach");
+        } else if (regType === "player") {
+            setRole("general");
+        }
+    }, [regType, groups, member, open]);
 
     const calculatedGrade = birthday && teamCategory === TEAM_CATEGORY.SCHOOL && role === 'general'
         ? getGradeLabel(calculateGraduationYearFromDob(birthday, baseGraduationAge, fMonth, fDay), gradeConfig, fMonth, fDay)
@@ -9881,11 +10329,8 @@ export function MemberDialog({
 
         formData.set("role", role);
 
-        // ★修正: 学校カテゴリの場合のみ生年月日を送信
-        // 一般チームの場合は空文字のまま送る（サーバー側で処理 or null）
         if (teamCategory === TEAM_CATEGORY.SCHOOL) {
             if (birthday) formData.set("birthday", birthday);
-            // 必須チェック (選手登録かつ新規の場合)
             if (!member && !birthday && regType === "player") {
                 setErrors({ birthday: ["生年月日を入力してください"] });
                 setIsSubmitting(false);
@@ -9893,7 +10338,6 @@ export function MemberDialog({
             }
         }
 
-        // グループID
         formData.delete("groups");
         selectedGroupIds.forEach(id => formData.append("groups", id));
 
@@ -9940,6 +10384,7 @@ export function MemberDialog({
                 <form action={handleSave} className="space-y-5 py-4">
                     <input type="hidden" name="teamId" value={teamId} />
                     <input type="hidden" name="id" value={member?.id || ""} />
+                    {/* 画像アップロード削除に伴い、avatar_urlは空文字または既存の値を維持 */}
                     <input type="hidden" name="avatar_url" value={avatarUrl} />
 
                     <div className="bg-slate-100 p-1 rounded-xl flex">
@@ -9965,17 +10410,11 @@ export function MemberDialog({
                         </button>
                     </div>
 
-                    <div className="flex justify-center mb-4">
-                        <ImageUpload
-                            currentUrl={avatarUrl}
-                            onUploadComplete={setAvatarUrl}
-                            folder="members"
-                        />
-                    </div>
+                    {/* ImageUpload コンポーネントを削除しました */}
 
                     <div className="grid gap-4">
                         <div className="space-y-2">
-                            <Label htmlFor="name">名前</Label>
+                            <Label htmlFor="name">名前 <span className="text-red-500">*</span></Label>
                             <Input
                                 id="name"
                                 name="name"
@@ -9987,11 +10426,47 @@ export function MemberDialog({
                             <FormError messages={errors.name} />
                         </div>
 
-                        {/* ★修正: 生年月日入力は学校カテゴリのみ表示 */}
+                        {/* 新規登録時のみメールアドレス入力（招待用） */}
+                        {!member && (
+                            <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 space-y-3">
+                                <div className="space-y-2">
+                                    <Label htmlFor="email" className="flex items-center gap-2 text-xs font-bold text-slate-500">
+                                        <Mail className="h-3 w-3" /> 保護者のメールアドレス (任意)
+                                    </Label>
+                                    <Input
+                                        id="email"
+                                        name="email"
+                                        type="email"
+                                        placeholder="parent@example.com"
+                                        className={cn("rounded-xl h-10 bg-white", errors.email && "border-red-300")}
+                                    />
+                                    <FormError messages={errors.email} />
+                                </div>
+
+                                <div className="space-y-2">
+                                    <Label htmlFor="expiresIn" className="flex items-center gap-2 text-xs font-bold text-slate-500">
+                                        <Clock className="h-3 w-3" /> 招待リンクの有効期限
+                                    </Label>
+                                    <Select name="expiresIn" defaultValue="30">
+                                        <SelectTrigger className="rounded-xl h-10 bg-white border-slate-200">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="1">24時間</SelectItem>
+                                            <SelectItem value="7">7日間</SelectItem>
+                                            <SelectItem value="30">30日間 (デフォルト)</SelectItem>
+                                            <SelectItem value="forever">無期限</SelectItem>
+                                        </SelectContent>
+                                    </Select>
+                                </div>
+                            </div>
+                        )}
+
                         {teamCategory === TEAM_CATEGORY.SCHOOL && (
                             <div className="space-y-2">
                                 <Label className="flex items-center gap-2">
                                     <CalendarDays className="h-4 w-4 text-slate-500" /> 生年月日
+                                    {regType === "player" && !member && <span className="text-red-500 text-xs">*</span>}
                                 </Label>
                                 <div className="flex gap-4 items-center">
                                     <Input
@@ -10011,7 +10486,6 @@ export function MemberDialog({
                             </div>
                         )}
 
-                        {/* Role選択 */}
                         {regType === "staff" && (
                             <div className="space-y-2">
                                 <Label className="flex items-center gap-2"><Shield className="h-4 w-4 text-slate-500" /> 権限 (Role)</Label>
@@ -10238,30 +10712,27 @@ export function MemberList({
 
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
-import { UnifiedMember, MemberWithTeam } from "@/types/app";
+import { useState, useMemo } from "react";
+import { UnifiedMember } from "@/types/app";
 import { MEMBER_STATUS, TEAM_CATEGORY } from "@/lib/constants";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { UserPlus, Archive, RefreshCw, Loader2 } from "lucide-react";
+import { UserPlus, RefreshCw } from "lucide-react";
 import { CsvManager } from "@/components/csv-manager";
-import { CsvGroupManager } from "@/components/csv-group-manager";
-import { createClient } from "@/utils/supabase/client";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { getGradeLabel, GradeConfig } from "@/lib/grade-logic";
 import { Database } from "@/types/supabase";
 import { toast } from "sonner";
-// ★追加: 同期アクション
 import { syncAllTeamMembersGroups } from "./actions";
 
-// Sub Components
 import { GroupList } from "./group-list";
 import { MemberList } from "./member-list";
 import { MemberDialog } from "./member-dialog";
 import { GroupDialog } from "./group-dialog";
+import { InvitationManagerDialog, InvitationData } from "./invitation-manager-dialog";
 
 type Group = Database['public']['Tables']['groups']['Row'];
 
@@ -10274,6 +10745,7 @@ type Props = {
     fMonth: number;
     fDay: number;
     baseGraduationAge?: number;
+    invitations: InvitationData[];
 };
 
 export function MembersGroupsClient({
@@ -10284,22 +10756,39 @@ export function MembersGroupsClient({
     teamCategory,
     fMonth,
     fDay,
-    baseGraduationAge = 12
+    baseGraduationAge = 12,
+    invitations
 }: Props) {
     const [currentTab, setCurrentTab] = useState<"player" | "staff" | "all">("player");
     const [showArchived, setShowArchived] = useState(false);
     const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
     const [searchQuery, setSearchQuery] = useState("");
     const [filterGrade, setFilterGrade] = useState<string>("all");
-    const [isSyncing, setIsSyncing] = useState(false); // ★追加
+    const [isSyncing, setIsSyncing] = useState(false);
 
-    // Dialog States
     const [isMemberDialogOpen, setIsMemberDialogOpen] = useState(false);
     const [editMember, setEditMember] = useState<UnifiedMember | null>(null);
     const [isGroupDialogOpen, setIsGroupDialogOpen] = useState(false);
     const [editingGroup, setEditingGroup] = useState<Group | null>(null);
 
-    // フィルタリングロジック... (変更なし)
+    // グループごとの人数集計 (現役メンバーのみ)
+    const groupCounts = useMemo(() => {
+        const counts: Record<string, number> = {};
+        // 初期化
+        initialGroups.forEach(g => counts[g.id] = 0);
+
+        // 集計
+        initialMembers.forEach(m => {
+            if (m.status !== MEMBER_STATUS.ACTIVE) return;
+            m.group_ids?.forEach(gid => {
+                if (counts[gid] !== undefined) {
+                    counts[gid]++;
+                }
+            });
+        });
+        return counts;
+    }, [initialGroups, initialMembers]);
+
     const filteredMembers = useMemo(() => {
         return initialMembers.filter((m) => {
             if (showArchived) {
@@ -10338,11 +10827,7 @@ export function MembersGroupsClient({
     };
 
     const handleEditMember = (member: UnifiedMember) => {
-        if (member.is_owner) {
-            setEditMember(member);
-        } else {
-            setEditMember(member);
-        }
+        setEditMember(member);
         setIsMemberDialogOpen(true);
     };
 
@@ -10351,9 +10836,8 @@ export function MembersGroupsClient({
         setIsGroupDialogOpen(true);
     };
 
-    // ★追加: グループ同期ハンドラ
     const handleSyncGroups = async () => {
-        if (!confirm("全メンバーのグループ所属を再計算しますか？\n（選手/スタッフ、学年、親子関係に基づいて自動修正されます）")) return;
+        if (!confirm("全メンバーのグループ所属を再計算しますか？")) return;
         setIsSyncing(true);
         try {
             const res = await syncAllTeamMembersGroups(teamId);
@@ -10367,9 +10851,10 @@ export function MembersGroupsClient({
     };
 
     return (
-        <div className="h-[calc(100vh-200px)] min-h-[600px] flex flex-col lg:flex-row gap-6 text-left">
+        // ★修正: 高さ計算を調整 (140px -> 280px) して画面内に収める
+        <div className="h-[calc(100vh-280px)] min-h-[500px] flex flex-col lg:flex-row gap-6 text-left">
 
-            <div className="w-full lg:w-72 flex-shrink-0 flex flex-col gap-2">
+            <div className="w-full lg:w-72 flex-shrink-0 flex flex-col gap-2 h-full">
                 <GroupList
                     groups={initialGroups}
                     selectedGroupId={selectedGroupId}
@@ -10377,6 +10862,7 @@ export function MembersGroupsClient({
                     teamId={teamId}
                     totalActiveMembers={activeMembersCount}
                     showArchived={showArchived}
+                    groupCounts={groupCounts}
                     onToggleArchived={() => {
                         setShowArchived(!showArchived);
                         setSelectedGroupId(null);
@@ -10388,14 +10874,10 @@ export function MembersGroupsClient({
                         setIsGroupDialogOpen(true);
                     }}
                 />
-
-                <div className="hidden lg:flex justify-end pr-2">
-                    <CsvGroupManager teamId={teamId} />
-                </div>
             </div>
 
-            <Card className="flex-1 flex flex-col border-0 shadow-soft rounded-3xl overflow-hidden bg-white">
-                <div className="p-4 border-b bg-white space-y-4">
+            <Card className="flex-1 flex flex-col border-0 shadow-soft rounded-3xl overflow-hidden bg-white h-full">
+                <div className="p-4 border-b bg-white space-y-4 flex-shrink-0 z-10">
                     <div className="flex flex-col gap-4">
 
                         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -10408,7 +10890,6 @@ export function MembersGroupsClient({
                             </Tabs>
 
                             <div className="flex items-center gap-2">
-                                {/* ★追加: 同期ボタン */}
                                 <Button
                                     variant="ghost"
                                     size="sm"
@@ -10436,7 +10917,6 @@ export function MembersGroupsClient({
                                 onChange={(e) => setSearchQuery(e.target.value)}
                             />
 
-                            {/* Grade Filter */}
                             {!showArchived && teamCategory === TEAM_CATEGORY.SCHOOL && currentTab !== "staff" && (
                                 <Select value={filterGrade} onValueChange={setFilterGrade}>
                                     <SelectTrigger className="w-[110px] rounded-xl h-10 border-slate-200">
@@ -10453,6 +10933,8 @@ export function MembersGroupsClient({
                             )}
 
                             <div className="flex items-center gap-2 ml-auto pl-2 border-l border-slate-100">
+                                <InvitationManagerDialog teamId={teamId} invitations={invitations} />
+
                                 <CsvManager
                                     teamId={teamId}
                                     members={initialMembers}
@@ -10519,6 +11001,7 @@ import { Role, hasRole } from "@/lib/permissions";
 import { redirect } from "next/navigation";
 import { UnifiedMember } from "@/types/app";
 import { Database } from "@/types/supabase";
+import { getTeamInvitations } from "@/actions/member-invite-actions"; // 追加
 
 type Group = Database['public']['Tables']['groups']['Row'];
 
@@ -10544,10 +11027,10 @@ export default async function MembersPage({ params }: { params: Promise<{ id: st
     }
 
     // データ取得
-    const [groupsRes, membersRaw, adminsRes] = await Promise.all([
+    const [groupsRes, membersRaw, invitations] = await Promise.all([
         supabase.from("groups").select("*").eq("team_id", teamId).order("name"),
         supabase.from("members").select("*, group_members(group_id)").eq("team_id", teamId).order("graduation_year", { ascending: true }).order("name"),
-        supabase.from("team_admins").select("user_id, role, profiles(name, email)").eq("team_id", teamId),
+        getTeamInvitations(teamId) // 追加: 招待リスト取得
     ]);
 
     const allGroups: Group[] = groupsRes.data || [];
@@ -10569,7 +11052,7 @@ export default async function MembersPage({ params }: { params: Promise<{ id: st
         const { data: ownerProfile } = await supabase.from("profiles").select("name, email").eq("id", team.owner_id).single();
 
         membersMap.set(team.owner_id, {
-            id: team.owner_id, // Virtual ID (User ID)
+            id: team.owner_id, // Virtual ID
             team_id: teamId,
             name: ownerProfile?.name || "Owner",
             role: 'owner',
@@ -10577,11 +11060,9 @@ export default async function MembersPage({ params }: { params: Promise<{ id: st
             email: ownerProfile?.email,
             group_ids: [],
             status: 'active',
-            birth_month: 4, // dummy
-            claim_code: "OWNER", // dummy
+            birth_month: 4,
+            claim_code: "OWNER",
             created_at: new Date().toISOString(),
-
-            // 不足プロパティをnull埋め
             avatar_url: null,
             family_id: null,
             graduation_year: null,
@@ -10589,7 +11070,6 @@ export default async function MembersPage({ params }: { params: Promise<{ id: st
         } as unknown as UnifiedMember);
     }
 
-    // リスト化
     const unifiedMembers = Array.from(membersMap.values());
 
     const gradeConfig = (team.grade_config && typeof team.grade_config === 'object' && Array.isArray(team.grade_config))
@@ -10601,12 +11081,12 @@ export default async function MembersPage({ params }: { params: Promise<{ id: st
             teamId={teamId}
             initialGroups={allGroups}
             initialMembers={unifiedMembers}
-            // ★修正: initialTeamUsers は渡さない
             gradeConfig={gradeConfig}
             teamCategory={team?.category || "general"}
             fMonth={team?.fiscal_year_start_month || 4}
             fDay={team?.fiscal_year_start_day || 1}
             baseGraduationAge={team.base_graduation_age ?? 12}
+            invitations={invitations} // 追加
         />
     );
 }
@@ -11703,7 +12183,6 @@ export default async function TeamSettingsPage({ params }: { params: Promise<{ i
     const team = teamRes.data;
     if (!team) redirect("/");
 
-    // 権限チェック
     let userRole: Role = 'general';
     if (team.owner_id === user.id) userRole = 'owner';
     else {
@@ -11711,12 +12190,10 @@ export default async function TeamSettingsPage({ params }: { params: Promise<{ i
         if (myRole) userRole = myRole.role as Role;
     }
 
-    // ★修正: 権限チェック (Admin以上でなければキック)
     if (!hasRole(userRole, 'admin')) {
         redirect(`/teams/${teamId}/dashboard`);
     }
 
-    // 譲渡候補者（自分以外のスタッフ）
     const staffCandidates = adminsRes.data
         ?.filter(a => a.user_id !== user.id)
         .map(a => {
@@ -11772,7 +12249,6 @@ export function SettingsClient({
         <div className="max-w-4xl mx-auto pb-24 text-left">
             <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full space-y-6">
 
-                {/* ★確認: overflow-x-auto で横スクロールを許可 */}
                 <div className="bg-white p-2 rounded-2xl border shadow-sm sticky top-0 z-10 overflow-x-auto no-scrollbar">
                     <TabsList className="flex h-12 bg-transparent p-0 w-full min-w-[400px]">
                         <TabsTrigger value="general" className="flex-1 rounded-xl font-bold data-[state=active]:bg-primary data-[state=active]:text-white gap-2">
@@ -12488,14 +12964,14 @@ export default async function TeamStatsPage({ params }: { params: Promise<{ id: 
 "use client";
 
 import { useState } from "react";
-import { addMember } from "@/actions/member-actions";
+import { addMember } from "@/app/teams/[id]/members/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DEFAULT_GRADE_CONFIG } from "@/lib/grade-logic";
-import { UserPlus, Loader2, Shield } from "lucide-react";
+import { UserPlus, Loader2, Shield, Mail, Clock } from "lucide-react";
 import { toast } from "sonner";
 import { FormError } from "@/components/ui/form-error";
 import { cn } from "@/lib/utils";
@@ -12536,7 +13012,7 @@ export function AddMemberDialog({ teamId, category }: { teamId: string; category
                         メンバー登録
                     </DialogTitle>
                     <DialogDescription>
-                        名前と情報を入力してください。登録後に連携コードが発行されます。
+                        名前と情報を入力してください。メールアドレスを入力すると招待状が送信されます。
                     </DialogDescription>
                 </DialogHeader>
 
@@ -12544,7 +13020,7 @@ export function AddMemberDialog({ teamId, category }: { teamId: string; category
                     <input type="hidden" name="teamId" value={teamId} />
 
                     <div className="space-y-2">
-                        <Label htmlFor="name">名前</Label>
+                        <Label htmlFor="name">名前 <span className="text-red-500">*</span></Label>
                         <Input
                             id="name"
                             name="name"
@@ -12553,6 +13029,39 @@ export function AddMemberDialog({ teamId, category }: { teamId: string; category
                             className={cn("rounded-xl h-11", errors.name && "border-red-300")}
                         />
                         <FormError messages={errors.name} />
+                    </div>
+
+                    <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 space-y-3">
+                        <div className="space-y-2">
+                            <Label htmlFor="email" className="flex items-center gap-2 text-xs font-bold text-slate-500">
+                                <Mail className="h-3 w-3" /> 保護者のメールアドレス (任意)
+                            </Label>
+                            <Input
+                                id="email"
+                                name="email"
+                                type="email"
+                                placeholder="parent@example.com"
+                                className={cn("rounded-xl h-10 bg-white", errors.email && "border-red-300")}
+                            />
+                            <FormError messages={errors.email} />
+                        </div>
+
+                        <div className="space-y-2">
+                            <Label htmlFor="expiresIn" className="flex items-center gap-2 text-xs font-bold text-slate-500">
+                                <Clock className="h-3 w-3" /> 招待リンクの有効期限
+                            </Label>
+                            <Select name="expiresIn" defaultValue="30">
+                                <SelectTrigger className="rounded-xl h-10 bg-white border-slate-200">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="1">24時間</SelectItem>
+                                    <SelectItem value="7">7日間</SelectItem>
+                                    <SelectItem value="30">30日間 (デフォルト)</SelectItem>
+                                    <SelectItem value="forever">無期限</SelectItem>
+                                </SelectContent>
+                            </Select>
+                        </div>
                     </div>
 
                     <div className="grid grid-cols-2 gap-4">
@@ -12573,7 +13082,7 @@ export function AddMemberDialog({ teamId, category }: { teamId: string; category
                         )}
 
                         <div className="space-y-2">
-                            <Label>誕生月</Label>
+                            <Label>誕生月 <span className="text-red-500">*</span></Label>
                             <Select name="birthMonth" required defaultValue="4">
                                 <SelectTrigger className="rounded-xl h-11"><SelectValue /></SelectTrigger>
                                 <SelectContent>
@@ -12588,7 +13097,6 @@ export function AddMemberDialog({ teamId, category }: { teamId: string; category
                         </div>
                     </div>
 
-                    {/* ★追加: 権限選択 */}
                     <div className="space-y-2 pt-2 border-t">
                         <Label className="flex items-center gap-1"><Shield className="h-3 w-3" /> 予定される権限</Label>
                         <Select name="role" defaultValue="general">
@@ -12952,7 +13460,7 @@ import { useRouter } from "next/navigation";
 import { FormError } from "@/components/ui/form-error";
 import { GlobalData } from "@/types/app";
 import { TEAM_CATEGORY } from "@/lib/constants";
-import { GroupTreeSelect } from "@/components/group-tree-select"; // ★追加
+import { GroupTreeSelect } from "@/components/group-tree-select";
 
 type GradeOption = { offset: number; label: string; };
 
@@ -12962,9 +13470,10 @@ type Props = {
     eventTemplates: GlobalData['eventTemplates'];
     locationTemplates: GlobalData['locationTemplates'];
     descTemplates: GlobalData['descTemplates'];
+    onSuccess?: () => void; // ★追加
 };
 
-export function CreateEventForm({ teams, groups, eventTemplates = [], locationTemplates = [], descTemplates = [] }: Props) {
+export function CreateEventForm({ teams, groups, eventTemplates = [], locationTemplates = [], descTemplates = [], onSuccess }: Props) {
     const router = useRouter();
     const [isRecurring, setIsRecurring] = useState(false);
     const [selectedTeamId, setSelectedTeamId] = useState<string>(teams[0]?.id || "");
@@ -12972,7 +13481,6 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
     const [isSubmitting, setIsSubmitting] = useState(false);
 
     const [targetType, setTargetType] = useState<"all" | "select">("all");
-    // ★追加: グループ選択状態
     const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
 
     const [errors, setErrors] = useState<Record<string, string[]>>({});
@@ -12991,7 +13499,6 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
         title: "", eventType: eventTypes[0] || "練習", startTime: "09:00", endTime: "", location: "", locationUrl: "", description: "", scheduledAt: ""
     });
 
-    // チーム変更時にグループ選択をリセット
     useEffect(() => {
         setSelectedGroupIds([]);
         if (currentTeam?.event_type_config && currentTeam.event_type_config.length > 0) {
@@ -13068,8 +13575,7 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
             fd.delete("targetGradYears");
             fd.delete("targetGroupIds");
         } else {
-            // ★追加: 選択されたグループIDをFormDataに追加
-            fd.delete("targetGroupIds"); //念のため
+            fd.delete("targetGroupIds");
             selectedGroupIds.forEach(id => fd.append("targetGroupIds", id));
         }
 
@@ -13101,9 +13607,15 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
             setIsSubmitting(false);
         } else {
             toast.success(res.count ? `${res.count}件の予定を作成しました` : "作成しました");
-            if (res.id) router.push(`/events/${res.id}`);
-            else router.push("/events");
-            router.refresh();
+            // ★修正: 成功時のコールバック実行
+            if (onSuccess) {
+                onSuccess();
+            } else {
+                if (res.id) router.push(`/events/${res.id}`);
+                else router.push("/events");
+                router.refresh();
+            }
+            setIsSubmitting(false);
         }
     };
 
@@ -13132,7 +13644,6 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
                 </Select>
             </div>
 
-            {/* ... (テンプレート選択等は変更なしのため省略、CreateEventForm全文を正しく反映) ... */}
             {!isRecurring && myEventTemplates.length > 0 && (
                 <div className="bg-slate-50 p-3 rounded-xl border border-dashed border-slate-300 flex items-center gap-2">
                     <Copy className="h-4 w-4 text-primary" />
@@ -13297,7 +13808,6 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
 
                 {targetType === "select" && (
                     <div className="p-4 bg-slate-50 rounded-xl border space-y-4 animate-in slide-in-from-top-2 fade-in">
-                        {/* 学年選択 (学校の場合のみ) */}
                         {currentTeam?.category === TEAM_CATEGORY.SCHOOL && (
                             <div className="space-y-2">
                                 <Label className="text-xs font-bold text-slate-500">学年</Label>
@@ -13312,7 +13822,6 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
                             </div>
                         )}
 
-                        {/* グループ選択 (ツリー形式に修正) */}
                         {currentGroups.length > 0 && (
                             <div className="space-y-2">
                                 <Label className="text-xs font-bold text-slate-500">グループ</Label>
@@ -13909,14 +14418,14 @@ import { Input } from "@/components/ui/input";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-// ★修正: FileDown を追加
-import { FileUp, Loader2, Download, Copy, Info, AlertTriangle, FileSpreadsheet, Check, Upload, Trash2, AlertCircle, FileDown } from "lucide-react";
+import { FileUp, Loader2, Download, Copy, Info, AlertTriangle, FileSpreadsheet, Check, Upload, Trash2, AlertCircle, Clock } from "lucide-react";
 import { bulkInsertMembers } from "@/actions/member-invite-actions";
 import { toast } from "sonner";
 import { Member } from "@/types/app";
 import { cn } from "@/lib/utils";
 import { calculateGraduationYearFromDob, getGradeLabel, GradeConfig } from "@/lib/grade-logic";
 import { TEAM_CATEGORY } from "@/lib/constants";
+import { Label } from "@/components/ui/label"; // Label追加
 
 type Props = {
     teamId: string;
@@ -13949,6 +14458,7 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
 
     const [previewData, setPreviewData] = useState<PreviewRow[]>([]);
     const [inviteResult, setInviteResult] = useState<{ email: string; url: string; names: string[] }[] | null>(null);
+    const [expiresIn, setExpiresIn] = useState("30"); // ★追加
 
     const handleExport = () => {
         const data = members.map(m => ({
@@ -14085,7 +14595,8 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
 
         setIsProcessing(true);
         try {
-            const res = await bulkInsertMembers(teamId, validData, window.location.origin);
+            // ★修正: expiresIn を渡す
+            const res = await bulkInsertMembers(teamId, validData, window.location.origin, expiresIn);
             if (res.success) {
                 toast.success("登録が完了しました");
                 if (res.invites && res.invites.length > 0) {
@@ -14108,6 +14619,7 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
         setStep("guide");
         setPreviewData([]);
         setInviteResult(null);
+        setExpiresIn("30"); // Reset expiration
     };
 
     const getCalculatedGrade = (dob: string) => {
@@ -14275,8 +14787,24 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
                                         </TableBody>
                                     </Table>
                                 </div>
-                                <div className="text-right text-xs text-slate-500">
-                                    登録予定: {previewData.filter(d => !d.error).length}件 / エラー: {previewData.filter(d => d.error).length}件
+                                <div className="text-right text-xs text-slate-500 flex justify-between items-center">
+                                    <div className="flex items-center gap-2">
+                                        <Label htmlFor="csv-expires" className="text-xs font-bold text-slate-500 flex items-center gap-1">
+                                            <Clock className="h-3 w-3" /> 招待リンク期限:
+                                        </Label>
+                                        <Select value={expiresIn} onValueChange={setExpiresIn}>
+                                            <SelectTrigger id="csv-expires" className="h-8 w-[100px] text-xs">
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="1">24時間</SelectItem>
+                                                <SelectItem value="7">7日間</SelectItem>
+                                                <SelectItem value="30">30日間</SelectItem>
+                                                <SelectItem value="forever">無期限</SelectItem>
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                    <span>登録予定: {previewData.filter(d => !d.error).length}件 / エラー: {previewData.filter(d => d.error).length}件</span>
                                 </div>
 
                                 <DialogFooter>
@@ -14326,7 +14854,7 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
                 </Dialog>
 
                 <Button variant="ghost" onClick={handleExport} disabled={members.length === 0} className="rounded-xl text-slate-400 hover:text-primary" title="メンバー一覧をエクスポート">
-                    <FileDown className="h-5 w-5" />
+                    <Download className="h-5 w-5" />
                 </Button>
 
                 <input type="file" ref={fileInputRef} accept=".csv" className="hidden" onChange={handleFileChange} />
@@ -14350,7 +14878,7 @@ import { GlobalData } from "@/types/app";
 
 type Props = {
   teams: GlobalData['teams'];
-  groups: GlobalData['groups']; // ★追加
+  groups: GlobalData['groups'];
   eventTemplates: GlobalData['eventTemplates'];
   locationTemplates: GlobalData['locationTemplates'];
   descTemplates: GlobalData['descTemplates'];
@@ -14389,10 +14917,11 @@ export function GlobalCreateEventDialog({ teams, groups, eventTemplates, locatio
           <CreateEventForm
             key={formKey}
             teams={contextTeamId ? [...teams.filter(t => t.id === contextTeamId), ...teams.filter(t => t.id !== contextTeamId)] : teams}
-            groups={groups} // ★追加
+            groups={groups}
             eventTemplates={eventTemplates}
             locationTemplates={locationTemplates}
             descTemplates={descTemplates}
+            onSuccess={() => setOpen(false)} // ★修正: 成功時にダイアログを閉じる
           />
         </div>
       </DialogContent>
@@ -14477,11 +15006,10 @@ type Props = {
     groups: Group[];
     selectedIds: string[];
     onChange: (ids: string[]) => void;
-    name?: string; // フォーム送信用のname属性
+    name?: string;
 };
 
 export function GroupTreeSelect({ groups, selectedIds, onChange, name }: Props) {
-    // 階層構造付きのリストを作成するヘルパー
     const buildTree = () => {
         const rootGroups = groups.filter(g => !g.parent_group_id);
         const result: { group: Group; level: number }[] = [];
@@ -14520,7 +15048,6 @@ export function GroupTreeSelect({ groups, selectedIds, onChange, name }: Props) 
                         level > 0 && "ml-4"
                     )}
                 >
-                    {/* インデントとアイコン */}
                     <div className="flex items-center text-slate-400 shrink-0">
                         {level > 0 && <CornerDownRight size={14} className="mr-1" />}
                         <Folder size={14} className={cn(level === 0 ? "text-primary/70" : "text-slate-400")} />
@@ -18235,6 +18762,48 @@ export function calculateGraduationYear(offset: number, startMonth: number = 4, 
     return currentFY + offset;
 }
 
+// 自動ラベル生成ロジック
+function getAutomaticLabel(offset: number): string | null {
+    // offset 0 = 小6 (基準)
+
+    // 大学院や社会人など (マイナス方向へ拡張)
+    if (offset <= -11) return "OB/OG";
+
+    // 大学: -7(大1) ~ -10(大4)
+    if (offset >= -10 && offset <= -7) {
+        const grade = 4 - (-7 - offset);
+        return `大${grade}`;
+    }
+    // 高校: -4(高1) ~ -6(高3)
+    if (offset >= -6 && offset <= -4) {
+        const grade = 3 - (-4 - offset);
+        return `高${grade}`;
+    }
+    // 中学: -1(中1) ~ -3(中3)
+    if (offset >= -3 && offset <= -1) {
+        const grade = 3 - (-1 - offset);
+        return `中${grade}`;
+    }
+    // 小学校: 0(小6) ~ 5(小1)
+    if (offset >= 0 && offset <= 5) {
+        const grade = 6 - offset;
+        return `小${grade}`;
+    }
+    // 幼稚園: 6(年長) ~ 8(年少)
+    if (offset === 6) return "年長";
+    if (offset === 7) return "年中";
+    if (offset === 8) return "年少";
+
+    // 未就園児など (プラス方向へ拡張)
+    if (offset === 9) return "2歳児";
+    if (offset === 10) return "1歳児";
+    if (offset === 11) return "0歳児";
+
+    // 範囲外でも計算可能な場合は「小-1」のような表示を避けるためnullを返す
+    // -> 呼び出し元で "〇年卒" にフォールバックされる
+    return null;
+}
+
 export function getGradeLabel(
     graduationYear: number | null,
     config: GradeConfig[] = DEFAULT_GRADE_CONFIG,
@@ -18246,13 +18815,15 @@ export function getGradeLabel(
     const currentFY = getCurrentFiscalYear(startMonth, startDay);
     const diff = graduationYear - currentFY;
 
-    // ★修正: 設定リストにある場合はそれを最優先で返す（マイナス値でも設定があれば有効）
+    // 1. 設定リストにある場合はそれを最優先
     const match = config.find((c) => c.offset === diff);
     if (match) return match.label;
 
-    // 設定になく、かつマイナスの場合はOB/OG
-    if (diff < 0) return "OB/OG";
+    // 2. 設定になくても、一般的な学校範囲なら自動生成する
+    const autoLabel = getAutomaticLabel(diff);
+    if (autoLabel) return autoLabel;
 
+    // 3. それでも当てはまらない場合は年卒表記
     return `${graduationYear}卒`;
 }
 
@@ -18265,15 +18836,14 @@ export const DEFAULT_GRADE_CONFIG: GradeConfig[] = [
     { label: "小1", offset: 5 },
 ];
 
-// プリセット定義 (GradeConfigEditorで使用)
 export const GRADE_PRESETS = {
     kindergarten: [
-        { label: "年長", offset: 0 },
+        { label: "年長", offset: 0 }, // 基準年齢6歳の場合
         { label: "年中", offset: 1 },
         { label: "年少", offset: 2 },
     ],
     elementary: [
-        { label: "小6", offset: 0 },
+        { label: "小6", offset: 0 }, // 基準年齢12歳の場合
         { label: "小5", offset: 1 },
         { label: "小4", offset: 2 },
         { label: "小3", offset: 3 },
@@ -18298,7 +18868,6 @@ export const GRADE_PRESETS = {
     ],
 };
 
-// 生年月日から卒業年度を算出
 export function calculateGraduationYearFromDob(dobStr: string, baseAge: number = 12, startMonth: number = 4, startDay: number = 1): number {
     if (!dobStr) return 0;
 

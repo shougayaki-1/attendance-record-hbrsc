@@ -8,13 +8,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { ImageUpload } from "@/components/ui/image-upload";
-import { Undo2, Loader2, Shield, User, UserCog, CalendarDays } from "lucide-react";
+// ImageUpload のインポートを削除
+import { Undo2, Loader2, Shield, User, UserCog, CalendarDays, Mail, Clock } from "lucide-react";
 import { toast } from "sonner";
 import { FormError } from "@/components/ui/form-error";
 import { cn } from "@/lib/utils";
-import { GradeConfig, getCurrentFiscalYear, calculateGraduationYearFromDob, getGradeLabel } from "@/lib/grade-logic";
+import { GradeConfig, calculateGraduationYearFromDob, getGradeLabel } from "@/lib/grade-logic";
 import { TEAM_CATEGORY } from "@/lib/constants";
 import { GroupTreeSelect } from "@/components/group-tree-select";
 import { Database } from "@/types/supabase";
@@ -60,18 +59,43 @@ export function MemberDialog({
             setAvatarUrl(member?.avatar_url || "");
             setErrors({});
             if (member) {
+                // 編集モード
                 setRegType(member.role === 'general' || !member.role ? "player" : "staff");
                 setSelectedGroupIds(member.group_ids || []);
                 setBirthday(member.birthday || "");
                 setRole(member.role || "general");
             } else {
+                // 新規モード
                 setRegType("player");
-                setSelectedGroupIds([]);
                 setBirthday("");
                 setRole("general");
+                // 初期化時は「選手」グループを選択状態にする
+                const playerGroup = groups.find(g => g.name === "選手");
+                setSelectedGroupIds(playerGroup ? [playerGroup.id] : []);
             }
         }
-    }, [open, member]);
+    }, [open, member, groups]);
+
+    // ★追加: 登録タイプ切り替え時にデフォルトグループを自動選択
+    useEffect(() => {
+        if (member || !open) return; // 編集モードやダイアログが閉じている時は自動変更しない
+
+        const targetGroupName = regType === "player" ? "選手" : "スタッフ";
+        const defaultGroup = groups.find(g => g.name === targetGroupName);
+
+        if (defaultGroup) {
+            setSelectedGroupIds([defaultGroup.id]);
+        } else {
+            setSelectedGroupIds([]);
+        }
+
+        // スタッフの場合は権限の初期値も調整
+        if (regType === "staff" && role === "general") {
+            setRole("coach");
+        } else if (regType === "player") {
+            setRole("general");
+        }
+    }, [regType, groups, member, open]);
 
     const calculatedGrade = birthday && teamCategory === TEAM_CATEGORY.SCHOOL && role === 'general'
         ? getGradeLabel(calculateGraduationYearFromDob(birthday, baseGraduationAge, fMonth, fDay), gradeConfig, fMonth, fDay)
@@ -83,11 +107,8 @@ export function MemberDialog({
 
         formData.set("role", role);
 
-        // ★修正: 学校カテゴリの場合のみ生年月日を送信
-        // 一般チームの場合は空文字のまま送る（サーバー側で処理 or null）
         if (teamCategory === TEAM_CATEGORY.SCHOOL) {
             if (birthday) formData.set("birthday", birthday);
-            // 必須チェック (選手登録かつ新規の場合)
             if (!member && !birthday && regType === "player") {
                 setErrors({ birthday: ["生年月日を入力してください"] });
                 setIsSubmitting(false);
@@ -95,7 +116,6 @@ export function MemberDialog({
             }
         }
 
-        // グループID
         formData.delete("groups");
         selectedGroupIds.forEach(id => formData.append("groups", id));
 
@@ -142,6 +162,7 @@ export function MemberDialog({
                 <form action={handleSave} className="space-y-5 py-4">
                     <input type="hidden" name="teamId" value={teamId} />
                     <input type="hidden" name="id" value={member?.id || ""} />
+                    {/* 画像アップロード削除に伴い、avatar_urlは空文字または既存の値を維持 */}
                     <input type="hidden" name="avatar_url" value={avatarUrl} />
 
                     <div className="bg-slate-100 p-1 rounded-xl flex">
@@ -167,17 +188,11 @@ export function MemberDialog({
                         </button>
                     </div>
 
-                    <div className="flex justify-center mb-4">
-                        <ImageUpload
-                            currentUrl={avatarUrl}
-                            onUploadComplete={setAvatarUrl}
-                            folder="members"
-                        />
-                    </div>
+                    {/* ImageUpload コンポーネントを削除しました */}
 
                     <div className="grid gap-4">
                         <div className="space-y-2">
-                            <Label htmlFor="name">名前</Label>
+                            <Label htmlFor="name">名前 <span className="text-red-500">*</span></Label>
                             <Input
                                 id="name"
                                 name="name"
@@ -189,11 +204,47 @@ export function MemberDialog({
                             <FormError messages={errors.name} />
                         </div>
 
-                        {/* ★修正: 生年月日入力は学校カテゴリのみ表示 */}
+                        {/* 新規登録時のみメールアドレス入力（招待用） */}
+                        {!member && (
+                            <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 space-y-3">
+                                <div className="space-y-2">
+                                    <Label htmlFor="email" className="flex items-center gap-2 text-xs font-bold text-slate-500">
+                                        <Mail className="h-3 w-3" /> 保護者のメールアドレス (任意)
+                                    </Label>
+                                    <Input
+                                        id="email"
+                                        name="email"
+                                        type="email"
+                                        placeholder="parent@example.com"
+                                        className={cn("rounded-xl h-10 bg-white", errors.email && "border-red-300")}
+                                    />
+                                    <FormError messages={errors.email} />
+                                </div>
+
+                                <div className="space-y-2">
+                                    <Label htmlFor="expiresIn" className="flex items-center gap-2 text-xs font-bold text-slate-500">
+                                        <Clock className="h-3 w-3" /> 招待リンクの有効期限
+                                    </Label>
+                                    <Select name="expiresIn" defaultValue="30">
+                                        <SelectTrigger className="rounded-xl h-10 bg-white border-slate-200">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="1">24時間</SelectItem>
+                                            <SelectItem value="7">7日間</SelectItem>
+                                            <SelectItem value="30">30日間 (デフォルト)</SelectItem>
+                                            <SelectItem value="forever">無期限</SelectItem>
+                                        </SelectContent>
+                                    </Select>
+                                </div>
+                            </div>
+                        )}
+
                         {teamCategory === TEAM_CATEGORY.SCHOOL && (
                             <div className="space-y-2">
                                 <Label className="flex items-center gap-2">
                                     <CalendarDays className="h-4 w-4 text-slate-500" /> 生年月日
+                                    {regType === "player" && !member && <span className="text-red-500 text-xs">*</span>}
                                 </Label>
                                 <div className="flex gap-4 items-center">
                                     <Input
@@ -213,7 +264,6 @@ export function MemberDialog({
                             </div>
                         )}
 
-                        {/* Role選択 */}
                         {regType === "staff" && (
                             <div className="space-y-2">
                                 <Label className="flex items-center gap-2"><Shield className="h-4 w-4 text-slate-500" /> 権限 (Role)</Label>

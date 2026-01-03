@@ -24,7 +24,6 @@ export function SettingsClient({
         <div className="max-w-4xl mx-auto pb-24 text-left">
             <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full space-y-6">
 
-                {/* ★確認: overflow-x-auto で横スクロールを許可 */}
                 <div className="bg-white p-2 rounded-2xl border shadow-sm sticky top-0 z-10 overflow-x-auto no-scrollbar">
                     <TabsList className="flex h-12 bg-transparent p-0 w-full min-w-[400px]">
                         <TabsTrigger value="general" className="flex-1 rounded-xl font-bold data-[state=active]:bg-primary data-[state=active]:text-white gap-2">

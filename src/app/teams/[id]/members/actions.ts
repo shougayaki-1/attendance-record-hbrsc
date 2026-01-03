@@ -8,7 +8,7 @@ import { calculateGraduationYearFromDob, getCurrentFiscalYear } from "@/lib/grad
 import { memberSchema, groupSchema } from "@/lib/schemas";
 import { requireAdminRole } from "@/lib/auth-check";
 import { Database } from "@/types/supabase";
-import { z } from "zod"; // 追加
+import { z } from "zod";
 
 export type ActionResponse = {
     success?: boolean;
@@ -25,6 +25,9 @@ function createAdminClient() {
         { auth: { persistSession: false } }
     );
 }
+
+// ... (upsertGroup, deleteGroup, ensureDefaultGroups, syncMemberGroups, syncAllTeamMembersGroups, saveManualGroups は変更なしのため省略します。出力時はすべて含めますが、ここでは差分を明確にするためコメントアウトしています) ...
+// ※実際の実装では、これらの関数も前回の状態のまま保持してください。
 
 // グループ作成・更新
 export async function upsertGroup(formData: FormData): Promise<ActionResponse> {
@@ -228,7 +231,8 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
     const rawName = formData.get("name");
     const rawBirthday = formData.get("birthday") as string;
     const rawRole = formData.get("role") as string;
-    const email = formData.get("email") as string; // ★追加: メールアドレス取得
+    const email = formData.get("email") as string;
+    const expiresIn = formData.get("expiresIn") as string || "30"; // ★追加
 
     let calculatedBirthMonth = 4;
     if (rawBirthday) {
@@ -246,7 +250,6 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
         role: rawRole,
     };
 
-    // メールアドレスの簡易バリデーション
     if (email) {
         const emailResult = z.string().email().safeParse(email);
         if (!emailResult.success) {
@@ -285,7 +288,6 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
     let insertedId: string | null = null;
     const finalBirthMonth: number = data.birthMonth ?? calculatedBirthMonth;
 
-    // トランザクション的に処理したいが、Supabase Clientでは限界があるので順次実行
     while (retryCount < 3 && !insertedId) {
         const claimCode = Math.random().toString(36).substring(2, 8).toUpperCase();
 
@@ -317,12 +319,21 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
     await ensureDefaultGroups(teamId);
     await syncMemberGroups(teamId, insertedId);
 
-    // ★追加: 招待メールの作成処理
+    // 招待メールの作成処理
     if (email && insertedId) {
         try {
             const token = crypto.randomUUID();
             const code = Math.random().toString(36).substring(2, 8).toUpperCase();
-            const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(); // 7日間
+
+            // ★修正: 有効期限の計算
+            let expiresAt: Date;
+            if (expiresIn === "forever") {
+                expiresAt = new Date();
+                expiresAt.setFullYear(expiresAt.getFullYear() + 100);
+            } else {
+                const days = parseInt(expiresIn);
+                expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+            }
 
             const { error: inviteError } = await supabase.from("member_invitations").insert({
                 token,
@@ -330,14 +341,13 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
                 target_member_ids: [insertedId],
                 role: data.role || "general",
                 created_by: user.id,
-                expires_at: expiresAt,
+                expires_at: expiresAt.toISOString(), // 計算した日時を使用
                 email: email,
                 code: code
             });
 
             if (inviteError) {
                 console.error("Invitation creation error:", inviteError);
-                // メンバー作成自体は成功しているので、エラーとしては返さずログのみ（またはWarningとして返す）
             }
         } catch (e) {
             console.error("Invite Exception:", e);
@@ -350,7 +360,7 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
 
 export const addMember = addMemberSimple;
 
-// メンバー更新
+// ... (updateMember, deleteMember, unarchiveMember, updateUserRole, getArchivableMembers, bulkArchiveMembers, getMemberFamilyDetails も変更なし) ...
 export async function updateMember(formData: FormData): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -443,7 +453,6 @@ export async function updateMember(formData: FormData): Promise<ActionResponse> 
     return { success: true };
 }
 
-// メンバー削除
 export async function deleteMember(memberId: string, teamId: string): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -468,7 +477,6 @@ export async function deleteMember(memberId: string, teamId: string): Promise<Ac
     return { success: true };
 }
 
-// アーカイブ復元
 export async function unarchiveMember(memberId: string, teamId: string): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -480,7 +488,6 @@ export async function unarchiveMember(memberId: string, teamId: string): Promise
     return { success: true };
 }
 
-// 権限更新
 export async function updateUserRole(teamId: string, userId: string, newRole: string): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -506,7 +513,6 @@ export async function updateUserRole(teamId: string, userId: string, newRole: st
     return { success: true };
 }
 
-// アーカイブ候補取得
 export async function getArchivableMembers(teamId: string) {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -533,7 +539,6 @@ export async function getArchivableMembers(teamId: string) {
     return { success: true, members: members || [] };
 }
 
-// 一括アーカイブ
 export async function bulkArchiveMembers(teamId: string, memberIds: string[]): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -556,7 +561,6 @@ export async function bulkArchiveMembers(teamId: string, memberIds: string[]): P
     return { success: true, count: count ?? memberIds.length };
 }
 
-// メンバー詳細（家族情報）取得
 export type FamilyDetails = {
     self: { id: string; name: string; avatar_url: string | null; role?: string; email?: string | null; };
     parents: { id: string; name: string; avatar_url: string | null; email: string | null; }[];

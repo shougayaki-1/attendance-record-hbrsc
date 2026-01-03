@@ -21,7 +21,6 @@ export default async function TeamSettingsPage({ params }: { params: Promise<{ i
     const team = teamRes.data;
     if (!team) redirect("/");
 
-    // 権限チェック
     let userRole: Role = 'general';
     if (team.owner_id === user.id) userRole = 'owner';
     else {
@@ -29,12 +28,10 @@ export default async function TeamSettingsPage({ params }: { params: Promise<{ i
         if (myRole) userRole = myRole.role as Role;
     }
 
-    // ★修正: 権限チェック (Admin以上でなければキック)
     if (!hasRole(userRole, 'admin')) {
         redirect(`/teams/${teamId}/dashboard`);
     }
 
-    // 譲渡候補者（自分以外のスタッフ）
     const staffCandidates = adminsRes.data
         ?.filter(a => a.user_id !== user.id)
         .map(a => {

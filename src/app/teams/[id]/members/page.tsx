@@ -5,6 +5,7 @@ import { Role, hasRole } from "@/lib/permissions";
 import { redirect } from "next/navigation";
 import { UnifiedMember } from "@/types/app";
 import { Database } from "@/types/supabase";
+import { getTeamInvitations } from "@/actions/member-invite-actions"; // 追加
 
 type Group = Database['public']['Tables']['groups']['Row'];
 
@@ -30,10 +31,10 @@ export default async function MembersPage({ params }: { params: Promise<{ id: st
     }
 
     // データ取得
-    const [groupsRes, membersRaw, adminsRes] = await Promise.all([
+    const [groupsRes, membersRaw, invitations] = await Promise.all([
         supabase.from("groups").select("*").eq("team_id", teamId).order("name"),
         supabase.from("members").select("*, group_members(group_id)").eq("team_id", teamId).order("graduation_year", { ascending: true }).order("name"),
-        supabase.from("team_admins").select("user_id, role, profiles(name, email)").eq("team_id", teamId),
+        getTeamInvitations(teamId) // 追加: 招待リスト取得
     ]);
 
     const allGroups: Group[] = groupsRes.data || [];
@@ -55,7 +56,7 @@ export default async function MembersPage({ params }: { params: Promise<{ id: st
         const { data: ownerProfile } = await supabase.from("profiles").select("name, email").eq("id", team.owner_id).single();
 
         membersMap.set(team.owner_id, {
-            id: team.owner_id, // Virtual ID (User ID)
+            id: team.owner_id, // Virtual ID
             team_id: teamId,
             name: ownerProfile?.name || "Owner",
             role: 'owner',
@@ -63,11 +64,9 @@ export default async function MembersPage({ params }: { params: Promise<{ id: st
             email: ownerProfile?.email,
             group_ids: [],
             status: 'active',
-            birth_month: 4, // dummy
-            claim_code: "OWNER", // dummy
+            birth_month: 4,
+            claim_code: "OWNER",
             created_at: new Date().toISOString(),
-
-            // 不足プロパティをnull埋め
             avatar_url: null,
             family_id: null,
             graduation_year: null,
@@ -75,7 +74,6 @@ export default async function MembersPage({ params }: { params: Promise<{ id: st
         } as unknown as UnifiedMember);
     }
 
-    // リスト化
     const unifiedMembers = Array.from(membersMap.values());
 
     const gradeConfig = (team.grade_config && typeof team.grade_config === 'object' && Array.isArray(team.grade_config))
@@ -87,12 +85,12 @@ export default async function MembersPage({ params }: { params: Promise<{ id: st
             teamId={teamId}
             initialGroups={allGroups}
             initialMembers={unifiedMembers}
-            // ★修正: initialTeamUsers は渡さない
             gradeConfig={gradeConfig}
             teamCategory={team?.category || "general"}
             fMonth={team?.fiscal_year_start_month || 4}
             fDay={team?.fiscal_year_start_day || 1}
             baseGraduationAge={team.base_graduation_age ?? 12}
+            invitations={invitations} // 追加
         />
     );
 }
