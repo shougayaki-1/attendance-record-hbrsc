@@ -30,7 +30,6 @@ export const metadata: Metadata = {
   icons: {
     apple: "/icon-192x192.png",
   },
-  // Google Search Console 所有権確認
   verification: {
     google: "ここにGoogleSearchConsoleの確認コードを入れる",
   },
@@ -58,26 +57,45 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <Toaster />
         <OfflineIndicator />
 
-        {/* Service Worker登録・更新スクリプト */}
+        {/* Service Worker 強制更新・登録スクリプト */}
         <Script id="register-sw" strategy="afterInteractive">
           {`
             if ('serviceWorker' in navigator) {
               window.addEventListener('load', async function() {
                 try {
-                  // 1. 既存のService Worker登録情報をすべて取得
                   const registrations = await navigator.serviceWorker.getRegistrations();
                   
+                  // 1. 既存のSWをチェック
                   for (let registration of registrations) {
-                    // 2. 'custom-sw.js' 以外（以前の sw.js や workbox など）は削除する
+                    // custom-sw.js 以外（next-pwaが生成したsw.jsなど）は登録解除
                     if (registration.active && !registration.active.scriptURL.includes('custom-sw.js')) {
                       await registration.unregister();
-                      console.log('Unregistered old SW:', registration.scope);
+                      console.log('Unregistered conflicting SW:', registration.scope);
                     }
                   }
 
-                  // 3. 正しい 'custom-sw.js' を登録
-                  const registration = await navigator.serviceWorker.register('/custom-sw.js');
-                  console.log('Custom SW registered:', registration.scope);
+                  // 2. キャッシュバスター付きで custom-sw.js を登録
+                  // これによりブラウザは必ず新しいファイルをフェッチします
+                  const swUrl = '/custom-sw.js?v=' + new Date().getTime();
+                  
+                  const registration = await navigator.serviceWorker.register(swUrl, {
+                    scope: '/'
+                  });
+                  
+                  // 更新が見つかったら即座に適用
+                  registration.onupdatefound = () => {
+                    const installingWorker = registration.installing;
+                    if (installingWorker) {
+                      installingWorker.onstatechange = () => {
+                        if (installingWorker.state === 'installed' && navigator.serviceWorker.controller) {
+                          // 新しいコンテンツが利用可能
+                          console.log('New content is available; please refresh.');
+                        }
+                      };
+                    }
+                  };
+
+                  console.log('Custom SW registered with scope:', registration.scope);
                   
                 } catch (err) {
                   console.error('SW registration failed:', err);
