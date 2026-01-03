@@ -15,11 +15,22 @@ function createAdminClient() {
     );
 }
 
-// 将来的な課金チェック用のプレースホルダー
+// ★修正: DBの is_gas_enabled カラムをチェックする
 export async function isGasEmailEnabled(teamId: string): Promise<boolean> {
-    // 将来ここへ DBの teams.is_premium などをチェックする処理を入れる
-    // 現在は常に true を返す
-    return true;
+    const supabase = createAdminClient();
+
+    const { data: team, error } = await supabase
+        .from("teams")
+        .select("is_gas_enabled")
+        .eq("id", teamId)
+        .single();
+
+    if (error || !team) {
+        console.error("Failed to check GAS status", error);
+        return false;
+    }
+
+    return team.is_gas_enabled;
 }
 
 type TargetParams = {
@@ -74,8 +85,6 @@ export async function getTargetEmails(teamId: string, params: TargetParams): Pro
 
                 // 学年チェック
                 if (params.targetGradYears?.length && m.graduation_year) {
-                    // DBには卒業年度が入っているため、そのまま比較
-                    // (またはUI側から渡ってくるのがoffsetなら変換が必要だが、ここではgradYearsそのものが渡ってくる想定)
                     if (params.targetGradYears.includes(m.graduation_year)) isTarget = true;
                 }
 
@@ -105,7 +114,6 @@ export async function getTargetEmails(teamId: string, params: TargetParams): Pro
         .in("id", Array.from(targetUserIds))
         .not("email", "is", null);
 
-    // 重複を除去して返す
     const emails = new Set<string>();
     profiles?.forEach(p => {
         if (p.email) emails.add(p.email);

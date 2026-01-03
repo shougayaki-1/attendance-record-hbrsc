@@ -55,12 +55,16 @@ export default async function OverviewPage() {
 
   const now = new Date();
 
+  // ★修正: イベント表示の基準を「今日の0時」にする
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+
   // イベント取得
   const eventsRes = await supabase
     .from("events")
     .select("*, teams(name), attendances(status, note)")
     .in("team_id", allTeamIds)
-    .gte("start_at", now.toISOString())
+    .gte("start_at", todayStart.toISOString()) // ★修正: now -> todayStart (当日の過去イベントも表示)
     .order("start_at", { ascending: true })
     .limit(20);
 
