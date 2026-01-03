@@ -7,13 +7,10 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
-    /*
-     * Match all request paths except:
-     * - _next/static (static files)
-     * - _next/image (image optimization files)
-     * - favicon.ico (favicon file)
-     * - manifest.webmanifest
-     */
+    // 修正: 除外するパスにルート(/)自体は含めないが、
+    // updateSession 内でパスに応じたリダイレクト制御を行うため、
+    // ここは全リクエストをマッチさせてOK。
+    // 静的ファイルだけ除外する。
     "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|sw.js|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
 };

@@ -18,18 +18,20 @@ const notoSansJP = Noto_Sans_JP({
 });
 
 export const metadata: Metadata = {
-  title: "Attendance Record",
-  description: "Team attendance management app",
+  title: "出欠確認アプリ | Attendance", // アプリ名を統一
+  description: "チームの出欠管理をもっと簡単に。スポーツ少年団・部活動向けプラットフォーム。",
   manifest: "/manifest.json",
-  // ★追加: iOSでPWAとして動作させるための設定
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
     title: "Attendance",
   },
-  // ★追加: ホーム画面アイコンやPWA用アイコンの設定（必要に応じて画像パスを調整してください）
   icons: {
     apple: "/icon-192x192.png",
+  },
+  // ★Google Search Console 所有権確認
+  verification: {
+    google: "Ku1d1Upi7biwHtcMHf2JXaC5PB6zdWNobvXWtL0-m9o",
   },
 };
 
@@ -39,7 +41,6 @@ export const viewport: Viewport = {
   initialScale: 1,
   maximumScale: 1,
   userScalable: false,
-  // ★追加: ノッチエリアまで背景色を広げる設定
   viewportFit: "cover",
 };
 
