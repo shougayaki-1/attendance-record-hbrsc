@@ -48,9 +48,9 @@ export function TeamNav({ teamId, role }: Props) {
     ];
 
     return (
-        // 親のpaddingを打ち消すネガティブマージンを設定しつつ、横スクロールを有効化
-        <div className="w-[calc(100%+2rem)] -mx-4 md:w-full md:mx-0 border-t border-slate-100 bg-slate-50/50">
-            <nav className="flex items-center px-4 md:px-0 overflow-x-auto no-scrollbar w-full">
+        // ネガティブマージンを廃止し、w-fullで素直に配置
+        <div className="w-full border-t border-slate-100 bg-slate-50/50">
+            <nav className="flex items-center gap-1 overflow-x-auto no-scrollbar w-full px-4 md:px-8">
                 {links.filter(l => l.show).map((link) => {
                     const Icon = link.icon;
                     const isActive = pathname === link.href || pathname.startsWith(link.href + "/");
