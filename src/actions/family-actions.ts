@@ -248,7 +248,6 @@ export async function joinFamily(token: string) {
         // --- マージ処理 (古い家族のデータを新しい家族へ移動) ---
 
         // A. 子供(Members)を移動
-        // 古い家族IDに紐付いているメンバーを、新しい家族IDに書き換えます
         const { error: memberError } = await supabaseAdmin
             .from("members")
             .update({ family_id: targetFamilyId })
@@ -260,7 +259,6 @@ export async function joinFamily(token: string) {
         }
 
         // B. 保護者(FamilyUsers)を移動
-        // 古い家族に所属していた全ユーザーを取得
         const { data: sourceUsers } = await supabaseAdmin
             .from("family_users")
             .select("user_id")
@@ -290,15 +288,13 @@ export async function joinFamily(token: string) {
         }
 
         // C. 古い家族グループ(箱)自体を削除
-        // メンバーもユーザーもいなくなったので削除します
         await supabaseAdmin
             .from("families")
             .delete()
             .eq("id", sourceFamilyId);
 
     } else {
-        // 現在どの家族にも属していない場合（通常ありえないが念のため）
-        // 単純に参加処理を行う
+        // 現在どの家族にも属していない場合
         const { error } = await supabaseAdmin
             .from("family_users")
             .insert({ family_id: targetFamilyId, user_id: user.id });
@@ -318,7 +314,6 @@ export async function joinFamily(token: string) {
     revalidatePath("/");
     return { success: true };
 }
-
 
 export async function updateFamilyNameAction(formData: FormData): Promise<ActionResponse> {
     const supabase = await createClient();
@@ -393,6 +388,112 @@ export async function unlinkMemberAction(memberId: string) {
     if (error) {
         console.error("Unlink Error:", error);
         return { error: "解除に失敗しました" };
+    }
+
+    revalidatePath("/family/settings");
+    return { success: true };
+}
+
+// --- 家族からの脱退 ---
+export async function leaveFamilyAction() {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return { error: "Unauthorized" };
+
+    const supabaseAdmin = createAdminClient();
+
+    // 1. 現在の家族情報を取得
+    const { data: familyUser } = await supabaseAdmin
+        .from("family_users")
+        .select("family_id, families(owner_id)")
+        .eq("user_id", user.id)
+        .single();
+
+    if (!familyUser) return { error: "家族グループに所属していません" };
+
+    const family = familyUser.families as any;
+
+    // オーナーは脱退できない（削除か譲渡が必要）
+    if (family.owner_id === user.id) {
+        return { error: "家族の代表者は脱退できません。グループを削除するか、他のメンバーに作り直してもらってください。" };
+    }
+
+    // 2. 脱退処理
+    const { error: deleteError } = await supabaseAdmin
+        .from("family_users")
+        .delete()
+        .eq("family_id", familyUser.family_id)
+        .eq("user_id", user.id);
+
+    if (deleteError) return { error: "脱退に失敗しました" };
+
+    // 3. 新しい家族グループを作成して割り当て (難民化防止)
+    await ensureFamilyExists(supabase, user.id);
+
+    revalidatePath("/");
+    return { success: true };
+}
+
+// --- メンバーの強制削除 (オーナーのみ) ---
+export async function removeFamilyMemberAction(targetUserId: string) {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return { error: "Unauthorized" };
+
+    const supabaseAdmin = createAdminClient();
+
+    // 1. 権限チェック (自分がオーナーであること)
+    const { data: myFamilyUser } = await supabaseAdmin
+        .from("family_users")
+        .select("family_id, families(owner_id)")
+        .eq("user_id", user.id)
+        .single();
+
+    // ★修正: myFamilyUser の null チェックを追加
+    if (!myFamilyUser) return { error: "家族情報が見つかりません" };
+
+    const myFamily = myFamilyUser.families as any;
+    if (!myFamily || myFamily.owner_id !== user.id) {
+        return { error: "権限がありません" };
+    }
+
+    // 2. 対象が同じ家族にいるか確認
+    const { data: targetUser } = await supabaseAdmin
+        .from("family_users")
+        .select("family_id")
+        .eq("user_id", targetUserId)
+        .eq("family_id", myFamilyUser.family_id)
+        .single();
+
+    if (!targetUser) return { error: "対象のメンバーが見つかりません" };
+    if (targetUserId === user.id) return { error: "自分自身を削除することはできません" };
+
+    // 3. 削除実行
+    const { error: deleteError } = await supabaseAdmin
+        .from("family_users")
+        .delete()
+        .eq("family_id", myFamilyUser.family_id)
+        .eq("user_id", targetUserId);
+
+    if (deleteError) return { error: "削除に失敗しました" };
+
+    // 4. 削除されたユーザー用に新しい家族を作成 (難民化防止)
+    // ensureFamilyExistsはsessionユーザーを見るため使えない。手動で作成する。
+    try {
+        const { data: newFamily } = await supabaseAdmin
+            .from("families")
+            .insert({ name: "My Family", owner_id: targetUserId })
+            .select()
+            .single();
+
+        if (newFamily) {
+            await supabaseAdmin
+                .from("family_users")
+                .insert({ family_id: newFamily.id, user_id: targetUserId });
+        }
+    } catch (e) {
+        console.error("Rescue family creation failed:", e);
+        // ここでのエラーは呼び出し元には返さない（削除自体は成功しているため）
     }
 
     revalidatePath("/family/settings");

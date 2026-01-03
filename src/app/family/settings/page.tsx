@@ -1,7 +1,7 @@
 import { createClient } from "@/utils/supabase/server";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { redirect } from "next/navigation";
-import { Card, CardHeader, CardTitle, CardContent, CardDescription } from "@/components/ui/card";
+import { Card, CardHeader, CardTitle, CardContent, CardDescription, CardFooter } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
@@ -11,7 +11,9 @@ import { ClaimMemberDialog } from "@/app/family/claim-dialog";
 import { Users, Smile, Home, Trash2, Crown } from "lucide-react";
 import { DeleteAccountSection } from "./delete-account-section";
 import { FamilyNameForm } from "./family-name-form";
-import { UnlinkButton } from "./unlink-button"; // ★追加
+import { UnlinkButton } from "./unlink-button";
+import { LeaveFamilyButton } from "./leave-family-button";
+import { RemoveMemberButton } from "./remove-member-button";
 import { Database } from "@/types/supabase";
 
 export default async function FamilySettingsPage() {
@@ -129,6 +131,10 @@ export default async function FamilySettingsPage() {
                                         <div className="text-xs text-slate-400">{member.email}</div>
                                     </div>
                                 </div>
+                                {/* オーナーのみ、かつ自分以外なら削除ボタンを表示 */}
+                                {isOwner && member.id !== user.id && (
+                                    <RemoveMemberButton userId={member.id} userName={member.name || "メンバー"} />
+                                )}
                             </div>
                         ))}
                     </div>
@@ -138,6 +144,13 @@ export default async function FamilySettingsPage() {
                         <InviteButton familyId={family.id} />
                     </div>
                 </CardContent>
+
+                {/* オーナー以外なら脱退ボタンを表示 */}
+                {!isOwner && (
+                    <CardFooter className="bg-slate-50/50 rounded-b-2xl p-4 flex justify-center">
+                        <LeaveFamilyButton />
+                    </CardFooter>
+                )}
             </Card>
 
             {/* 3. 子供の連携 */}
@@ -160,7 +173,6 @@ export default async function FamilySettingsPage() {
                                             {child.teams?.name}
                                         </Badge>
                                     </div>
-                                    {/* ★修正: UnlinkButtonを使用 */}
                                     <UnlinkButton memberId={child.id} memberName={child.name} />
                                 </div>
                             ))}
