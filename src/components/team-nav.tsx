@@ -29,27 +29,28 @@ export function TeamNav({ teamId, role }: Props) {
         },
         {
             href: `/teams/${teamId}/members`,
-            label: "メンバー管理",
+            label: "メンバー",
             icon: Users,
-            show: hasRole(role, 'admin') // 管理者以上
+            show: hasRole(role, 'admin')
         },
         {
             href: `/teams/${teamId}/stats`,
-            label: "データ分析",
+            label: "分析",
             icon: BarChart3,
-            show: hasRole(role, 'manager') // 運営以上
+            show: hasRole(role, 'manager')
         },
         {
             href: `/teams/${teamId}/settings`,
-            label: "チーム設定",
+            label: "設定",
             icon: Settings,
-            show: hasRole(role, 'admin') // 管理者以上
+            show: hasRole(role, 'admin')
         },
     ];
 
     return (
-        <div className="w-full border-t border-slate-100 bg-slate-50/50">
-            <nav className="flex items-center gap-1 overflow-x-auto no-scrollbar w-full px-4 md:px-8">
+        // 親のpaddingを打ち消すネガティブマージンを設定しつつ、横スクロールを有効化
+        <div className="w-[calc(100%+2rem)] -mx-4 md:w-full md:mx-0 border-t border-slate-100 bg-slate-50/50">
+            <nav className="flex items-center px-4 md:px-0 overflow-x-auto no-scrollbar w-full">
                 {links.filter(l => l.show).map((link) => {
                     const Icon = link.icon;
                     const isActive = pathname === link.href || pathname.startsWith(link.href + "/");
@@ -59,7 +60,7 @@ export function TeamNav({ teamId, role }: Props) {
                             key={link.href}
                             href={link.href}
                             className={cn(
-                                "flex items-center gap-2 px-4 py-4 text-sm font-bold border-b-2 transition-all whitespace-nowrap flex-shrink-0",
+                                "flex items-center gap-2 px-3 py-3 md:px-4 md:py-4 text-xs md:text-sm font-bold border-b-2 transition-all whitespace-nowrap flex-shrink-0",
                                 isActive
                                     ? "border-primary text-primary bg-white"
                                     : "border-transparent text-slate-400 hover:text-slate-600 hover:bg-white/50"

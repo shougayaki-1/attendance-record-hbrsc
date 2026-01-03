@@ -28,6 +28,7 @@ type Props = {
     onToggleArchived: () => void;
     onOpenCreateDialog: () => void;
     onEditGroup: (group: Group) => void;
+    className?: string; // 追加: スタイル上書き用
 };
 
 export function GroupList({
@@ -40,7 +41,8 @@ export function GroupList({
     groupCounts,
     onToggleArchived,
     onOpenCreateDialog,
-    onEditGroup
+    onEditGroup,
+    className
 }: Props) {
     const [searchQuery, setSearchQuery] = useState("");
     const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
@@ -132,7 +134,7 @@ export function GroupList({
     const rootGroups = filteredGroups.filter(g => !g.parent_group_id);
 
     return (
-        <Card className="hidden lg:flex w-72 flex-col border-0 shadow-soft rounded-3xl overflow-hidden bg-white h-full">
+        <Card className={cn("flex flex-col border-0 shadow-soft rounded-3xl overflow-hidden bg-white h-full", className)}>
             <div className="p-4 border-b bg-slate-50/50 space-y-3 flex-shrink-0">
                 <div className="flex justify-between items-center">
                     <h3 className="font-bold text-slate-700 text-sm">GROUPS</h3>
@@ -166,7 +168,6 @@ export function GroupList({
                         <FolderOpen size={16} />
                         <span>全員</span>
                     </div>
-                    {/* ★修正: 選択時は白文字・白枠線にする */}
                     <Badge
                         variant={selectedGroupId === null ? "outline" : "secondary"}
                         className={cn(

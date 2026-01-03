@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,7 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Plus, Trash2, LucideIcon, MapPin } from "lucide-react";
+import { Plus, Trash2, LucideIcon, MapPin, Edit2 } from "lucide-react";
 import { toast } from "sonner";
 import { FormError } from "@/components/ui/form-error";
 import { cn } from "@/lib/utils";
@@ -17,17 +17,18 @@ import { AnyTemplate } from "@/types/app";
 import { useMediaQuery } from "@/hooks/use-media-query";
 
 type TemplateItemProps = {
-    id: string;
+    item: AnyTemplate;
     title: string;
     subtitle?: string | null;
     icon: LucideIcon;
+    onEdit: (item: AnyTemplate) => void;
     onDelete: (id: string) => Promise<any>;
 };
 
-function TemplateItem({ id, title, subtitle, icon: Icon, onDelete }: TemplateItemProps) {
+function TemplateItem({ item, title, subtitle, icon: Icon, onEdit, onDelete }: TemplateItemProps) {
     const handleDelete = async () => {
         if (!confirm("削除しますか？")) return;
-        const res = await onDelete(id);
+        const res = await onDelete(item.id);
         if (res?.error) toast.error(res.error);
         else {
             toast.success("削除しました");
@@ -35,8 +36,8 @@ function TemplateItem({ id, title, subtitle, icon: Icon, onDelete }: TemplateIte
     };
 
     return (
-        <div className="bg-white p-4 rounded-xl border shadow-sm flex items-center justify-between gap-3 mb-3 text-left">
-            <div className="flex items-center gap-3 overflow-hidden">
+        <div className="bg-white p-3 md:p-4 rounded-xl border shadow-sm flex items-center justify-between gap-3 mb-3 text-left transition-colors hover:border-primary/30">
+            <div className="flex items-center gap-3 overflow-hidden flex-1 cursor-pointer" onClick={() => onEdit(item)}>
                 <div className="p-2.5 bg-primary/10 rounded-lg text-primary flex-shrink-0">
                     <Icon className="h-5 w-5" />
                 </div>
@@ -45,9 +46,14 @@ function TemplateItem({ id, title, subtitle, icon: Icon, onDelete }: TemplateIte
                     {subtitle && <p className="text-xs text-slate-500 truncate">{subtitle}</p>}
                 </div>
             </div>
-            <Button variant="ghost" size="icon" onClick={handleDelete} className="text-slate-400 hover:text-red-500 rounded-full flex-shrink-0">
-                <Trash2 className="h-4 w-4" />
-            </Button>
+            <div className="flex items-center gap-1">
+                <Button variant="ghost" size="icon" onClick={() => onEdit(item)} className="text-slate-400 hover:text-primary rounded-full flex-shrink-0 h-8 w-8">
+                    <Edit2 className="h-4 w-4" />
+                </Button>
+                <Button variant="ghost" size="icon" onClick={handleDelete} className="text-slate-400 hover:text-red-500 rounded-full flex-shrink-0 h-8 w-8">
+                    <Trash2 className="h-4 w-4" />
+                </Button>
+            </div>
         </div>
     );
 }
@@ -83,17 +89,41 @@ export function TemplateTab({
     const router = useRouter();
     const [errors, setErrors] = useState<Record<string, string[]>>({});
     const [isOpen, setIsOpen] = useState(false);
+    const [editingItem, setEditingItem] = useState<AnyTemplate | null>(null);
     const isDesktop = useMediaQuery("(min-width: 768px)");
 
-    // フォームの状態管理 (入力補完のため)
+    // フォームの状態管理
     const [formValues, setFormValues] = useState<Record<string, string>>({});
 
-    const handleOpenChange = (open: boolean) => {
-        setIsOpen(open);
-        if (open) {
-            setFormValues({}); // リセット
+    // ダイアログが開閉されたときや、編集対象が変わったときの初期化処理
+    useEffect(() => {
+        if (isOpen) {
+            if (editingItem) {
+                // 編集モード：既存の値をセット
+                const initialValues: Record<string, string> = {};
+                fields.forEach(field => {
+                    const val = (editingItem as any)[field.name];
+                    if (val !== undefined && val !== null) {
+                        initialValues[field.name] = String(val);
+                    }
+                });
+                setFormValues(initialValues);
+            } else {
+                // 新規モード：リセット
+                setFormValues({});
+            }
             setErrors({});
         }
+    }, [isOpen, editingItem, fields]);
+
+    const handleOpenCreate = () => {
+        setEditingItem(null);
+        setIsOpen(true);
+    };
+
+    const handleOpenEdit = (item: AnyTemplate) => {
+        setEditingItem(item);
+        setIsOpen(true);
     };
 
     const handleInputChange = (name: string, value: string) => {
@@ -102,10 +132,8 @@ export function TemplateTab({
 
     const handleAssist = (fieldName: string, value: string, type: "location" | "description") => {
         if (type === "location") {
-            // 場所は上書き
             setFormValues(prev => ({ ...prev, [fieldName]: value }));
         } else if (type === "description") {
-            // 定型文は追記
             setFormValues(prev => ({
                 ...prev,
                 [fieldName]: prev[fieldName] ? `${prev[fieldName]}\n${value}` : value
@@ -115,10 +143,15 @@ export function TemplateTab({
 
     const handleSave = async (formData: FormData) => {
         setErrors({});
-        // stateの値をFormDataに反映 (手動入力以外の補完分などを確実にするため)
+        // stateの値をFormDataに反映
         Object.entries(formValues).forEach(([key, val]) => {
             formData.set(key, val);
         });
+
+        // 編集モードの場合はIDを含める（これによりサーバー側でUPDATEになる）
+        if (editingItem) {
+            formData.set("id", editingItem.id);
+        }
 
         const res = await onSave(formData);
 
@@ -126,17 +159,16 @@ export function TemplateTab({
             if (res.fieldErrors) setErrors(res.fieldErrors);
             if (res.error) toast.error(res.error);
         } else {
-            toast.success("保存しました");
+            toast.success(editingItem ? "更新しました" : "作成しました");
             setIsOpen(false);
             router.refresh();
         }
     };
 
-    // ★修正: コンポーネント内コンポーネント定義をやめ、変数としてJSXを定義する
-    // これにより再レンダリング時のフォーカス外れを防ぎます
     const formElement = (
         <form action={handleSave} className="space-y-4 py-4">
             <input type="hidden" name="teamId" value={teamId} />
+            {editingItem && <input type="hidden" name="id" value={editingItem.id} />}
 
             {fields.map((field) => (
                 <div key={field.name} className="grid gap-2">
@@ -228,7 +260,7 @@ export function TemplateTab({
             ))}
 
             <Button type="submit" className="w-full h-12 rounded-xl font-bold mt-4 shadow-md">
-                保存する
+                {editingItem ? "更新する" : "保存する"}
             </Button>
         </form>
     );
@@ -236,32 +268,30 @@ export function TemplateTab({
     return (
         <div className="space-y-4">
             {isDesktop ? (
-                <Dialog open={isOpen} onOpenChange={handleOpenChange}>
+                <Dialog open={isOpen} onOpenChange={setIsOpen}>
                     <DialogTrigger asChild>
-                        <Button className="w-full h-14 rounded-2xl bg-primary font-bold shadow-soft">
+                        <Button onClick={handleOpenCreate} className="w-full h-14 rounded-2xl bg-primary font-bold shadow-soft">
                             <Plus className="mr-2 h-5 w-5" /> {title}を追加
                         </Button>
                     </DialogTrigger>
                     <DialogContent className="sm:max-w-[500px]">
                         <DialogHeader>
-                            <DialogTitle>{title}の作成</DialogTitle>
+                            <DialogTitle>{title}の{editingItem ? "編集" : "作成"}</DialogTitle>
                         </DialogHeader>
-                        {/* 変数として展開 */}
                         {formElement}
                     </DialogContent>
                 </Dialog>
             ) : (
-                <Sheet open={isOpen} onOpenChange={handleOpenChange}>
+                <Sheet open={isOpen} onOpenChange={setIsOpen}>
                     <SheetTrigger asChild>
-                        <Button className="w-full h-14 rounded-2xl bg-primary font-bold shadow-soft">
+                        <Button onClick={handleOpenCreate} className="w-full h-14 rounded-2xl bg-primary font-bold shadow-soft">
                             <Plus className="mr-2 h-5 w-5" /> {title}を追加
                         </Button>
                     </SheetTrigger>
-                    <SheetContent side="bottom" className="h-[80vh] rounded-t-3xl p-6 overflow-y-auto text-left">
+                    <SheetContent side="bottom" className="h-[85vh] rounded-t-3xl p-6 overflow-y-auto text-left">
                         <SheetHeader className="mb-2 text-left">
-                            <SheetTitle>{title}の作成</SheetTitle>
+                            <SheetTitle>{title}の{editingItem ? "編集" : "作成"}</SheetTitle>
                         </SheetHeader>
-                        {/* 変数として展開 */}
                         {formElement}
                     </SheetContent>
                 </Sheet>
@@ -277,10 +307,11 @@ export function TemplateTab({
                         return (
                             <TemplateItem
                                 key={item.id}
-                                id={item.id}
+                                item={item}
                                 title={titleVal}
                                 subtitle={subtitleVal}
                                 icon={icon}
+                                onEdit={handleOpenEdit}
                                 onDelete={async (id) => {
                                     await onDelete(id);
                                     router.refresh();
