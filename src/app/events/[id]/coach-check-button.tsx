@@ -1,11 +1,12 @@
 "use client";
 
-import { useOptimistic, startTransition } from "react";
+import { useState, useOptimistic, startTransition } from "react";
 import { toggleVerification } from "@/actions/event-actions";
 import { Button } from "@/components/ui/button";
 import { Check } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import { useRouter } from "next/navigation"; // 追加
 
 type Props = {
     attendanceId: string;
@@ -14,23 +15,44 @@ type Props = {
 };
 
 export function CoachCheckButton({ attendanceId, initialVerified, disabled }: Props) {
+    const router = useRouter(); // 追加
+
+    // サーバー更新待ちの間の状態を保持するローカルState
+    const [currentVerified, setCurrentVerified] = useState(initialVerified);
+
     const [optimisticVerified, setOptimisticVerified] = useOptimistic(
-        initialVerified,
+        currentVerified,
         (state, newState: boolean) => newState
     );
 
     const handleClick = async () => {
         if (disabled) return;
+
         const newState = !optimisticVerified;
 
+        // 1. 即座にUI更新
         startTransition(() => {
             setOptimisticVerified(newState);
         });
 
         try {
+            // 2. Server Action
+            // 引数は現在の逆（=newState）ではなく、トグル処理なので現状の値を渡して判定させる、
+            // もしくは toggleVerification の引数を「新しい状態」を受け取るようにするのが確実ですが、
+            // 既存の toggleVerification は (id, currentStatus) を受け取って反転させるロジックのようです。
+            // ここでは Action の仕様に合わせて「変更前の状態(optimisticVerified)」を渡します。
+            // ※Action側で !currentStatus しているので、これでOKです。
             await toggleVerification(attendanceId, optimisticVerified);
+
+            // 3. 成功したらローカルStateを更新
+            setCurrentVerified(newState);
+
+            // 4. データ整合性のためにリフレッシュ
+            router.refresh();
         } catch (e) {
+            console.error(e);
             toast.error("確認状態の更新に失敗しました");
+            router.refresh(); // 失敗時は元に戻す
         }
     };
 

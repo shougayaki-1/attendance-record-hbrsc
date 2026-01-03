@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useOptimistic, startTransition } from "react";
 import { UnifiedMember } from "@/types/app";
 import { MEMBER_STATUS, TEAM_CATEGORY } from "@/lib/constants";
 import { Card } from "@/components/ui/card";
@@ -11,7 +11,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { UserPlus, RefreshCw, FolderOpen, Filter } from "lucide-react";
 import { CsvManager } from "@/components/csv-manager";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { getGradeLabel, GradeConfig } from "@/lib/grade-logic";
 import { Database } from "@/types/supabase";
 import { toast } from "sonner";
@@ -22,6 +22,7 @@ import { MemberList } from "./member-list";
 import { MemberDialog } from "./member-dialog";
 import { GroupDialog } from "./group-dialog";
 import { InvitationManagerDialog, InvitationData } from "./invitation-manager-dialog";
+import { MemberOptimisticAction, GroupOptimisticAction } from "./types"; // ★ここからインポート
 
 type Group = Database['public']['Tables']['groups']['Row'];
 
@@ -63,10 +64,59 @@ export function MembersGroupsClient({
     const [editingGroup, setEditingGroup] = useState<Group | null>(null);
     const [isGroupSheetOpen, setIsGroupSheetOpen] = useState(false);
 
+    // --- Optimistic UI for Members ---
+    const [optimisticMembers, setOptimisticMembers] = useOptimistic(
+        initialMembers,
+        (state, action: MemberOptimisticAction) => {
+            switch (action.type) {
+                case "create":
+                    return [...state, action.member];
+                case "update":
+                    return state.map(m => m.id === action.member.id ? action.member : m);
+                case "delete":
+                    return state.filter(m => m.id !== action.id);
+                case "archive":
+                    return state.map(m => m.id === action.id ? { ...m, status: MEMBER_STATUS.ARCHIVED } : m);
+                default:
+                    return state;
+            }
+        }
+    );
+
+    const handleOptimisticMemberUpdate = (action: MemberOptimisticAction) => {
+        startTransition(() => {
+            setOptimisticMembers(action);
+        });
+    };
+
+    // --- Optimistic UI for Groups ---
+    const [optimisticGroups, setOptimisticGroups] = useOptimistic(
+        initialGroups,
+        (state, action: GroupOptimisticAction) => {
+            switch (action.type) {
+                case "create":
+                    return [...state, action.group].sort((a, b) => a.name.localeCompare(b.name));
+                case "update":
+                    return state.map(g => g.id === action.group.id ? action.group : g).sort((a, b) => a.name.localeCompare(b.name));
+                case "delete":
+                    return state.filter(g => g.id !== action.id);
+                default:
+                    return state;
+            }
+        }
+    );
+
+    const handleOptimisticGroupUpdate = (action: GroupOptimisticAction) => {
+        startTransition(() => {
+            setOptimisticGroups(action);
+        });
+    };
+    // ---------------------------------
+
     const groupCounts = useMemo(() => {
         const counts: Record<string, number> = {};
-        initialGroups.forEach(g => counts[g.id] = 0);
-        initialMembers.forEach(m => {
+        optimisticGroups.forEach(g => counts[g.id] = 0);
+        optimisticMembers.forEach(m => {
             if (m.status !== MEMBER_STATUS.ACTIVE) return;
             m.group_ids?.forEach(gid => {
                 if (counts[gid] !== undefined) {
@@ -75,10 +125,10 @@ export function MembersGroupsClient({
             });
         });
         return counts;
-    }, [initialGroups, initialMembers]);
+    }, [optimisticGroups, optimisticMembers]);
 
     const filteredMembers = useMemo(() => {
-        return initialMembers.filter((m) => {
+        return optimisticMembers.filter((m) => {
             if (showArchived) {
                 if (m.status !== MEMBER_STATUS.ARCHIVED) return false;
             } else {
@@ -103,11 +153,11 @@ export function MembersGroupsClient({
 
             return matchSearch && matchGroup && matchRole && matchGrade;
         });
-    }, [initialMembers, showArchived, searchQuery, selectedGroupId, filterGrade, currentTab, teamCategory, gradeConfig, fMonth, fDay]);
+    }, [optimisticMembers, showArchived, searchQuery, selectedGroupId, filterGrade, currentTab, teamCategory, gradeConfig, fMonth, fDay]);
 
     const activeMembersCount = useMemo(() => {
-        return initialMembers.filter(m => m.status !== MEMBER_STATUS.ARCHIVED).length;
-    }, [initialMembers]);
+        return optimisticMembers.filter(m => m.status !== MEMBER_STATUS.ARCHIVED).length;
+    }, [optimisticMembers]);
 
     const handleCreateMember = () => {
         setEditMember(null);
@@ -139,11 +189,11 @@ export function MembersGroupsClient({
     };
 
     const selectedGroupName = selectedGroupId
-        ? initialGroups.find(g => g.id === selectedGroupId)?.name
+        ? optimisticGroups.find(g => g.id === selectedGroupId)?.name
         : "全員";
 
     const groupListProps = {
-        groups: initialGroups,
+        groups: optimisticGroups,
         selectedGroupId: selectedGroupId,
         onSelectGroup: (id: string | null) => {
             setSelectedGroupId(id);
@@ -163,7 +213,8 @@ export function MembersGroupsClient({
         onEditGroup: (group: Group) => {
             setEditingGroup(group);
             setIsGroupDialogOpen(true);
-        }
+        },
+        onOptimisticUpdate: handleOptimisticGroupUpdate
     };
 
     return (
@@ -273,11 +324,10 @@ export function MembersGroupsClient({
                     </div>
                 </div>
 
-                {/* テーブルを横スクロール可能にするコンテナ */}
                 <div className="flex-1 overflow-y-auto overflow-x-auto p-0 bg-slate-50/50 w-full relative">
                     <MemberList
                         members={filteredMembers}
-                        groups={initialGroups}
+                        groups={optimisticGroups}
                         teamName={teamName}
                         teamCategory={teamCategory}
                         gradeConfig={gradeConfig}
@@ -295,20 +345,22 @@ export function MembersGroupsClient({
                 teamId={teamId}
                 teamCategory={teamCategory}
                 gradeConfig={gradeConfig}
-                groups={initialGroups}
+                groups={optimisticGroups}
                 fMonth={fMonth}
                 fDay={fDay}
                 baseGraduationAge={baseGraduationAge}
+                onOptimisticUpdate={handleOptimisticMemberUpdate}
             />
 
             <GroupDialog
                 open={isGroupDialogOpen}
                 onOpenChange={setIsGroupDialogOpen}
                 teamId={teamId}
-                groups={initialGroups}
+                groups={optimisticGroups}
                 gradeConfig={gradeConfig}
                 teamCategory={teamCategory}
                 editingGroup={editingGroup}
+                onOptimisticUpdate={handleOptimisticGroupUpdate}
             />
         </div>
     );

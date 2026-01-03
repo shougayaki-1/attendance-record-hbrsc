@@ -1,30 +1,35 @@
 import { createClient } from "@/utils/supabase/server";
 import { notFound } from "next/navigation";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
-import { AddMemberDialog } from "@/components/add-member-dialog";
-import { getGradeLabel } from "@/lib/grade-logic";
-import { Role, hasRole } from "@/lib/permissions";
+import { Suspense } from "react";
+import { Role } from "@/lib/permissions";
 import { ROLES } from "@/lib/constants";
-import { CalendarDays, Users as UsersIcon, Clock } from "lucide-react";
-import { formatJst } from "@/lib/date-utils";
-import { EventWithTeam } from "@/types/app";
-import { safeParseGradeConfig } from "@/lib/type-guards"; // ★追加
+import { safeParseGradeConfig } from "@/lib/type-guards";
+// ↓ パスを修正しました
+import { TeamMemberList } from "@/app/_components/team-member-list";
+import { TeamEventList } from "@/app/_components/team-event-list";
+import { DashboardListSkeleton } from "@/components/skeletons";
 
 export default async function TeamDashboardPage({ params }: { params: Promise<{ id: string }> }) {
     const { id } = await params;
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
 
-    const { data: team, error } = await supabase.from("teams").select("*").eq("id", id).single();
+    // チーム情報は軽量なのでここで取得（存在確認も兼ねる）
+    const { data: team, error } = await supabase
+        .from("teams")
+        .select("id, name, logo_url, category, grade_config, fiscal_year_start_month, fiscal_year_start_day, owner_id, base_graduation_age")
+        .eq("id", id)
+        .single();
+
     if (error || !team) notFound();
 
-    const { data: members } = await supabase.from("members").select("*").eq("team_id", id).eq("status", "active").order("graduation_year", { ascending: true }).order("name", { ascending: true });
-
-    const { data: rawEvents } = await supabase.from("events").select("*, attendances(status)").eq("team_id", id).gte("start_at", new Date().toISOString()).order("start_at", { ascending: true }).limit(20);
-
-    const { data: admin } = await supabase.from("team_admins").select("role").eq("team_id", id).eq("user_id", user?.id || "").maybeSingle();
+    // 権限チェック
+    const { data: admin } = await supabase
+        .from("team_admins")
+        .select("role")
+        .eq("team_id", id)
+        .eq("user_id", user?.id || "")
+        .maybeSingle();
 
     let role: Role = ROLES.GENERAL;
     if (user && team.owner_id === user.id) {
@@ -33,78 +38,31 @@ export default async function TeamDashboardPage({ params }: { params: Promise<{ 
         role = admin.role as Role;
     }
 
-    const memberList = members || [];
-
-    // ★型ガードを使用
     const gradeConfig = safeParseGradeConfig(team.grade_config);
-
     const fMonth = team.fiscal_year_start_month ?? 4;
     const fDay = team.fiscal_year_start_day ?? 1;
-    const now = new Date();
-
-    const events: EventWithTeam[] = (rawEvents || []).map(e => ({
-        ...e,
-        teams: { name: team.name, logo_url: team.logo_url },
-        attendances: e.attendances || []
-    })).filter((e) => {
-        if (hasRole(role, 'manager')) return true;
-        if (!e.scheduled_at) return true;
-        return new Date(e.scheduled_at) <= now;
-    }).slice(0, 10);
 
     return (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 pb-24 text-left">
-            <Card className="lg:col-span-1 border-0 shadow-soft rounded-3xl overflow-hidden bg-white h-fit">
-                <CardHeader className="flex flex-row items-center justify-between border-b bg-slate-50/50 px-5 py-4">
-                    <CardTitle className="text-lg font-bold flex items-center gap-2"><UsersIcon className="h-5 w-5 text-primary" /> Members</CardTitle>
-                    {hasRole(role, 'admin') && <AddMemberDialog teamId={team.id} category={team.category} />}
-                </CardHeader>
-                <CardContent className="p-0 max-h-[500px] overflow-y-auto">
-                    {memberList.length > 0 ? (
-                        <ul className="divide-y">
-                            {memberList.map((member) => (
-                                <li key={member.id} className="p-4 flex justify-between items-center hover:bg-slate-50 transition-colors">
-                                    <div className="flex items-center gap-3">
-                                        <Avatar className="h-10 w-10 border shadow-sm"><AvatarImage src={member.avatar_url || ""} /><AvatarFallback className="text-xs bg-primary/5 text-primary font-bold">{member.name[0]}</AvatarFallback></Avatar>
-                                        <div className="min-w-0">
-                                            <div className="font-bold text-sm text-slate-800 truncate">{member.name}</div>
-                                            <div className="text-[10px] text-slate-400 font-medium">
-                                                {team.category === 'school' ? getGradeLabel(member.graduation_year, gradeConfig, fMonth, fDay) : "一般"}
-                                            </div>
-                                        </div>
-                                    </div>
-                                    {!member.family_id && <Badge variant="outline" className="text-[10px] font-mono text-primary border-primary/20 bg-primary/5">{member.claim_code}</Badge>}
-                                </li>
-                            ))}
-                        </ul>
-                    ) : <div className="p-10 text-center text-slate-400 text-sm">メンバーはいません。</div>}
-                </CardContent>
-            </Card>
+            <Suspense fallback={<DashboardListSkeleton />}>
+                <TeamMemberList
+                    teamId={team.id}
+                    teamCategory={team.category}
+                    gradeConfig={gradeConfig}
+                    fMonth={fMonth}
+                    fDay={fDay}
+                    userRole={role}
+                />
+            </Suspense>
 
-            <Card className="lg:col-span-2 border-0 shadow-soft rounded-3xl overflow-hidden bg-white">
-                <CardHeader className="border-b bg-slate-50/50 px-5 py-4"><CardTitle className="text-lg font-bold flex items-center gap-2"><CalendarDays className="h-5 w-5 text-primary" /> Upcoming Events</CardTitle></CardHeader>
-                <CardContent className="p-4 md:p-6">
-                    {events.length > 0 ? (
-                        <div className="space-y-4">
-                            {events.map((event) => (
-                                <div key={event.id} className="flex gap-4 p-4 border rounded-2xl bg-white hover:border-primary/30 transition-all shadow-sm">
-                                    <div className="w-14 h-14 bg-primary-light rounded-xl flex flex-col items-center justify-center text-primary flex-shrink-0 border border-blue-100">
-                                        <span className="text-sm font-bold leading-none">{formatJst(event.start_at, "M/d")}</span>
-                                        <span className="text-[10px] font-bold opacity-70">{formatJst(event.start_at, "E")}</span>
-                                    </div>
-                                    <div className="flex-1 min-w-0 flex flex-col justify-center">
-                                        <div className="flex items-center gap-2 mb-1">
-                                            <h3 className="font-bold text-slate-800 truncate">{event.title}</h3>
-                                            {event.scheduled_at && new Date(event.scheduled_at) > now && <Badge variant="outline" className="text-[8px] h-4 bg-orange-50 text-orange-600 border-orange-200">予約済</Badge>}
-                                        </div>
-                                        <div className="text-xs text-slate-400 flex items-center gap-2"><span className="flex items-center gap-1 font-bold text-slate-500"><Clock size={12} />{formatJst(event.start_at, "HH:mm")}</span>{event.location && <span className="truncate">📍 {event.location}</span>}</div>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    ) : <div className="p-20 text-center text-slate-400 font-bold border-2 border-dashed rounded-[2rem]">予定はありません</div>}
-                </CardContent>
-            </Card>
+            <Suspense fallback={<DashboardListSkeleton />}>
+                <TeamEventList
+                    teamId={team.id}
+                    teamName={team.name}
+                    logoUrl={team.logo_url}
+                    userRole={role}
+                />
+            </Suspense>
         </div>
     );
 }

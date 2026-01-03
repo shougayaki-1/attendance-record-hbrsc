@@ -1,9 +1,20 @@
 import { createClient } from "@/utils/supabase/server";
-import { ChartsClient } from "./charts-client";
+// import { ChartsClient } from "./charts-client"; // ★削除
 import { redirect } from "next/navigation";
 import { Role, hasRole } from "@/lib/permissions";
 import { ROLES } from "@/lib/constants";
-import { EventForStats } from "@/types/app"; // ★追加
+import { EventForStats } from "@/types/app";
+import dynamic from "next/dynamic"; // ★追加
+import { Loader2 } from "lucide-react"; // ★追加
+
+// ★追加: 重いチャートコンポーネントを動的インポート (SSRなし)
+const ChartsClient = dynamic(
+    () => import("./charts-client").then(mod => mod.ChartsClient),
+    {
+        loading: () => <div className="flex h-[500px] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-slate-300" /></div>,
+        ssr: false
+    }
+);
 
 export default async function TeamStatsPage({ params }: { params: Promise<{ id: string }> }) {
     const { id: teamId } = await params;
@@ -47,7 +58,6 @@ export default async function TeamStatsPage({ params }: { params: Promise<{ id: 
         .eq("team_id", teamId)
         .order("graduation_year", { ascending: false });
 
-    // ★修正: 明示的に型変換を行い、as any を回避
     const formattedEvents: EventForStats[] = (events || []).map((e) => ({
         id: e.id,
         title: e.title,

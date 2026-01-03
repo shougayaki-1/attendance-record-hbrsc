@@ -1,7 +1,8 @@
 "use client";
 
 import { UnifiedMember } from "@/types/app";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+// import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"; // 削除
+import { OptimizedAvatar } from "@/components/optimized-avatar"; // 追加
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -19,7 +20,7 @@ type Group = Database['public']['Tables']['groups']['Row'];
 type Props = {
     members: UnifiedMember[];
     groups: Group[];
-    teamName: string; // ★追加
+    teamName: string;
     teamCategory: string;
     gradeConfig: GradeConfig[];
     fMonth: number;
@@ -30,7 +31,7 @@ type Props = {
 export function MemberList({
     members,
     groups,
-    teamName, // ★追加
+    teamName,
     teamCategory,
     gradeConfig,
     fMonth,
@@ -68,12 +69,14 @@ export function MemberList({
                             <TableCell className="pl-6 py-3">
                                 <div className="flex items-center gap-3">
                                     <MemberDetailModal teamId={m.team_id} targetId={m.id} type="member">
-                                        <Avatar className="h-9 w-9 border border-slate-100 cursor-pointer hover:opacity-80 transition-opacity">
-                                            <AvatarImage src={m.avatar_url || ""} />
-                                            <AvatarFallback className="bg-slate-100 text-slate-500 font-bold text-xs">
-                                                {m.name[0]}
-                                            </AvatarFallback>
-                                        </Avatar>
+                                        <div className="cursor-pointer hover:opacity-80 transition-opacity">
+                                            {/* ★OptimizedAvatar に置換 */}
+                                            <OptimizedAvatar
+                                                src={m.avatar_url}
+                                                fallback={m.name[0]}
+                                                className="h-9 w-9 border border-slate-100"
+                                            />
+                                        </div>
                                     </MemberDetailModal>
                                     <MemberDetailModal teamId={m.team_id} targetId={m.id} type="member">
                                         <span className="font-bold text-sm text-slate-700 cursor-pointer hover:underline decoration-slate-300 underline-offset-2">
@@ -146,7 +149,6 @@ export function MemberList({
 
                             <TableCell>
                                 <div className="flex items-center gap-1">
-                                    {/* ★修正: チーム名をPropsから使用 */}
                                     {!m.family_id && !m.is_owner && m.claim_code && (
                                         <MemberClaimSheetButton
                                             teamName={teamName}

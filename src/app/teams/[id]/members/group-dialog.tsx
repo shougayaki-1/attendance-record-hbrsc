@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { upsertGroup } from "./actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils";
 import { Database } from "@/types/supabase";
 import { GradeConfig } from "@/lib/grade-logic";
 import { TEAM_CATEGORY } from "@/lib/constants";
+import { GroupOptimisticAction } from "./types"; // ★ここからインポート
 
 type Group = Database['public']['Tables']['groups']['Row'];
 
@@ -21,34 +22,57 @@ type Props = {
     open: boolean;
     onOpenChange: (open: boolean) => void;
     teamId: string;
-    groups: Group[]; // 親グループ選択用
-    gradeConfig: GradeConfig[]; // 学年選択用
+    groups: Group[];
+    gradeConfig: GradeConfig[];
     teamCategory: string;
-    editingGroup?: Group | null; // 編集モード用
+    editingGroup?: Group | null;
+    onOptimisticUpdate: (action: GroupOptimisticAction) => void;
 };
 
-export function GroupDialog({ open, onOpenChange, teamId, groups, gradeConfig, teamCategory, editingGroup }: Props) {
+export function GroupDialog({ open, onOpenChange, teamId, groups, gradeConfig, teamCategory, editingGroup, onOptimisticUpdate }: Props) {
     const [errors, setErrors] = useState<Record<string, string[]>>({});
 
-    // 編集モードの場合、初期値をセット
     const defaultParentId = editingGroup?.parent_group_id || "none";
     const defaultOffsets = editingGroup?.target_grad_offsets || [];
 
     const handleAction = async (formData: FormData) => {
         setErrors({});
+
+        // --- Optimistic Update ---
+        const name = formData.get("name") as string;
+        const parentId = formData.get("parentId") as string;
+        const offsets = formData.getAll("targetGradOffsets").map(v => parseInt(v as string));
+
+        if (!name) {
+            setErrors({ name: ["グループ名を入力してください"] });
+            return;
+        }
+
+        const optimisticGroup: Group = {
+            id: editingGroup?.id || `temp-group-${Date.now()}`,
+            team_id: teamId,
+            name: name,
+            parent_group_id: parentId === "none" ? null : parentId,
+            target_grad_offsets: offsets.length > 0 ? offsets : null,
+            created_at: editingGroup?.created_at || new Date().toISOString()
+        };
+
+        onOptimisticUpdate(editingGroup
+            ? { type: "update", group: optimisticGroup }
+            : { type: "create", group: optimisticGroup }
+        );
+        onOpenChange(false);
+        toast.success(editingGroup ? "グループを更新しました" : "グループを作成しました");
+
+        // --- Server Action ---
         const res = await upsertGroup(formData);
 
         if (res?.error || res?.fieldErrors) {
             if (res.fieldErrors) setErrors(res.fieldErrors);
             if (res.error) toast.error(res.error);
-        } else {
-            toast.success(editingGroup ? "グループを更新しました" : "グループを作成しました");
-            onOpenChange(false);
         }
     };
 
-    // 自分自身と、自分を親に持つグループ（循環参照防止）を除外したリスト
-    // ※厳密な循環参照チェックは複雑なので、ここでは「自分自身」のみ除外する簡易実装
     const parentOptions = groups.filter(g => g.id !== editingGroup?.id);
 
     return (

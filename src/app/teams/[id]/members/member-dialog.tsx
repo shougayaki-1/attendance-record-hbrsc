@@ -13,9 +13,10 @@ import { toast } from "sonner";
 import { FormError } from "@/components/ui/form-error";
 import { cn } from "@/lib/utils";
 import { GradeConfig, calculateGraduationYearFromDob, getGradeLabel } from "@/lib/grade-logic";
-import { TEAM_CATEGORY } from "@/lib/constants";
+import { TEAM_CATEGORY, MEMBER_STATUS } from "@/lib/constants";
 import { GroupTreeSelect } from "@/components/group-tree-select";
 import { Database } from "@/types/supabase";
+import { MemberOptimisticAction } from "./types"; // ★ここからインポート
 
 type Group = Database['public']['Tables']['groups']['Row'];
 
@@ -30,6 +31,7 @@ type Props = {
     fMonth: number;
     fDay: number;
     baseGraduationAge?: number;
+    onOptimisticUpdate: (action: MemberOptimisticAction) => void;
 };
 
 export function MemberDialog({
@@ -42,7 +44,8 @@ export function MemberDialog({
     groups,
     fMonth,
     fDay,
-    baseGraduationAge = 12
+    baseGraduationAge = 12,
+    onOptimisticUpdate
 }: Props) {
     const [avatarUrl, setAvatarUrl] = useState("");
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -53,6 +56,7 @@ export function MemberDialog({
     const [role, setRole] = useState<string>("general");
     const [regType, setRegType] = useState<"player" | "staff">("player");
     const [email, setEmail] = useState<string>("");
+    const [name, setName] = useState<string>("");
 
     useEffect(() => {
         if (open) {
@@ -64,13 +68,15 @@ export function MemberDialog({
                 setSelectedGroupIds(member.group_ids || []);
                 setBirthday(member.birthday || "");
                 setRole(member.role || "general");
-                setEmail(member.email || ""); // 既存メールをセット
+                setEmail(member.email || "");
+                setName(member.name || "");
             } else {
                 // 新規モード
                 setRegType("player");
                 setBirthday("");
                 setRole("general");
-                setEmail(""); // リセット
+                setEmail("");
+                setName("");
                 // 初期化時は「選手」グループを選択状態にする
                 const playerGroup = groups.find(g => g.name === "選手");
                 setSelectedGroupIds(playerGroup ? [playerGroup.id] : []);
@@ -78,9 +84,8 @@ export function MemberDialog({
         }
     }, [open, member, groups]);
 
-    // 登録タイプ切り替え時にデフォルトグループを自動選択
     useEffect(() => {
-        if (member || !open) return; // 編集モードやダイアログが閉じている時は自動変更しない
+        if (member || !open) return;
 
         const targetGroupName = regType === "player" ? "選手" : "スタッフ";
         const defaultGroup = groups.find(g => g.name === targetGroupName);
@@ -91,7 +96,6 @@ export function MemberDialog({
             setSelectedGroupIds([]);
         }
 
-        // スタッフの場合は権限の初期値も調整
         if (regType === "staff" && role === "general") {
             setRole("coach");
         } else if (regType === "player") {
@@ -104,33 +108,60 @@ export function MemberDialog({
         : "-";
 
     const handleSave = async (formData: FormData) => {
+        if (!name) { setErrors({ name: ["名前を入力してください"] }); return; }
+        if (teamCategory === TEAM_CATEGORY.SCHOOL && !member && !birthday && regType === "player") {
+            setErrors({ birthday: ["生年月日を入力してください"] });
+            return;
+        }
+
+        const tempGradYear = (birthday && teamCategory === TEAM_CATEGORY.SCHOOL)
+            ? calculateGraduationYearFromDob(birthday, baseGraduationAge, fMonth, fDay)
+            : null;
+
+        const optimisticData: UnifiedMember = {
+            id: member?.id || `temp-${Date.now()}`,
+            team_id: teamId,
+            name: name,
+            email: email || null,
+            role: role,
+            birthday: birthday || null,
+            graduation_year: tempGradYear,
+            group_ids: selectedGroupIds,
+            status: MEMBER_STATUS.ACTIVE,
+            avatar_url: avatarUrl || null,
+            birth_month: birthday ? new Date(birthday).getMonth() + 1 : 4,
+            claim_code: member?.claim_code || (member ? null : "WAITING..."),
+            created_at: member?.created_at || new Date().toISOString(),
+            family_id: member?.family_id || null,
+            // teamsプロパティ削除 (UnifiedMember型に合わせる)
+        };
+
+        onOptimisticUpdate(member
+            ? { type: "update", member: optimisticData }
+            : { type: "create", member: optimisticData }
+        );
+        onOpenChange(false);
+        toast.success(member ? "更新しました" : "登録しました");
+
         setIsSubmitting(true);
         setErrors({});
 
         formData.set("role", role);
         if (email) formData.set("email", email);
-
-        if (teamCategory === TEAM_CATEGORY.SCHOOL) {
-            if (birthday) formData.set("birthday", birthday);
-            if (!member && !birthday && regType === "player") {
-                setErrors({ birthday: ["生年月日を入力してください"] });
-                setIsSubmitting(false);
-                return;
-            }
-        }
+        if (teamCategory === TEAM_CATEGORY.SCHOOL && birthday) formData.set("birthday", birthday);
 
         formData.delete("groups");
         selectedGroupIds.forEach(id => formData.append("groups", id));
 
-        const res = member ? await updateMember(formData) : await addMemberSimple(formData);
-
-        if (res?.error || res?.fieldErrors) {
-            if (res.fieldErrors) setErrors(res.fieldErrors);
-            if (res.error) toast.error(res.error);
-            setIsSubmitting(false);
-        } else {
-            toast.success(member ? "更新しました" : "登録しました");
-            onOpenChange(false);
+        try {
+            const res = member ? await updateMember(formData) : await addMemberSimple(formData);
+            if (res?.error || res?.fieldErrors) {
+                if (res.fieldErrors) console.error(res.fieldErrors);
+                toast.error(res.error || "保存に失敗しました");
+            }
+        } catch (e) {
+            toast.error("通信エラーが発生しました");
+        } finally {
             setIsSubmitting(false);
         }
     };
@@ -138,21 +169,33 @@ export function MemberDialog({
     const handleDelete = async () => {
         if (!member) return;
         if (!confirm("本当に削除しますか？")) return;
+
+        onOptimisticUpdate({ type: "delete", id: member.id });
+        onOpenChange(false);
+        toast.success("削除しました");
+
         setIsSubmitting(true);
         const res = await deleteMember(member.id, teamId);
         setIsSubmitting(false);
+
         if (res?.error) toast.error(res.error);
-        else { toast.success("削除しました"); onOpenChange(false); }
     };
 
     const handleUnarchive = async () => {
         if (!member) return;
         if (!confirm("復元しますか？")) return;
+
+        const restoredMember = { ...member, status: MEMBER_STATUS.ACTIVE };
+        onOptimisticUpdate({ type: "update", member: restoredMember });
+
+        onOpenChange(false);
+        toast.success("復元しました");
+
         setIsSubmitting(true);
         const res = await unarchiveMember(member.id, teamId);
         setIsSubmitting(false);
+
         if (res?.error) toast.error(res.error);
-        else { toast.success("復元しました"); onOpenChange(false); }
     };
 
     return (
@@ -196,7 +239,8 @@ export function MemberDialog({
                             <Input
                                 id="name"
                                 name="name"
-                                defaultValue={member?.name}
+                                value={name}
+                                onChange={(e) => setName(e.target.value)}
                                 placeholder="例: 山田 太郎"
                                 required
                                 className={cn("rounded-xl h-11", errors.name && "border-red-300")}
@@ -204,7 +248,6 @@ export function MemberDialog({
                             <FormError messages={errors.name} />
                         </div>
 
-                        {/* メールアドレス入力 (常時表示) */}
                         <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 space-y-3">
                             <div className="space-y-2">
                                 <Label htmlFor="email" className="flex items-center gap-2 text-xs font-bold text-slate-500">
@@ -222,7 +265,6 @@ export function MemberDialog({
                                 <FormError messages={errors.email} />
                             </div>
 
-                            {/* 新規登録時のみ: 招待リンクの有効期限 */}
                             {!member && (
                                 <div className="space-y-2">
                                     <Label htmlFor="expiresIn" className="flex items-center gap-2 text-xs font-bold text-slate-500">

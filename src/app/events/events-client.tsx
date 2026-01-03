@@ -11,14 +11,15 @@ import { CalendarDays, List, MapPin, Clock, CheckCircle2, AlertCircle } from "lu
 import { formatJst, isSameDayJst, toJstDate } from "@/lib/date-utils";
 import { ja } from "date-fns/locale";
 import { format as fnsFormat } from "date-fns";
-import { EventWithTeam } from "@/types/app";
+import { EventWithTeam, EventWithMyAttendance } from "@/types/app"; // ★インポート修正
 
-export type EventWithMyAttendance = EventWithTeam & {
-    myAttendance?: {
-        required: number;
-        completed: number;
-    };
-};
+// ★削除: ローカルの型定義を削除
+// export type EventWithMyAttendance = EventWithTeam & {
+//     myAttendance?: {
+//         required: number;
+//         completed: number;
+//     };
+// };
 
 type Props = {
     events: EventWithMyAttendance[];
@@ -92,7 +93,6 @@ export function EventsClient({ events, calendarEvents = [], teams, isTeamContext
 
     return (
         <div className="space-y-6 pb-20">
-            {/* ★修正: flex-wrapを追加し、レスポンシブに対応 */}
             <div className="flex flex-wrap justify-between items-center gap-4 bg-white p-4 rounded-2xl border shadow-soft sticky top-0 z-10">
                 {!isTeamContext && (
                     <Select value={filterTeamId} onValueChange={setFilterTeamId}>
@@ -100,7 +100,6 @@ export function EventsClient({ events, calendarEvents = [], teams, isTeamContext
                         <SelectContent><SelectItem value="all">全てのチーム</SelectItem>{teams.map(t => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}</SelectContent>
                     </Select>
                 )}
-                {/* チームコンテキストの場合はスペーサーとして機能させるか、左寄せにする */}
                 {isTeamContext && <div />}
 
                 <Tabs value={viewMode} onValueChange={(v) => setViewMode(v as "list" | "calendar")} className="w-full sm:w-auto">

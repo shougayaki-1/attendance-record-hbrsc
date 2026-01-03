@@ -1,5 +1,6 @@
 import { Database } from "@/types/supabase";
 import { GradeConfig } from "@/lib/grade-logic";
+import { UnifiedMember } from "@/types/app"; // UnifiedMemberはapp.tsから
 
 type TableMember = Database['public']['Tables']['members']['Row'];
 type TableGroup = Database['public']['Tables']['groups']['Row'];
@@ -14,7 +15,6 @@ export type TeamUser = {
     email: string | null;
     role: Database['public']['Enums']['admin_role'] | 'general';
     is_parent: boolean;
-    // ★追加
     is_pending?: boolean;
     claim_code?: string | null;
 };
@@ -29,3 +29,15 @@ export type MembersPageProps = {
     fMonth: number;
     fDay: number;
 };
+
+// ★ここに追加: Optimistic UI用のアクション型定義
+export type MemberOptimisticAction =
+    | { type: "create"; member: UnifiedMember }
+    | { type: "update"; member: UnifiedMember }
+    | { type: "delete"; id: string }
+    | { type: "archive"; id: string };
+
+export type GroupOptimisticAction =
+    | { type: "create"; group: TableGroup }
+    | { type: "update"; group: TableGroup }
+    | { type: "delete"; id: string };

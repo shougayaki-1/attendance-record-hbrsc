@@ -5,7 +5,7 @@ export type Team = Database['public']['Tables']['teams']['Row'];
 export type Event = Database['public']['Tables']['events']['Row'];
 export type Announcement = Database['public']['Tables']['announcements']['Row'];
 export type Member = Database['public']['Tables']['members']['Row'] & {
-    birthday?: string | null; // 追加
+    birthday?: string | null;
 };
 export type Attendance = Database['public']['Tables']['attendances']['Row'];
 export type Group = Database['public']['Tables']['groups']['Row'];
@@ -20,7 +20,15 @@ export type AnyTemplate = EventTemplate | LocationTemplate | DescriptionTemplate
 // 拡張型
 export type EventWithTeam = Event & {
     teams: Pick<Team, 'name' | 'logo_url'> | null;
-    attendances: Pick<Attendance, 'status'>[];
+    attendances: Pick<Attendance, 'status' | 'note' | 'member_id'>[];
+};
+
+// ★ここに追加
+export type EventWithMyAttendance = EventWithTeam & {
+    myAttendance?: {
+        required: number;
+        completed: number;
+    };
 };
 
 export type EventForStats = Pick<Event, 'id' | 'title' | 'start_at' | 'event_type'> & {
@@ -36,10 +44,8 @@ export type MemberWithTeam = Member & {
     teams: Pick<Team, 'name' | 'category'> | null;
 };
 
-// ★修正: グループ情報と統合された権限情報を持つメンバー型
 export type UnifiedMember = Member & {
     group_ids: string[];
-    // 表示用に追加情報
     is_owner?: boolean;
     email?: string | null;
 };
