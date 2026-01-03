@@ -112,40 +112,46 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
         }));
     };
 
-    const handleAction = async (fd: FormData) => {
+    const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+        e.preventDefault();
         setErrors({});
 
+        // 1. バリデーション（必須項目チェック）
         if (!date && !isRecurring) {
             setErrors({ startAt: ["日付を選択してください"] });
             return;
         }
 
-        setIsSubmitting(true);
+        // 2. FormDataの構築 (ダイアログが閉じてDOMが消える前にデータを確保する)
+        const fd = new FormData(e.currentTarget);
 
-        // ダイアログを即座に閉じる
+        // State管理している値のマージ
+        Object.entries(formData).forEach(([key, value]) => {
+            if (value) fd.set(key, value);
+        });
+
+        if (formData.scheduledAt) {
+            const scheduledDate = new Date(formData.scheduledAt);
+            fd.set("scheduledAt", scheduledDate.toISOString());
+        }
+
+        if (targetType === "all") {
+            fd.delete("targetGradYears");
+            fd.delete("targetGroupIds");
+        } else {
+            fd.delete("targetGroupIds");
+            selectedGroupIds.forEach(id => fd.append("targetGroupIds", id));
+        }
+
+        // 3. 即座にダイアログを閉じる
         if (onSuccess) onSuccess();
 
-        // ローディングトーストを表示
+        // 4. ローディング表示と非同期処理の開始
         const loadingToast = toast.loading("イベントを作成中...");
+        setIsSubmitting(true);
 
         try {
-            Object.entries(formData).forEach(([key, value]) => {
-                if (value) fd.set(key, value);
-            });
-
-            if (formData.scheduledAt) {
-                const scheduledDate = new Date(formData.scheduledAt);
-                fd.set("scheduledAt", scheduledDate.toISOString());
-            }
-
-            if (targetType === "all") {
-                fd.delete("targetGradYears");
-                fd.delete("targetGroupIds");
-            } else {
-                fd.delete("targetGroupIds");
-                selectedGroupIds.forEach(id => fd.append("targetGroupIds", id));
-            }
-
+            // 日付処理の計算
             const startDateTime = new Date(isRecurring ? (fd.get("repeatStartDate") as string) : date!);
             const [sh, sm] = formData.startTime.split(":").map(Number);
             startDateTime.setHours(sh, sm);
@@ -168,24 +174,31 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
                 res = await createEvent(fd);
             }
 
-            // 処理完了後、トーストを更新
+            // 5. 処理完了後のハンドリング
             toast.dismiss(loadingToast);
 
             if (res.error || res.fieldErrors) {
-                if (res.fieldErrors) setErrors(res.fieldErrors);
-                if (res.error) toast.error(res.error);
+                // ダイアログは既に閉じているため、エラーはToastで通知する
+                const errorMsg = res.error || "入力内容に誤りがあります";
+                toast.error(errorMsg, { duration: 5000 });
+                if (res.fieldErrors) {
+                    console.error("Field Errors:", res.fieldErrors);
+                }
             } else {
                 toast.success(res.count ? `${res.count}件の予定を作成しました` : "作成しました");
+
+                // リダイレクト処理
                 if (!isRecurring && res.id) router.push(`/events/${res.id}`);
                 else router.push("/events");
+
                 router.refresh();
             }
         } catch (e) {
             toast.dismiss(loadingToast);
             toast.error("通信エラーが発生しました");
-        } finally {
-            setIsSubmitting(false);
+            console.error(e);
         }
+        // コンポーネントはアンマウントされている可能性があるため、setIsSubmitting(false)は省略
     };
 
     const weekDays = [
@@ -194,7 +207,7 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
     ];
 
     return (
-        <form action={handleAction} className="space-y-6 text-left w-full max-w-full overflow-x-hidden">
+        <form onSubmit={handleSubmit} className="space-y-6 text-left w-full max-w-full overflow-x-hidden">
             <input type="hidden" name="teamId" value={selectedTeamId} />
 
             <div className="flex items-center justify-between bg-blue-50/50 p-4 rounded-2xl border border-blue-100">
@@ -273,7 +286,6 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
                 </div>
             )}
 
-            {/* スマホで縦積み、タブレット以上で横並び */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-2">
                     <Label>開始時間</Label>

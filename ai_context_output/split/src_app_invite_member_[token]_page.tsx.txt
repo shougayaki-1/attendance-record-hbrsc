@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { acceptMemberInvite } from "@/actions/member-invite-actions";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader, CardTitle, CardContent, CardDescription, CardFooter } from "@/components/ui/card";
-import { UserPlus, CheckCircle2, AlertCircle } from "lucide-react";
+import { UserPlus, CheckCircle2, AlertCircle, Home } from "lucide-react";
 import Link from "next/link";
 import { Metadata } from "next";
 import { Database } from "@/types/supabase";
@@ -13,7 +13,6 @@ type Props = {
     params: Promise<{ token: string }>;
 };
 
-// Adminクライアント作成ヘルパー
 function createAdminClient() {
     return createSupabaseClient<Database>(
         process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -26,61 +25,114 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     const { token } = await params;
     const supabaseAdmin = createAdminClient();
 
+    // メタデータ生成時は有効期限切れでもタイトルくらいは出したいので条件緩める
     const { data: invite } = await supabaseAdmin
         .from("member_invitations")
         .select("teams(name)")
         .eq("token", token)
-        .single();
+        .maybeSingle();
 
     const teamName = (invite?.teams as any)?.name || "チーム";
 
     return {
         title: `${teamName} からの招待 | Attendance`,
-        description: `${teamName} のメンバーとして招待されています。リンクを開いて参加してください。`,
+        description: `${teamName} のメンバーとして招待されています。`,
     };
 }
 
 export default async function MemberInvitePage({ params }: Props) {
     const { token } = await params;
-    const supabase = await createClient(); // 認証状態の確認用
+    const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
 
     if (!user) {
         redirect(`/login?next=/invite/member/${token}`);
     }
 
-    const supabaseAdmin = createAdminClient(); // データ取得用
+    const supabaseAdmin = createAdminClient();
 
-    // ★修正: Adminクライアントで招待情報を取得 (RLS回避)
+    // 1. まず有効な招待があるか確認
     const { data: invite } = await supabaseAdmin
         .from("member_invitations")
         .select("*, teams(name)")
         .eq("token", token)
         .gt("expires_at", new Date().toISOString())
         .is("used_at", null)
-        .single();
+        .maybeSingle();
 
+    // 2. 有効な招待がない場合、ユーザーが既に参加済みかチェックする
     if (!invite) {
+        // トークン自体が存在するか確認（used_atが入っているか、期限切れか）
+        const { data: existingInvite } = await supabaseAdmin
+            .from("member_invitations")
+            .select("team_id, used_at")
+            .eq("token", token)
+            .maybeSingle();
+
+        let isAlreadyJoined = false;
+
+        if (existingInvite) {
+            // このチームに既に参加しているか確認
+            // (権限テーブル、またはメンバー紐付けを確認)
+            const { count: adminCount } = await supabaseAdmin
+                .from("team_admins")
+                .select("*", { count: 'exact', head: true })
+                .eq("team_id", existingInvite.team_id)
+                .eq("user_id", user.id);
+
+            if (adminCount && adminCount > 0) isAlreadyJoined = true;
+
+            if (!isAlreadyJoined) {
+                // 保護者として連携済みか確認
+                const { data: familyUser } = await supabaseAdmin
+                    .from("family_users")
+                    .select("family_id")
+                    .eq("user_id", user.id)
+                    .maybeSingle();
+
+                if (familyUser) {
+                    const { count: memberCount } = await supabaseAdmin
+                        .from("members")
+                        .select("*", { count: 'exact', head: true })
+                        .eq("team_id", existingInvite.team_id)
+                        .eq("family_id", familyUser.family_id);
+                    if (memberCount && memberCount > 0) isAlreadyJoined = true;
+                }
+            }
+        }
+
+        if (isAlreadyJoined) {
+            return (
+                <div className="min-h-screen flex items-center justify-center bg-[#F8F9FA] p-4">
+                    <Card className="w-full max-w-md text-center p-8 border-0 shadow-soft rounded-[2rem]">
+                        <div className="mx-auto bg-green-50 p-4 rounded-full w-fit mb-4 text-green-600"><CheckCircle2 className="h-10 w-10" /></div>
+                        <h2 className="text-xl font-bold text-slate-800 mb-2">既に参加済みです</h2>
+                        <p className="text-slate-500 mb-8">このチームとは既に連携が完了しています。</p>
+                        <Button asChild className="rounded-xl font-bold h-12 w-full"><Link href="/">ホームへ移動</Link></Button>
+                    </Card>
+                </div>
+            );
+        }
+
+        // 本当に無効/期限切れの場合
         return (
             <div className="min-h-screen flex items-center justify-center bg-[#F8F9FA] p-4">
                 <Card className="w-full max-w-md text-center p-8 border-0 shadow-soft rounded-[2rem]">
                     <div className="mx-auto bg-red-50 p-4 rounded-full w-fit mb-4 text-red-500"><AlertCircle className="h-10 w-10" /></div>
                     <h2 className="text-xl font-bold text-slate-800 mb-2">リンクが無効です</h2>
-                    <p className="text-slate-500 mb-8">期限切れか、既に使用されています。</p>
+                    <p className="text-slate-500 mb-8">期限切れか、既に使用されています。<br />チーム管理者へご確認ください。</p>
                     <Button asChild variant="outline" className="rounded-xl font-bold h-12 w-full"><Link href="/">トップへ戻る</Link></Button>
                 </Card>
             </div>
         );
     }
 
-    // 対象メンバー名の取得もAdminクライアントで
     const { data: targets } = await supabaseAdmin
         .from("members")
         .select("name")
         .in("id", invite.target_member_ids);
 
     const memberNames = targets?.map(m => m.name).join("、") || "スタッフとしての参加";
-
     const roleLabel = (invite.role || 'general').toUpperCase();
 
     return (

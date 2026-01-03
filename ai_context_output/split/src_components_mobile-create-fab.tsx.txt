@@ -16,7 +16,7 @@ import { GlobalData } from "@/types/app";
 
 type Props = {
     teams: GlobalData['teams'];
-    groups: GlobalData['groups']; // ★追加
+    groups: GlobalData['groups'];
     eventTemplates: GlobalData['eventTemplates'];
     locationTemplates: GlobalData['locationTemplates'];
     descTemplates: GlobalData['descTemplates'];
@@ -31,7 +31,7 @@ export function MobileCreateFab({ teams, groups, eventTemplates, locationTemplat
 
     return (
         <>
-            <div className="md:hidden fixed bottom-20 right-4 z-50">
+            <div className="md:hidden fixed bottom-24 right-4 z-50">
                 <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                         <Button className="h-14 w-14 rounded-full bg-[#2255CC] hover:bg-[#1a44a5] shadow-lg flex items-center justify-center transition-transform hover:scale-105 active:scale-95">
@@ -52,7 +52,7 @@ export function MobileCreateFab({ teams, groups, eventTemplates, locationTemplat
             </div>
 
             <Dialog open={openEvent} onOpenChange={setOpenEvent}>
-                <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto p-0 gap-0">
+                <DialogContent className="sm:max-w-2xl w-full max-w-[95vw] max-h-[90vh] overflow-y-auto p-0 gap-0 rounded-2xl">
                     <DialogHeader className="p-6 pb-2 border-b">
                         <DialogTitle>イベント作成</DialogTitle>
                         <DialogDescription>
@@ -62,10 +62,11 @@ export function MobileCreateFab({ teams, groups, eventTemplates, locationTemplat
                     <div className="p-6">
                         <CreateEventForm
                             teams={teams}
-                            groups={groups} // ★追加
+                            groups={groups}
                             eventTemplates={eventTemplates}
                             locationTemplates={locationTemplates}
                             descTemplates={descTemplates}
+                            onSuccess={() => setOpenEvent(false)} // ★この行が重要です
                         />
                     </div>
                 </DialogContent>
@@ -81,8 +82,9 @@ export function MobileCreateFab({ teams, groups, eventTemplates, locationTemplat
                     </DialogHeader>
                     <CreateInfoForm
                         teams={teams}
-                        groups={groups} // ★追加
+                        groups={groups}
                         announcementTemplates={announcementTemplates}
+                        onSuccess={() => setOpenInfo(false)} // お知らせフォームにも適用
                     />
                 </DialogContent>
             </Dialog>

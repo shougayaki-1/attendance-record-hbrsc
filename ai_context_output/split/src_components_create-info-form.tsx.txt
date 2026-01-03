@@ -10,14 +10,14 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Card, CardContent, CardFooter } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Loader2, Send, CalendarClock, Copy, Target } from "lucide-react";
+import { Loader2, Send, CalendarClock, Copy, Target, X } from "lucide-react";
 import { toast } from "sonner";
 import { FormError } from "@/components/ui/form-error";
 import { cn } from "@/lib/utils";
 import { GlobalData } from "@/types/app";
 import { DEFAULT_GRADE_CONFIG, GradeConfig } from "@/lib/grade-logic";
 import { TEAM_CATEGORY } from "@/lib/constants";
-import { GroupTreeSelect } from "@/components/group-tree-select"; // ★追加
+import { GroupTreeSelect } from "@/components/group-tree-select";
 
 type GradeOption = { offset: number; label: string; };
 
@@ -26,9 +26,10 @@ type Props = {
     groups?: GlobalData['groups'];
     defaultTeamId?: string;
     announcementTemplates?: any[];
+    onSuccess?: () => void;
 };
 
-export function CreateInfoForm({ teams, groups = [], defaultTeamId, announcementTemplates = [] }: Props) {
+export function CreateInfoForm({ teams, groups = [], defaultTeamId, announcementTemplates = [], onSuccess }: Props) {
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [errors, setErrors] = useState<Record<string, string[]>>({});
 
@@ -40,7 +41,6 @@ export function CreateInfoForm({ teams, groups = [], defaultTeamId, announcement
     const [scheduledAt, setScheduledAt] = useState("");
     const [targetType, setTargetType] = useState<"all" | "select">("all");
 
-    // ★追加: グループ選択状態
     const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
 
     const currentTeam = teams.find(t => t.id === selectedTeamId);
@@ -57,8 +57,13 @@ export function CreateInfoForm({ teams, groups = [], defaultTeamId, announcement
 
     const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault();
-        setIsSubmitting(true);
         setErrors({});
+
+        // ★最優先: 即座に閉じる
+        if (onSuccess) onSuccess();
+
+        const loadingToast = toast.loading(scheduledAt ? "予約設定中..." : "お知らせを配信中...");
+        setIsSubmitting(true);
 
         try {
             const formData = new FormData(e.currentTarget);
@@ -71,55 +76,56 @@ export function CreateInfoForm({ teams, groups = [], defaultTeamId, announcement
             if (title) formData.set("title", title);
             if (content) formData.set("content", content);
 
-            // ターゲット指定がない場合は削除
             if (targetType === "all") {
                 formData.delete("targetGradYears");
                 formData.delete("targetGroupIds");
             } else {
-                // ★追加: グループIDをセット
                 formData.delete("targetGroupIds");
                 selectedGroupIds.forEach(id => formData.append("targetGroupIds", id));
             }
 
             const res = await createAnnouncement(formData);
 
+            toast.dismiss(loadingToast);
+
             if (res.error || res.fieldErrors) {
                 if (res.fieldErrors) setErrors(res.fieldErrors);
-                if (res.error) toast.error(res.error);
-                setIsSubmitting(false);
+                if (res.error) toast.error(res.error, { duration: 5000 });
+                if (res.fieldErrors) {
+                    toast.error("入力内容に誤りがあります", { duration: 5000 });
+                }
             } else {
                 toast.success(scheduledAt ? "予約投稿を保存しました" : "お知らせを配信しました");
-                // Reset form
                 setTitle("");
                 setContent("");
                 setScheduledAt("");
                 setTargetType("all");
                 setSelectedGroupIds([]);
-                setIsSubmitting(false);
             }
         } catch {
-            toast.error("エラーが発生しました");
+            toast.dismiss(loadingToast);
+            toast.error("通信エラーが発生しました");
+        } finally {
             setIsSubmitting(false);
         }
     };
 
     return (
-        <form onSubmit={handleSubmit}>
+        <form onSubmit={handleSubmit} className="w-full max-w-full overflow-x-hidden">
             <Card className="border-0 shadow-none">
                 <CardContent className="space-y-6 p-0">
                     <div className="space-y-2">
                         <Label>配信するチーム</Label>
                         <Select name="teamId" required value={selectedTeamId} onValueChange={(val) => { setSelectedTeamId(val); setSelectedGroupIds([]); }}>
-                            <SelectTrigger className="rounded-xl h-10"><SelectValue placeholder="チームを選択" /></SelectTrigger>
+                            <SelectTrigger className="rounded-xl h-10 w-full"><SelectValue placeholder="チームを選択" /></SelectTrigger>
                             <SelectContent>{teams.map((team) => (<SelectItem key={team.id} value={team.id}>{team.name}</SelectItem>))}</SelectContent>
                         </Select>
                         <FormError messages={errors.teamId} />
                     </div>
 
-                    {/* ... (テンプレート選択UIは変更なし) ... */}
                     {announcementTemplates.length > 0 && (
-                        <div className="bg-slate-50 p-3 rounded-xl border border-dashed border-slate-300 flex items-center gap-2">
-                            <Copy className="h-4 w-4 text-primary" />
+                        <div className="bg-slate-50 p-3 rounded-xl border border-dashed border-slate-300 flex items-center gap-2 overflow-hidden">
+                            <Copy className="h-4 w-4 text-primary shrink-0" />
                             <Select onValueChange={handleTemplateSelect}>
                                 <SelectTrigger className="bg-white h-8 text-xs w-full border-slate-200"><SelectValue placeholder="定型文から読み込む" /></SelectTrigger>
                                 <SelectContent>{announcementTemplates.map(t => (<SelectItem key={t.id} value={t.id}>{t.title}</SelectItem>))}</SelectContent>
@@ -127,10 +133,9 @@ export function CreateInfoForm({ teams, groups = [], defaultTeamId, announcement
                         </div>
                     )}
 
-                    {/* ... (重要度、タイトル、本文は変更なし) ... */}
                     <div className="space-y-2">
                         <Label>重要度</Label>
-                        <RadioGroup name="importance" defaultValue="normal" className="flex gap-4 p-1">
+                        <RadioGroup name="importance" defaultValue="normal" className="flex flex-wrap gap-4 p-1">
                             <div className="flex items-center space-x-2"><RadioGroupItem value="normal" id="normal" /><Label htmlFor="normal" className="font-normal cursor-pointer text-slate-700">通常</Label></div>
                             <div className="flex items-center space-x-2"><RadioGroupItem value="high" id="high" className="text-red-500 border-red-500 text-red-600 focus:ring-red-500" /><Label htmlFor="high" className="font-bold cursor-pointer text-red-600">重要</Label></div>
                         </RadioGroup>
@@ -145,7 +150,7 @@ export function CreateInfoForm({ teams, groups = [], defaultTeamId, announcement
                             onChange={(e) => setTitle(e.target.value)}
                             placeholder="例: 今月の予定について"
                             required
-                            className={cn("rounded-xl h-10 font-bold", errors.title && "border-red-300 bg-red-50")}
+                            className={cn("rounded-xl h-10 font-bold w-full", errors.title && "border-red-300 bg-red-50")}
                         />
                         <FormError messages={errors.title} />
                     </div>
@@ -157,19 +162,18 @@ export function CreateInfoForm({ teams, groups = [], defaultTeamId, announcement
                             value={content}
                             onChange={(e) => setContent(e.target.value)}
                             placeholder="詳細を入力してください..."
-                            className={cn("min-h-[200px] rounded-xl leading-relaxed", errors.content && "border-red-300")}
+                            className={cn("min-h-[200px] rounded-xl leading-relaxed w-full", errors.content && "border-red-300")}
                             required
                         />
                         <FormError messages={errors.content} />
                     </div>
 
-                    {/* ターゲット選択UI */}
                     <div className="space-y-3 pt-2 border-t border-b pb-4">
                         <Label className="flex items-center gap-2 text-sm font-bold text-slate-700">
                             <Target className="h-4 w-4" /> 配信対象
                         </Label>
 
-                        <div className="flex gap-4">
+                        <div className="flex flex-wrap gap-4">
                             <div className="flex items-center gap-2">
                                 <input
                                     type="radio"
@@ -226,15 +230,28 @@ export function CreateInfoForm({ teams, groups = [], defaultTeamId, announcement
                         )}
                     </div>
 
-                    <div className="space-y-2 pt-2 border-t">
+                    <div className="space-y-2 pt-2 border-t w-full overflow-hidden">
                         <Label className="flex items-center gap-2 text-slate-700"><CalendarClock className="h-4 w-4" /> 予約投稿 (任意)</Label>
-                        <Input
-                            type="datetime-local"
-                            name="scheduledAt"
-                            className={cn("rounded-xl h-10 w-full sm:w-auto", errors.scheduledAt && "border-red-300")}
-                            value={scheduledAt}
-                            onChange={e => setScheduledAt(e.target.value)}
-                        />
+                        <div className="flex gap-2 items-center w-full">
+                            <Input
+                                type="datetime-local"
+                                name="scheduledAt"
+                                className={cn("rounded-xl h-10 flex-1 min-w-0 bg-white", errors.scheduledAt && "border-red-300")}
+                                value={scheduledAt}
+                                onChange={e => setScheduledAt(e.target.value)}
+                            />
+                            {scheduledAt && (
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-10 w-10 shrink-0 rounded-xl bg-white border border-slate-200 hover:bg-red-50 text-slate-500 hover:text-red-500"
+                                    onClick={() => setScheduledAt("")}
+                                >
+                                    <X className="h-5 w-5" />
+                                </Button>
+                            )}
+                        </div>
                         <FormError messages={errors.scheduledAt} />
                         <p className="text-[10px] text-slate-400">設定しない場合は即時配信されます。</p>
                     </div>

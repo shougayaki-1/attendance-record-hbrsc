@@ -9,12 +9,9 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Edit, Loader2, CalendarIcon, MapPin, Plus, CalendarClock, Trash2 } from "lucide-react";
+import { Edit, Loader2, MapPin, Plus, CalendarClock, Trash2, X } from "lucide-react";
 import { format } from "date-fns";
-import { ja } from "date-fns/locale";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Calendar } from "@/components/ui/calendar";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
@@ -50,7 +47,8 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
         ? toLocalISOString(new Date(event.scheduled_at))
         : "";
 
-    const [date, setDate] = useState<Date | undefined>(startDate);
+    // 文字列で日付管理するように変更（OS準拠のdate picker用）
+    const [dateStr, setDateStr] = useState<string>(format(startDate, "yyyy-MM-dd"));
 
     const fMonth = team?.fiscal_year_start_month || 4;
     const fDay = team?.fiscal_year_start_day || 1;
@@ -91,18 +89,22 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                 submitData.set("scheduledAt", new Date(formData.scheduledAt).toISOString());
             }
 
-            if (date) {
-                const startDateTime = new Date(date);
+            if (dateStr) {
+                const startDateTime = new Date(dateStr);
                 const [sh, sm] = formData.startTime.split(":").map(Number);
                 startDateTime.setHours(sh, sm);
                 submitData.set("startAt", startDateTime.toISOString());
 
                 if (formData.endTime) {
-                    const endDateTime = new Date(date);
+                    const endDateTime = new Date(dateStr);
                     const [eh, em] = formData.endTime.split(":").map(Number);
                     endDateTime.setHours(eh, em);
                     submitData.set("endAt", endDateTime.toISOString());
                 }
+            } else {
+                setErrors({ startAt: ["日付を入力してください"] });
+                setIsSubmitting(false);
+                return;
             }
 
             formData.gradeOffsets.forEach(g => submitData.append("gradeOffsets", g));
@@ -163,35 +165,34 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                     <Edit className="h-5 w-5" />
                 </Button>
             </DialogTrigger>
-            <DialogContent className="sm:max-w-[500px] max-h-[90vh] overflow-y-auto">
+            <DialogContent className="sm:max-w-[500px] w-full max-w-[95vw] max-h-[90vh] overflow-y-auto p-4 sm:p-6 rounded-2xl">
                 <DialogHeader>
                     <DialogTitle>イベント編集</DialogTitle>
                     <DialogDescription>イベントの内容を修正します。</DialogDescription>
                 </DialogHeader>
 
-                <form onSubmit={handleSubmit} className="space-y-6 py-4">
+                <form onSubmit={handleSubmit} className="space-y-6 py-4 w-full">
                     <div className="space-y-4">
                         <div className="space-y-2">
                             <Label>日付</Label>
-                            <Popover>
-                                <PopoverTrigger asChild>
-                                    <Button variant="outline" className={cn("w-full justify-start text-left font-normal rounded-xl h-10", !date && "text-muted-foreground")}>
-                                        <CalendarIcon className="mr-2 h-4 w-4" />
-                                        {date ? format(date, "yyyy/MM/dd (E)", { locale: ja }) : "日付を選択"}
-                                    </Button>
-                                </PopoverTrigger>
-                                <PopoverContent className="w-auto p-0"><Calendar mode="single" selected={date} onSelect={setDate} initialFocus /></PopoverContent>
-                            </Popover>
+                            <Input
+                                type="date"
+                                value={dateStr}
+                                onChange={(e) => setDateStr(e.target.value)}
+                                required
+                                className={cn("rounded-xl h-10 w-full block bg-white", errors.startAt && "border-red-300")}
+                            />
                             <FormError messages={errors.startAt} />
                         </div>
-                        <div className="flex gap-2">
-                            <div className="space-y-2 flex-1">
+                        {/* 時間入力：フレックスラップ対応 */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div className="space-y-2">
                                 <Label>開始</Label>
-                                <Input type="time" value={formData.startTime} onChange={e => setFormData({ ...formData, startTime: e.target.value })} required className="rounded-xl h-10" />
+                                <Input type="time" value={formData.startTime} onChange={e => setFormData({ ...formData, startTime: e.target.value })} required className="rounded-xl h-10 w-full" />
                             </div>
-                            <div className="space-y-2 flex-1">
+                            <div className="space-y-2">
                                 <Label>終了 (任意)</Label>
-                                <Input type="time" value={formData.endTime} onChange={e => setFormData({ ...formData, endTime: e.target.value })} className="rounded-xl h-10" />
+                                <Input type="time" value={formData.endTime} onChange={e => setFormData({ ...formData, endTime: e.target.value })} className="rounded-xl h-10 w-full" />
                             </div>
                         </div>
                     </div>
@@ -211,7 +212,7 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                             value={formData.title}
                             onChange={e => setFormData({ ...formData, title: e.target.value })}
                             required
-                            className={cn("rounded-xl h-10 font-bold", errors.title && "border-red-300")}
+                            className={cn("rounded-xl h-10 font-bold w-full", errors.title && "border-red-300")}
                         />
                         <FormError messages={errors.title} />
                     </div>
@@ -226,17 +227,19 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                                 </Select>
                             )}
                         </div>
-                        <Input
-                            placeholder="場所名"
-                            value={formData.location}
-                            onChange={e => setFormData({ ...formData, location: e.target.value })}
-                            className={cn("rounded-xl h-10", errors.location && "border-red-300")}
-                        />
+                        <div className="flex gap-2 w-full">
+                            <Input
+                                placeholder="場所名"
+                                value={formData.location}
+                                onChange={e => setFormData({ ...formData, location: e.target.value })}
+                                className={cn("rounded-xl h-10 w-full", errors.location && "border-red-300")}
+                            />
+                        </div>
                         <FormError messages={errors.location} />
                         <div className="relative pt-1">
                             <MapPin className="absolute left-2 top-3.5 h-4 w-4 text-gray-400" />
                             <Input
-                                className={cn("pl-8 rounded-xl h-10", errors.locationUrl && "border-red-300")}
+                                className={cn("pl-8 rounded-xl h-10 w-full text-sm", errors.locationUrl && "border-red-300")}
                                 placeholder="Google Maps URL (任意)"
                                 value={formData.locationUrl}
                                 onChange={e => setFormData({ ...formData, locationUrl: e.target.value })}
@@ -250,7 +253,7 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                         <Textarea
                             value={formData.description}
                             onChange={e => setFormData({ ...formData, description: e.target.value })}
-                            className={cn("min-h-[100px] rounded-xl", errors.description && "border-red-300")}
+                            className={cn("min-h-[100px] rounded-xl w-full", errors.description && "border-red-300")}
                         />
                         <FormError messages={errors.description} />
                         {descriptionTemplates.length > 0 && (
@@ -281,14 +284,28 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                         </div>
                     </div>
 
-                    <div className="space-y-2 pt-2 border-t">
+                    {/* 予約投稿エリア */}
+                    <div className="space-y-2 pt-2 border-t w-full overflow-hidden">
                         <Label className="flex items-center gap-2 text-slate-700"><CalendarClock className="h-4 w-4" /> 予約投稿日時</Label>
-                        <Input
-                            type="datetime-local"
-                            className={cn("rounded-xl h-10 w-full sm:w-auto", errors.scheduledAt && "border-red-300")}
-                            value={formData.scheduledAt}
-                            onChange={e => setFormData({ ...formData, scheduledAt: e.target.value })}
-                        />
+                        <div className="flex gap-2 items-center w-full">
+                            <Input
+                                type="datetime-local"
+                                className={cn("rounded-xl h-10 flex-1 min-w-0 bg-white", errors.scheduledAt && "border-red-300")}
+                                value={formData.scheduledAt}
+                                onChange={e => setFormData({ ...formData, scheduledAt: e.target.value })}
+                            />
+                            {formData.scheduledAt && (
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-10 w-10 shrink-0 rounded-xl bg-white border border-slate-200 hover:bg-red-50 text-slate-500 hover:text-red-500"
+                                    onClick={() => setFormData({ ...formData, scheduledAt: "" })}
+                                >
+                                    <X className="h-5 w-5" />
+                                </Button>
+                            )}
+                        </div>
                         <FormError messages={errors.scheduledAt} />
                         <p className="text-[10px] text-slate-400">設定しない（空欄の）場合は即時公開扱いになります。</p>
                     </div>

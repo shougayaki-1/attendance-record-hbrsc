@@ -26,7 +26,7 @@ type Props = {
     groups?: GlobalData['groups'];
     defaultTeamId?: string;
     announcementTemplates?: any[];
-    onSuccess?: () => void; // ★追加
+    onSuccess?: () => void;
 };
 
 export function CreateInfoForm({ teams, groups = [], defaultTeamId, announcementTemplates = [], onSuccess }: Props) {
@@ -57,44 +57,50 @@ export function CreateInfoForm({ teams, groups = [], defaultTeamId, announcement
 
     const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault();
-        setIsSubmitting(true);
         setErrors({});
 
-        // ★追加: 即時クローズ＆ローディング表示
+        // 1. FormDataの構築
+        const formData = new FormData(e.currentTarget);
+
+        if (scheduledAt) {
+            const date = new Date(scheduledAt);
+            formData.set("scheduledAt", date.toISOString());
+        }
+
+        if (title) formData.set("title", title);
+        if (content) formData.set("content", content);
+
+        if (targetType === "all") {
+            formData.delete("targetGradYears");
+            formData.delete("targetGroupIds");
+        } else {
+            formData.delete("targetGroupIds");
+            selectedGroupIds.forEach(id => formData.append("targetGroupIds", id));
+        }
+
+        // 2. 即座にダイアログを閉じる
         if (onSuccess) onSuccess();
+
+        // 3. ローディング表示と非同期処理の開始
         const loadingToast = toast.loading(scheduledAt ? "予約設定中..." : "お知らせを配信中...");
+        setIsSubmitting(true);
 
         try {
-            const formData = new FormData(e.currentTarget);
-
-            if (scheduledAt) {
-                const date = new Date(scheduledAt);
-                formData.set("scheduledAt", date.toISOString());
-            }
-
-            if (title) formData.set("title", title);
-            if (content) formData.set("content", content);
-
-            if (targetType === "all") {
-                formData.delete("targetGradYears");
-                formData.delete("targetGroupIds");
-            } else {
-                formData.delete("targetGroupIds");
-                selectedGroupIds.forEach(id => formData.append("targetGroupIds", id));
-            }
-
             const res = await createAnnouncement(formData);
 
-            // 処理完了後、Toastを更新
             toast.dismiss(loadingToast);
 
             if (res.error || res.fieldErrors) {
-                if (res.fieldErrors) setErrors(res.fieldErrors);
-                if (res.error) toast.error(res.error);
-                // エラー時はダイアログが閉じているため、ユーザーは再入力を求められる
-                // (UX的にはエラーなら閉じないのが正解だが、要件「すぐに閉じる」を優先)
+                // エラー時はToastで通知
+                const errorMsg = res.error || "入力内容に誤りがあります";
+                toast.error(errorMsg, { duration: 5000 });
+                if (res.fieldErrors) {
+                    console.error("Field Errors:", res.fieldErrors);
+                }
             } else {
                 toast.success(scheduledAt ? "予約投稿を保存しました" : "お知らせを配信しました");
+
+                // フォームのリセット (必要であれば)
                 setTitle("");
                 setContent("");
                 setScheduledAt("");
@@ -104,9 +110,8 @@ export function CreateInfoForm({ teams, groups = [], defaultTeamId, announcement
         } catch {
             toast.dismiss(loadingToast);
             toast.error("通信エラーが発生しました");
-        } finally {
-            setIsSubmitting(false);
         }
+        // コンポーネントはアンマウントされている可能性があるため、setIsSubmitting(false)は省略
     };
 
     return (

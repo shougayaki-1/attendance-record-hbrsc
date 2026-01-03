@@ -32,7 +32,8 @@ export function GlobalCreateEventDialog({ teams, groups, eventTemplates, locatio
           イベント作成
         </Button>
       </DialogTrigger>
-      <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto p-0 gap-0">
+      {/* スマホ対応のため幅調整クラスを追加 */}
+      <DialogContent className="sm:max-w-2xl w-full max-w-[95vw] max-h-[90vh] overflow-y-auto p-0 gap-0 rounded-2xl">
         <DialogHeader className="p-6 pb-2 border-b">
           <div className="flex items-center gap-2 text-primary">
             <div className="p-2 bg-primary/10 rounded-lg">
@@ -53,7 +54,7 @@ export function GlobalCreateEventDialog({ teams, groups, eventTemplates, locatio
             eventTemplates={eventTemplates}
             locationTemplates={locationTemplates}
             descTemplates={descTemplates}
-            onSuccess={() => setOpen(false)} // ★修正: 成功時にダイアログを閉じる
+            onSuccess={() => setOpen(false)} // ★修正: 作成ボタン押下時にダイアログを閉じる
           />
         </div>
       </DialogContent>

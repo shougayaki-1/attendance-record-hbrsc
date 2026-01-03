@@ -34,8 +34,8 @@ export function InformationClient({ announcements, teams, currentUserId }: Props
   });
 
   return (
-    <div className="space-y-6 pb-20">
-      {/* ★修正: flex-wrapを追加 */}
+    <div className="space-y-6 pb-20 w-full overflow-x-hidden">
+      {/* flex-wrap で折り返しを許可し、モバイルでのレイアウト崩れを防ぐ */}
       <div className="flex flex-wrap justify-between items-center gap-4 bg-white p-4 rounded-2xl border border-slate-100 shadow-soft sticky top-0 z-10 w-full">
         <div className="w-full sm:w-[200px]">
           <Select value={filterTeamId} onValueChange={setFilterTeamId}>
