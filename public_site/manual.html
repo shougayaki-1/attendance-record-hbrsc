@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>使い方マニュアル | Attendance</title>
+    <link rel="stylesheet" href="style.css">
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+</head>
+
+<body>
+
+    <header>
+        <div class="container nav-wrapper">
+            <a href="index.html" class="logo">
+                <i class="ph-fill ph-check-square"></i> Attendance
+            </a>
+            <nav class="nav-links" id="navLinks">
+                <a href="index.html">ホーム</a>
+                <a href="manual.html">使い方</a>
+                <a href="https://your-app-domain.com/login" class="btn btn-primary"
+                    style="padding: 0.4rem 1rem;">ログイン</a>
+            </nav>
+            <button class="menu-toggle" id="menuToggle"><i class="ph ph-list"></i></button>
+        </div>
+    </header>
+
+    <main class="container manual-grid">
+        <aside class="manual-sidebar">
+            <nav class="manual-nav">
+                <a href="#intro">はじめに</a>
+                <a href="#register">管理者：チーム作成</a>
+                <a href="#invite">管理者：メンバー招待</a>
+                <a href="#join">保護者：連携方法</a>
+                <a href="#event">出欠の回答</a>
+            </nav>
+        </aside>
+
+        <article class="doc-content">
+            <h1 style="font-size: 2rem; margin-bottom: 2rem;">使い方マニュアル</h1>
+
+            <section id="intro">
+                <h2>はじめに</h2>
+                <p>Attendanceは、チームの出欠管理を効率化するアプリです。管理者がチームを作成し、保護者を招待することで利用を開始できます。</p>
+            </section>
+
+            <section id="register">
+                <h2>管理者：チーム作成</h2>
+                <div class="step-box">
+                    <p><span class="step-num">1</span> Googleアカウントでログインします。</p>
+                    <p><span class="step-num">2</span> 「チームを作成する」を選択し、チーム名と種別（学校・一般）を入力します。</p>
+                    <p><span class="step-num">3</span> 作成が完了するとダッシュボードが表示されます。</p>
+                </div>
+            </section>
+
+            <section id="invite">
+                <h2>管理者：メンバー招待</h2>
+                <p>メンバーを登録し、保護者に連携用のQRコードを配布します。</p>
+                <div class="step-box">
+                    <p><span class="step-num">1</span> ダッシュボードの「メンバー」タブを開きます。</p>
+                    <p><span class="step-num">2</span> 「メンバー追加」から名前などを入力します（CSV一括登録も可能です）。</p>
+                    <p><span class="step-num">3</span> メンバーリスト右側の「プリンターアイコン」をクリックし、連携シート(PDF)をダウンロードします。</p>
+                    <p><span class="step-num">4</span> シートを印刷または画像として保護者に送ります。</p>
+                </div>
+            </section>
+
+            <section id="join">
+                <h2>保護者：連携方法</h2>
+                <p>管理者から受け取ったQRコードを使って連携します。</p>
+                <div class="step-box">
+                    <p><span class="step-num">1</span> スマホのカメラでQRコードを読み取ります。</p>
+                    <p><span class="step-num">2</span> ログイン画面が表示されるので、Googleアカウントでログインします。</p>
+                    <p><span class="step-num">3</span> 自動的に連携確認画面が表示されるので「連携する」をタップします。</p>
+                    <p>※ QRが読み込めない場合は、アプリ内の「メンバー連携」からコードを手入力してください。</p>
+                </div>
+            </section>
+
+            <section id="event">
+                <h2>出欠の回答</h2>
+                <p>予定が作成されると通知が届きます。</p>
+                <div class="step-box">
+                    <p><span class="step-num">1</span> アプリのホーム画面に予定が表示されます。</p>
+                    <p><span class="step-num">2</span> 「出席」「欠席」などのボタンをタップするだけで回答完了です。</p>
+                    <p><span class="step-num">3</span> 遅刻や早退の場合は、備考欄に入力も可能です。</p>
+                </div>
+            </section>
+
+        </article>
+    </main>
+
+    <footer>
+        <div class="container">
+            <p class="copyright">&copy; 2025 Attendance App. All rights reserved.</p>
+        </div>
+    </footer>
+
+    <script src="script.js"></script>
+</body>
+
+</html>

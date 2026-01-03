@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Attendance - チームのための出欠管理アプリ</title>
+    <link rel="stylesheet" href="style.css">
+    <!-- Phosphor Icons -->
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+</head>
+
+<body>
+
+    <header>
+        <div class="container nav-wrapper">
+            <a href="index.html" class="logo">
+                <i class="ph-fill ph-check-square"></i> Attendance
+            </a>
+            <nav class="nav-links" id="navLinks">
+                <a href="index.html">ホーム</a>
+                <a href="manual.html">使い方</a>
+                <a href="terms.html">利用規約</a>
+                <!-- ★重要: アプリの実際のURLに書き換えてください -->
+                <a href="https://your-app-domain.com/login" class="btn btn-primary"
+                    style="padding: 0.4rem 1rem; font-size: 0.8rem;">
+                    ログイン
+                </a>
+            </nav>
+            <button class="menu-toggle" id="menuToggle">
+                <i class="ph ph-list"></i>
+            </button>
+        </div>
+    </header>
+
+    <main>
+        <section class="hero">
+            <div class="container">
+                <h1>チーム運営を<br>もっとスマートに</h1>
+                <p>スポーツ少年団、部活動、サークルのための<br>連絡網・出欠管理プラットフォーム。</p>
+                <div style="display: flex; gap: 1rem; justify-content: center; margin-top: 2rem;">
+                    <a href="https://your-app-domain.com/login" class="btn btn-primary">
+                        今すぐ始める
+                    </a>
+                    <a href="manual.html" class="btn btn-outline">
+                        使い方を見る
+                    </a>
+                </div>
+            </div>
+        </section>
+
+        <section class="features">
+            <div class="container">
+                <h2 style="text-align: center;">主な機能</h2>
+                <div class="grid">
+                    <div class="card">
+                        <div class="icon-box"><i class="ph ph-calendar-check"></i></div>
+                        <h3>出欠確認</h3>
+                        <p>イベントを作成するだけで、メンバーに通知。◯✕で簡単に回答を集計できます。</p>
+                    </div>
+                    <div class="card">
+                        <div class="icon-box"><i class="ph ph-users-three"></i></div>
+                        <h3>メンバー管理</h3>
+                        <p>学年ごとの更新やグループ分けも簡単。CSVでの一括管理にも対応しています。</p>
+                    </div>
+                    <div class="card">
+                        <div class="icon-box"><i class="ph ph-bell-ringing"></i></div>
+                        <h3>プッシュ通知</h3>
+                        <p>大事なお知らせはプッシュ通知でお届け。LINEやメールの埋もれを防ぎます。</p>
+                    </div>
+                    <div class="card">
+                        <div class="icon-box"><i class="ph ph-qr-code"></i></div>
+                        <h3>かんたん連携</h3>
+                        <p>QRコードを読み込むだけで保護者の連携が完了。面倒な登録作業は不要です。</p>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <footer>
+        <div class="container">
+            <div class="footer-links">
+                <a href="terms.html">利用規約</a>
+                <a href="privacy.html">プライバシーポリシー</a>
+                <a href="manual.html">ヘルプ</a>
+            </div>
+            <p class="copyright">&copy; 2025 Attendance App. All rights reserved.</p>
+        </div>
+    </footer>
+
+    <script src="script.js"></script>
+</body>
+
+</html>
