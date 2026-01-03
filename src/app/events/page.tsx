@@ -167,15 +167,16 @@ export default async function EventsPage({
         attendances: e.attendances || [],
         myAttendance: { required, completed }
       };
-    }).filter(isVisibleEvent); // ★フィルタリング適用
+    }).filter(isVisibleEvent);
 
-    calendarEvents = rawCalendarEvents.filter(isVisibleEvent); // ★カレンダーマーカーも同様にフィルタリング
+    calendarEvents = rawCalendarEvents.filter(isVisibleEvent);
   }
 
   return (
     <div className="max-w-5xl mx-auto space-y-6 pb-20 p-4 md:p-8">
       <div className="bg-white p-6 rounded-2xl shadow-soft border-0">
-        <h1 className="text-2xl font-poppins font-extrabold text-slate-800">All Calendar</h1>
+        {/* 修正: All Calendar -> 全ての予定 */}
+        <h1 className="text-2xl font-poppins font-extrabold text-slate-800">全ての予定</h1>
         <p className="text-slate-500 text-sm mt-1">今後のスケジュール</p>
       </div>
 

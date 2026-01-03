@@ -2,7 +2,6 @@ import { createClient } from "@/utils/supabase/server";
 import { LandingPage } from "@/components/landing-page";
 import { ClaimMemberDialog } from "@/app/family/claim-dialog";
 import { Suspense } from "react";
-// 正しいダッシュボード用コンポーネントをインポート
 import { DashboardEvents } from "@/app/_components/dashboard-events";
 import { DashboardAnnouncements } from "@/app/_components/dashboard-announcements";
 import { DashboardListSkeleton } from "@/components/skeletons";
@@ -19,7 +18,8 @@ export default async function Page() {
   return (
     <div className="max-w-6xl mx-auto space-y-8 pb-24 p-4 md:p-8">
       <div className="flex justify-between items-center">
-        <h1 className="text-3xl font-extrabold text-slate-800">Overview</h1>
+        {/* 修正: Overview -> ホーム */}
+        <h1 className="text-3xl font-extrabold text-slate-800">ホーム</h1>
         <ClaimMemberDialog />
       </div>
 

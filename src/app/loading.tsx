@@ -12,7 +12,8 @@ export default function Loading() {
                 </div>
                 <div className="mt-6 text-center">
                     <p className="font-display font-bold text-lg text-slate-800 tracking-tight">Attendance</p>
-                    <p className="text-[10px] text-slate-400 font-medium mt-1 tracking-widest uppercase">Loading...</p>
+                    {/* 修正: LOADING... -> ロード中... */}
+                    <p className="text-[10px] text-slate-400 font-medium mt-1 tracking-widest uppercase">ロード中...</p>
                 </div>
             </div>
         </div>

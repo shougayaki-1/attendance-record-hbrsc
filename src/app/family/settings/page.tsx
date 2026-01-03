@@ -33,7 +33,8 @@ export default async function FamilySettingsPage() {
         return (
             <div className="max-w-2xl mx-auto space-y-8 pb-20 p-4 md:p-8">
                 <div className="bg-white p-6 rounded-2xl shadow-soft border-0">
-                    <h1 className="text-2xl font-poppins font-extrabold text-slate-800">Family Settings</h1>
+                    {/* 修正: Family Settings -> 家族グループ設定 */}
+                    <h1 className="text-2xl font-poppins font-extrabold text-slate-800">家族グループ設定</h1>
                     <p className="text-slate-500 text-sm mt-1">家族グループの設定と管理</p>
                 </div>
                 <Card className="shadow-soft border-0 rounded-2xl text-center py-10">
@@ -85,7 +86,8 @@ export default async function FamilySettingsPage() {
     return (
         <div className="max-w-2xl mx-auto space-y-8 pb-20 p-4 md:p-8 text-left">
             <div className="bg-white p-6 rounded-2xl shadow-soft border-0">
-                <h1 className="text-2xl font-poppins font-extrabold text-slate-800">Settings</h1>
+                {/* 修正: Settings -> 家族グループ設定 */}
+                <h1 className="text-2xl font-poppins font-extrabold text-slate-800">家族グループ設定</h1>
                 <p className="text-slate-500 text-sm mt-1">家族グループの設定と管理</p>
             </div>
 
