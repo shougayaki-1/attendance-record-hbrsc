@@ -26,23 +26,23 @@ export function SettingsClient({
 
                 {/* タブメニューを横スクロール可能にするラッパー */}
                 <div className="bg-white p-1 rounded-xl border shadow-sm sticky top-0 z-10 w-full overflow-hidden">
-                    <div className="overflow-x-auto no-scrollbar w-full">
-                        {/* w-max で中身の幅に合わせて伸長させる */}
+                    {/* touch-pan-x でスワイプ操作を阻害しないようにする */}
+                    <div className="overflow-x-auto no-scrollbar w-full touch-pan-x">
+                        {/* w-max でコンテンツ幅に合わせて伸長させる */}
                         <TabsList className="flex h-10 bg-transparent p-0 w-max min-w-full">
-                            {/* flex-1 を削除し、flex-none または指定なしにして自然な幅にする */}
-                            <TabsTrigger value="general" className="rounded-lg text-xs md:text-sm font-bold data-[state=active]:bg-primary data-[state=active]:text-white gap-2 px-4">
+                            <TabsTrigger value="general" className="rounded-lg text-xs md:text-sm font-bold data-[state=active]:bg-primary data-[state=active]:text-white gap-2 px-4 flex-shrink-0">
                                 <SettingsIcon className="h-3 w-3 md:h-4 md:w-4" /><span className="inline">基本</span>
                             </TabsTrigger>
-                            <TabsTrigger value="event-tpl" className="rounded-lg text-xs md:text-sm font-bold data-[state=active]:bg-primary data-[state=active]:text-white gap-2 px-4">
+                            <TabsTrigger value="event-tpl" className="rounded-lg text-xs md:text-sm font-bold data-[state=active]:bg-primary data-[state=active]:text-white gap-2 px-4 flex-shrink-0">
                                 <CalendarClock className="h-3 w-3 md:h-4 md:w-4" /><span className="inline">イベント</span>
                             </TabsTrigger>
-                            <TabsTrigger value="locations" className="rounded-lg text-xs md:text-sm font-bold data-[state=active]:bg-primary data-[state=active]:text-white gap-2 px-4">
+                            <TabsTrigger value="locations" className="rounded-lg text-xs md:text-sm font-bold data-[state=active]:bg-primary data-[state=active]:text-white gap-2 px-4 flex-shrink-0">
                                 <MapPin className="h-3 w-3 md:h-4 md:w-4" /><span className="inline">場所</span>
                             </TabsTrigger>
-                            <TabsTrigger value="templates" className="rounded-lg text-xs md:text-sm font-bold data-[state=active]:bg-primary data-[state=active]:text-white gap-2 px-4">
+                            <TabsTrigger value="templates" className="rounded-lg text-xs md:text-sm font-bold data-[state=active]:bg-primary data-[state=active]:text-white gap-2 px-4 flex-shrink-0">
                                 <FileText className="h-3 w-3 md:h-4 md:w-4" /><span className="inline">定型文</span>
                             </TabsTrigger>
-                            <TabsTrigger value="info-tpl" className="rounded-lg text-xs md:text-sm font-bold data-[state=active]:bg-primary data-[state=active]:text-white gap-2 px-4">
+                            <TabsTrigger value="info-tpl" className="rounded-lg text-xs md:text-sm font-bold data-[state=active]:bg-primary data-[state=active]:text-white gap-2 px-4 flex-shrink-0">
                                 <Bell className="h-3 w-3 md:h-4 md:w-4" /><span className="inline">通知</span>
                             </TabsTrigger>
                         </TabsList>

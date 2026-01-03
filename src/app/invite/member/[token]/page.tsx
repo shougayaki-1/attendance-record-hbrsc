@@ -1,5 +1,3 @@
-// --- START OF FILE src\app\invite\member\[token]\page.tsx ---
-
 import { createClient } from "@/utils/supabase/server";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { redirect } from "next/navigation";

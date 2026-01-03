@@ -10,7 +10,7 @@ import { GlobalData } from "@/types/app";
 
 type Props = {
     teams: GlobalData['teams'];
-    groups: GlobalData['groups']; // ★追加
+    groups: GlobalData['groups'];
     announcementTemplates?: GlobalData['announcementTemplates'];
 };
 
@@ -46,9 +46,10 @@ export function GlobalCreateInfoDialog({ teams, groups, announcementTemplates = 
                 <CreateInfoForm
                     key={formKey}
                     teams={teams}
-                    groups={groups} // ★追加
+                    groups={groups}
                     defaultTeamId={contextTeamId}
                     announcementTemplates={announcementTemplates}
+                    onSuccess={() => setOpen(false)} // ★追加: 作成時にダイアログを閉じる
                 />
             </DialogContent>
         </Dialog>

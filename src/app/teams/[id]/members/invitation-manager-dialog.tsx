@@ -21,7 +21,6 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
-// ★修正: AlertTriangle を追加
 import { Mail, Trash2, Copy, Loader2, Link as LinkIcon, Check, Printer, Infinity as InfinityIcon, Send, Share2, ClipboardList, RefreshCw, Search, AlertTriangle } from "lucide-react";
 import { format } from "date-fns";
 import { toast } from "sonner";
@@ -283,6 +282,7 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                 </Button>
             </DialogTrigger>
 
+            {/* w-[95vw] を削除し、レスポンシブな幅指定に変更 */}
             <DialogContent className="w-full max-w-[95vw] sm:max-w-6xl max-h-[90vh] flex flex-col p-4 sm:p-6 rounded-2xl">
                 <DialogHeader>
                     <div className="flex items-center justify-between">
@@ -520,7 +520,7 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                         <AlertDialogFooter>
                             <AlertDialogCancel disabled={isRegenerating}>キャンセル</AlertDialogCancel>
                             <AlertDialogAction
-                                onClick={(e) => {
+                                onClick={(e: React.MouseEvent) => {
                                     e.preventDefault();
                                     executeRegenerate();
                                 }}
@@ -534,7 +534,8 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                     </AlertDialogContent>
                 </AlertDialog>
 
-                <AlertDialog open={!!deleteTargetId} onOpenChange={(open) => !open && setDeleteTargetId(null)}>
+                {/* 型定義修正: onOpenChange に boolean を指定 */}
+                <AlertDialog open={!!deleteTargetId} onOpenChange={(open: boolean) => !open && setDeleteTargetId(null)}>
                     <AlertDialogContent>
                         <AlertDialogHeader>
                             <AlertDialogTitle className="text-red-600 flex items-center gap-2">
@@ -549,7 +550,7 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                         <AlertDialogFooter>
                             <AlertDialogCancel disabled={!!isDeleting}>キャンセル</AlertDialogCancel>
                             <AlertDialogAction
-                                onClick={(e) => {
+                                onClick={(e: React.MouseEvent) => {
                                     e.preventDefault();
                                     executeDelete();
                                 }}

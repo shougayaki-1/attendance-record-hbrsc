@@ -6,7 +6,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
-// Calendar, Popover関連はOS準拠のInput type="date"に変更するため削除
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
@@ -14,7 +13,7 @@ import { format, addDays, getDay } from "date-fns";
 import { ja } from "date-fns/locale";
 import { Loader2, Plus, CalendarClock, Repeat, Copy, MapPin, Target, X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { DEFAULT_GRADE_CONFIG } from "@/lib/grade-logic";
+import { DEFAULT_GRADE_CONFIG, GradeConfig } from "@/lib/grade-logic";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 import { FormError } from "@/components/ui/form-error";
@@ -122,38 +121,42 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
         }
 
         setIsSubmitting(true);
+
+        // ダイアログを即座に閉じる
         if (onSuccess) onSuccess();
+
+        // ローディングトーストを表示
         const loadingToast = toast.loading("イベントを作成中...");
 
-        Object.entries(formData).forEach(([key, value]) => {
-            if (value) fd.set(key, value);
-        });
-
-        if (formData.scheduledAt) {
-            const scheduledDate = new Date(formData.scheduledAt);
-            fd.set("scheduledAt", scheduledDate.toISOString());
-        }
-
-        if (targetType === "all") {
-            fd.delete("targetGradYears");
-            fd.delete("targetGroupIds");
-        } else {
-            fd.delete("targetGroupIds");
-            selectedGroupIds.forEach(id => fd.append("targetGroupIds", id));
-        }
-
-        const startDateTime = new Date(isRecurring ? (fd.get("repeatStartDate") as string) : date!);
-        const [sh, sm] = formData.startTime.split(":").map(Number);
-        startDateTime.setHours(sh, sm);
-
-        let endDateTime = null;
-        if (formData.endTime) {
-            endDateTime = new Date(startDateTime);
-            const [eh, em] = formData.endTime.split(":").map(Number);
-            endDateTime.setHours(eh, em);
-        }
-
         try {
+            Object.entries(formData).forEach(([key, value]) => {
+                if (value) fd.set(key, value);
+            });
+
+            if (formData.scheduledAt) {
+                const scheduledDate = new Date(formData.scheduledAt);
+                fd.set("scheduledAt", scheduledDate.toISOString());
+            }
+
+            if (targetType === "all") {
+                fd.delete("targetGradYears");
+                fd.delete("targetGroupIds");
+            } else {
+                fd.delete("targetGroupIds");
+                selectedGroupIds.forEach(id => fd.append("targetGroupIds", id));
+            }
+
+            const startDateTime = new Date(isRecurring ? (fd.get("repeatStartDate") as string) : date!);
+            const [sh, sm] = formData.startTime.split(":").map(Number);
+            startDateTime.setHours(sh, sm);
+
+            let endDateTime = null;
+            if (formData.endTime) {
+                endDateTime = new Date(startDateTime);
+                const [eh, em] = formData.endTime.split(":").map(Number);
+                endDateTime.setHours(eh, em);
+            }
+
             let res;
             if (isRecurring) {
                 fd.set("anchorDate", startDateTime.toISOString());
@@ -165,6 +168,7 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
                 res = await createEvent(fd);
             }
 
+            // 処理完了後、トーストを更新
             toast.dismiss(loadingToast);
 
             if (res.error || res.fieldErrors) {
@@ -269,6 +273,7 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
                 </div>
             )}
 
+            {/* スマホで縦積み、タブレット以上で横並び */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-2">
                     <Label>開始時間</Label>
@@ -426,10 +431,7 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
                             name="scheduledAt"
                             value={formData.scheduledAt}
                             onChange={(e) => setFormData({ ...formData, scheduledAt: e.target.value })}
-                            className={cn(
-                                "rounded-xl h-11 bg-white flex-1 min-w-0",
-                                errors.scheduledAt && "border-red-300"
-                            )}
+                            className={cn("rounded-xl h-11 bg-white flex-1 min-w-0", errors.scheduledAt && "border-red-300")}
                         />
                         {formData.scheduledAt && (
                             <Button

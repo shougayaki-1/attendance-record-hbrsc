@@ -167,7 +167,7 @@ export function MembersGroupsClient({
     };
 
     return (
-        <div className="h-[calc(100dvh-180px)] md:h-[calc(100vh-280px)] min-h-[500px] flex flex-col lg:flex-row gap-4 md:gap-6 text-left">
+        <div className="h-[calc(100dvh-180px)] md:h-[calc(100vh-280px)] min-h-[500px] flex flex-col lg:flex-row gap-4 md:gap-6 text-left w-full overflow-hidden">
 
             <div className="hidden lg:flex w-72 flex-shrink-0 flex-col gap-2 h-full">
                 <GroupList {...groupListProps} />
@@ -193,7 +193,7 @@ export function MembersGroupsClient({
                                 </TabsList>
                             </Tabs>
 
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-2 ml-auto sm:ml-0">
                                 <Button
                                     variant="ghost"
                                     size="sm"
@@ -214,7 +214,7 @@ export function MembersGroupsClient({
                         </div>
 
                         {/* モバイル用: グループ選択ボタン & 検索バー */}
-                        <div className="flex flex-col sm:flex-row gap-2 w-full">
+                        <div className="flex flex-wrap sm:flex-nowrap gap-2 w-full">
 
                             <Button
                                 variant="outline"
@@ -228,8 +228,7 @@ export function MembersGroupsClient({
                                 <Filter size={14} className="text-slate-400" />
                             </Button>
 
-                            {/* flex-wrapを追加してはみ出し防止 */}
-                            <div className="flex flex-wrap gap-2 flex-1 w-full">
+                            <div className="flex flex-wrap gap-2 flex-1 w-full min-w-0">
                                 <Input
                                     placeholder="名前で検索..."
                                     className="rounded-xl h-10 flex-1 min-w-[120px]"
@@ -254,9 +253,8 @@ export function MembersGroupsClient({
                             </div>
                         </div>
 
-                        {/* アクションボタン群: flex-wrapを追加して折り返し許可 */}
+                        {/* アクションボタン群 */}
                         <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100 sm:border-0 sm:pt-0">
-                            {/* ★修正: teamNameを渡す */}
                             <InvitationManagerDialog teamId={teamId} teamName={teamName} invitations={invitations} />
 
                             <CsvManager
@@ -275,7 +273,8 @@ export function MembersGroupsClient({
                     </div>
                 </div>
 
-                <div className="flex-1 overflow-y-auto p-0 bg-slate-50/50">
+                {/* テーブルを横スクロール可能にするコンテナ */}
+                <div className="flex-1 overflow-y-auto overflow-x-auto p-0 bg-slate-50/50 w-full relative">
                     <MemberList
                         members={filteredMembers}
                         groups={initialGroups}
