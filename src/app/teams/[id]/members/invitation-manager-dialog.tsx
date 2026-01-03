@@ -283,7 +283,7 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                 </Button>
             </DialogTrigger>
 
-            <DialogContent className="w-[95vw] !max-w-6xl max-h-[90vh] flex flex-col p-6">
+            <DialogContent className="w-full max-w-[95vw] sm:max-w-6xl max-h-[90vh] flex flex-col p-4 sm:p-6 rounded-2xl">
                 <DialogHeader>
                     <div className="flex items-center justify-between">
                         <DialogTitle className="flex items-center gap-2 text-xl">

@@ -31,7 +31,7 @@ type Props = {
     eventTemplates: GlobalData['eventTemplates'];
     locationTemplates: GlobalData['locationTemplates'];
     descTemplates: GlobalData['descTemplates'];
-    onSuccess?: () => void; // ★追加
+    onSuccess?: () => void;
 };
 
 export function CreateEventForm({ teams, groups, eventTemplates = [], locationTemplates = [], descTemplates = [], onSuccess }: Props) {
@@ -123,6 +123,11 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
         }
 
         setIsSubmitting(true);
+
+        // 即時クローズのためにonSuccessを呼ぶ
+        if (onSuccess) onSuccess();
+        const loadingToast = toast.loading("イベントを作成中...");
+
         Object.entries(formData).forEach(([key, value]) => {
             if (value) fd.set(key, value);
         });
@@ -151,31 +156,40 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
             endDateTime.setHours(eh, em);
         }
 
-        let res;
-        if (isRecurring) {
-            fd.set("anchorDate", startDateTime.toISOString());
-            if (endDateTime) fd.set("anchorEndDate", endDateTime.toISOString());
-            res = await createRecurringEvents(fd);
-        } else {
-            fd.set("startAt", startDateTime.toISOString());
-            if (endDateTime) fd.set("endAt", endDateTime.toISOString());
-            res = await createEvent(fd);
-        }
-
-        if (res.error || res.fieldErrors) {
-            if (res.fieldErrors) setErrors(res.fieldErrors);
-            if (res.error) toast.error(res.error);
-            setIsSubmitting(false);
-        } else {
-            toast.success(res.count ? `${res.count}件の予定を作成しました` : "作成しました");
-            // ★修正: 成功時のコールバック実行
-            if (onSuccess) {
-                onSuccess();
+        try {
+            let res;
+            if (isRecurring) {
+                fd.set("anchorDate", startDateTime.toISOString());
+                if (endDateTime) fd.set("anchorEndDate", endDateTime.toISOString());
+                res = await createRecurringEvents(fd);
             } else {
-                if (res.id) router.push(`/events/${res.id}`);
-                else router.push("/events");
+                fd.set("startAt", startDateTime.toISOString());
+                if (endDateTime) fd.set("endAt", endDateTime.toISOString());
+                res = await createEvent(fd);
+            }
+
+            toast.dismiss(loadingToast);
+
+            if (res.error || res.fieldErrors) {
+                if (res.fieldErrors) setErrors(res.fieldErrors);
+                if (res.error) toast.error(res.error);
+                // エラー時はユーザーに通知するが、ダイアログは閉じてしまっているため、
+                // 深刻なエラーの場合はToastで内容を伝える。
+            } else {
+                toast.success(res.count ? `${res.count}件の予定を作成しました` : "作成しました");
+                if (!isRecurring && res.id) {
+                    // 個別作成時は詳細へ飛ぶかもしれないが、一覧で確認させるならリフレッシュのみでも良い
+                    // ここでは元の挙動に合わせてリダイレクトさせる
+                    router.push(`/events/${res.id}`);
+                } else {
+                    router.push("/events");
+                }
                 router.refresh();
             }
+        } catch (e) {
+            toast.dismiss(loadingToast);
+            toast.error("通信エラーが発生しました");
+        } finally {
             setIsSubmitting(false);
         }
     };
@@ -244,20 +258,22 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
             ) : (
                 <div className="space-y-2">
                     <Label>日付</Label>
-                    <Popover>
+                    <Popover modal={true}>
                         <PopoverTrigger asChild>
                             <Button variant="outline" className={cn("w-full justify-start rounded-xl h-11 bg-white border-slate-200 text-left font-normal", errors.startAt ? "border-red-300 bg-red-50" : "")}>
                                 <CalendarIcon className="mr-2 h-4 w-4 text-primary" />
                                 {date ? format(date, "yyyy/MM/dd (E)", { locale: ja }) : "日付を選択"}
                             </Button>
                         </PopoverTrigger>
-                        <PopoverContent className="w-auto p-0"><Calendar mode="single" selected={date} onSelect={setDate} initialFocus /></PopoverContent>
+                        <PopoverContent className="w-auto p-0" align="start">
+                            <Calendar mode="single" selected={date} onSelect={setDate} initialFocus />
+                        </PopoverContent>
                     </Popover>
                     <FormError messages={errors.startAt} />
                 </div>
             )}
 
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-2">
                     <Label>開始時間</Label>
                     <Input type="time" name="startTime" value={formData.startTime} onChange={(e) => setFormData({ ...formData, startTime: e.target.value })} required className="rounded-xl h-11" />

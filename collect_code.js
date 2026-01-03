@@ -31,6 +31,7 @@ const IGNORE_PATTERNS = [
     'yarn.lock',
     '.png', '.jpg', '.jpeg', '.svg', '.ico', '.gif', // 画像
     '.woff', '.woff2', '.ttf', // フォント
+    'pdf-font.ts', // ★ここに追加しました
 ];
 
 // 出力先のベースディレクトリ

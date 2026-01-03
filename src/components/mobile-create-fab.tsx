@@ -31,7 +31,7 @@ export function MobileCreateFab({ teams, groups, eventTemplates, locationTemplat
 
     return (
         <>
-            <div className="md:hidden fixed bottom-20 right-4 z-50">
+            <div className="md:hidden fixed bottom-24 right-4 z-50">
                 <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                         <Button className="h-14 w-14 rounded-full bg-[#2255CC] hover:bg-[#1a44a5] shadow-lg flex items-center justify-center transition-transform hover:scale-105 active:scale-95">
