@@ -41,7 +41,6 @@ export default async function TeamLayout({
     }
 
     return (
-        // ★修正: min-h-screen を削除し、単なるコンテナにする
         <div className="flex flex-col w-full overflow-x-hidden">
             <div className="bg-white border-b border-slate-100 w-full">
                 <div className="pt-4 px-4 md:pt-6 md:px-8 pb-0 w-full">
@@ -72,6 +71,7 @@ export default async function TeamLayout({
                 <TeamNav teamId={id} role={role} />
             </div>
 
+            {/* パディング調整: ヘッダーとナビが幅いっぱいに広がるように、コンテンツのラッパーでパディングを管理 */}
             <div className="flex-1 p-3 md:p-8 bg-[#F8F9FA] w-full max-w-full overflow-x-hidden">
                 {children}
             </div>

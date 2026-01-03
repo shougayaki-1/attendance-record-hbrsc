@@ -9,9 +9,9 @@ import { format, isBefore } from "date-fns";
 import { ja } from "date-fns/locale";
 import { z } from "zod";
 import { requireManagerRole } from "@/lib/auth-check";
-// ★追加インポート
 import { getTargetEmails, isGasEmailEnabled } from "@/lib/mail-utils";
 import { sendNotificationMail } from "@/actions/gas-actions";
+import { Database } from "@/types/supabase";
 
 export type ActionResponse = {
     success?: boolean;
@@ -19,6 +19,11 @@ export type ActionResponse = {
     fieldErrors?: Record<string, string[]>;
     id?: string;
     count?: number;
+};
+
+// メンバー情報の型定義を拡張 (JOIN先のテーブルを含む)
+type MemberWithGroups = Database['public']['Tables']['members']['Row'] & {
+    group_members: { group_id: string }[] | null;
 };
 
 function formatJst(isoString: string, formatStr: string) {
@@ -96,7 +101,7 @@ export async function createEvent(formData: FormData): Promise<ActionResponse> {
     // Notification & Email Logic
     if (!validatedFields.data.scheduledAt || new Date(validatedFields.data.scheduledAt) <= new Date()) {
         const dateStr = formatJst(validatedFields.data.startAt, "M/d(E) HH:mm");
-        
+
         // 1. Push Notification
         await sendNotificationToTeam(teamId, {
             title: `【${team?.name}】新しい予定`,
@@ -116,8 +121,8 @@ export async function createEvent(formData: FormData): Promise<ActionResponse> {
 
                 if (emails.length > 0) {
                     const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'https://attendance-app.com';
-                    const mailBody = 
-`${team?.name || "チーム"} に新しい予定が追加されました。
+                    const mailBody =
+                        `${team?.name || "チーム"} に新しい予定が追加されました。
 
 ■ ${validatedFields.data.title}
 日時: ${dateStr}
@@ -203,7 +208,7 @@ export async function createRecurringEvents(formData: FormData): Promise<ActionR
         duration = new Date(anchorEndDateStr).getTime() - anchorDate.getTime();
     }
 
-    let currentDate = startDate;
+    const currentDate = startDate;
     let loopCount = 0;
 
     while (currentDate <= endDate && eventsToInsert.length < 60 && loopCount < 365) {
@@ -264,8 +269,8 @@ export async function createRecurringEvents(formData: FormData): Promise<ActionR
                 const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'https://attendance-app.com';
                 const dateRangeStr = `${formatJst(startDate.toISOString(), "M/d")} 〜 ${formatJst(endDate.toISOString(), "M/d")}`;
 
-                const mailBody = 
-`${team?.name} に予定が一括追加されました。
+                const mailBody =
+                    `${team?.name} に予定が一括追加されました。
 
 イベント名: ${title}
 追加件数: ${eventsToInsert.length}件
@@ -362,7 +367,7 @@ export async function updateEvent(formData: FormData): Promise<ActionResponse> {
 
         const teamName = Array.isArray(currentEvent.teams)
             ? currentEvent.teams[0]?.name
-            : currentEvent.teams?.name;
+            : (currentEvent.teams as any)?.name;
 
         await sendNotificationToTeam(currentEvent.team_id, {
             title: `【${teamName}】予定の変更`,
@@ -415,16 +420,20 @@ export async function sendAttendanceReminder(eventId: string): Promise<ActionRes
 
     if (!(await requireManagerRole(supabase, event.team_id, user.id))) return { error: "権限がありません" };
 
-    const { data: members } = await supabase.from("members")
+    const { data: membersRaw } = await supabase.from("members")
         .select("id, family_id, graduation_year, status, group_members(group_id)")
         .eq("team_id", event.team_id);
+
+    // 型変換: supabase-jsの型推論と実データの整合性を取る
+    const members = membersRaw as unknown as MemberWithGroups[];
 
     const { data: attendances } = await supabase.from("attendances").select("member_id").eq("event_id", eventId);
 
     const answeredIds = new Set(attendances?.map(a => a.member_id));
 
+    // 修正: 型付けを明示的に行う
     const targetFamilyIds = Array.from(new Set(
-        members?.filter((m: any) => {
+        members?.filter((m) => {
             if (answeredIds.has(m.id)) return false;
             if (m.status === 'archived') return false;
 
@@ -439,16 +448,16 @@ export async function sendAttendanceReminder(eventId: string): Promise<ActionRes
                 }
 
                 if (!isTarget && event.target_group_ids && event.target_group_ids.length > 0 && m.group_members) {
-                    const myGroups = m.group_members.map((gm: any) => gm.group_id);
-                    if (myGroups.some((gid: string) => event.target_group_ids!.includes(gid))) {
+                    const myGroups = m.group_members.map((gm) => gm.group_id);
+                    if (myGroups.some((gid) => event.target_group_ids!.includes(gid))) {
                         isTarget = true;
                     }
                 }
             }
 
             return isTarget;
-        }).map((m: any) => m.family_id).filter(Boolean)
-    )) as string[];
+        }).map((m) => m.family_id).filter((id): id is string => !!id)
+    ));
 
     if (targetFamilyIds.length === 0) return { success: true };
 

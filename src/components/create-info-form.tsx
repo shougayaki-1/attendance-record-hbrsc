@@ -14,10 +14,11 @@ import { Loader2, Send, CalendarClock, Copy, Target, X } from "lucide-react";
 import { toast } from "sonner";
 import { FormError } from "@/components/ui/form-error";
 import { cn } from "@/lib/utils";
-import { GlobalData } from "@/types/app";
+import { GlobalData, AnnouncementWithTeam } from "@/types/app";
 import { DEFAULT_GRADE_CONFIG, GradeConfig } from "@/lib/grade-logic";
 import { TEAM_CATEGORY } from "@/lib/constants";
 import { GroupTreeSelect } from "@/components/group-tree-select";
+import { useRouter } from "next/navigation";
 
 type GradeOption = { offset: number; label: string; };
 
@@ -30,6 +31,7 @@ type Props = {
 };
 
 export function CreateInfoForm({ teams, groups = [], defaultTeamId, announcementTemplates = [], onSuccess }: Props) {
+    const router = useRouter();
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [errors, setErrors] = useState<Record<string, string[]>>({});
 
@@ -39,6 +41,7 @@ export function CreateInfoForm({ teams, groups = [], defaultTeamId, announcement
     const [title, setTitle] = useState("");
     const [content, setContent] = useState("");
     const [scheduledAt, setScheduledAt] = useState("");
+    const [importance, setImportance] = useState("normal");
     const [targetType, setTargetType] = useState<"all" | "select">("all");
 
     const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
@@ -55,6 +58,31 @@ export function CreateInfoForm({ teams, groups = [], defaultTeamId, announcement
         }
     };
 
+    // Optimistic UI用のイベント発火ヘルパー
+    const dispatchOptimisticInfo = (tempId: string) => {
+        const optimisticInfo: AnnouncementWithTeam = {
+            id: tempId,
+            team_id: selectedTeamId,
+            title: title,
+            content: content,
+            importance: importance,
+            scheduled_at: scheduledAt ? new Date(scheduledAt).toISOString() : null,
+            created_at: new Date().toISOString(),
+            created_by: "me", // 仮
+            target_grad_years: null,
+            target_group_ids: null,
+            // 結合データ
+            teams: currentTeam ? { name: currentTeam.name, logo_url: currentTeam.logo_url } : null,
+            announcement_reads: [] // 既読なし
+        };
+
+        window.dispatchEvent(new CustomEvent('OPTIMISTIC_INFO_ADD', { detail: optimisticInfo }));
+    };
+
+    const dispatchRollback = (tempId: string) => {
+        window.dispatchEvent(new CustomEvent('OPTIMISTIC_INFO_REMOVE', { detail: tempId }));
+    };
+
     const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault();
         setErrors({});
@@ -69,6 +97,7 @@ export function CreateInfoForm({ teams, groups = [], defaultTeamId, announcement
 
         if (title) formData.set("title", title);
         if (content) formData.set("content", content);
+        formData.set("importance", importance);
 
         if (targetType === "all") {
             formData.delete("targetGradYears");
@@ -78,10 +107,13 @@ export function CreateInfoForm({ teams, groups = [], defaultTeamId, announcement
             selectedGroupIds.forEach(id => formData.append("targetGroupIds", id));
         }
 
-        // 2. 即座にダイアログを閉じる
+        // 2. Optimistic Update
+        const tempId = `temp-${Date.now()}`;
+        dispatchOptimisticInfo(tempId);
+
+        // 3. 即座にダイアログを閉じる
         if (onSuccess) onSuccess();
 
-        // 3. ローディング表示と非同期処理の開始
         const loadingToast = toast.loading(scheduledAt ? "予約設定中..." : "お知らせを配信中...");
         setIsSubmitting(true);
 
@@ -91,7 +123,9 @@ export function CreateInfoForm({ teams, groups = [], defaultTeamId, announcement
             toast.dismiss(loadingToast);
 
             if (res.error || res.fieldErrors) {
-                // エラー時はToastで通知
+                // エラー時はロールバック
+                dispatchRollback(tempId);
+
                 const errorMsg = res.error || "入力内容に誤りがあります";
                 toast.error(errorMsg, { duration: 5000 });
                 if (res.fieldErrors) {
@@ -100,7 +134,9 @@ export function CreateInfoForm({ teams, groups = [], defaultTeamId, announcement
             } else {
                 toast.success(scheduledAt ? "予約投稿を保存しました" : "お知らせを配信しました");
 
-                // フォームのリセット (必要であれば)
+                router.refresh();
+
+                // フォームのリセット
                 setTitle("");
                 setContent("");
                 setScheduledAt("");
@@ -109,9 +145,9 @@ export function CreateInfoForm({ teams, groups = [], defaultTeamId, announcement
             }
         } catch {
             toast.dismiss(loadingToast);
+            dispatchRollback(tempId);
             toast.error("通信エラーが発生しました");
         }
-        // コンポーネントはアンマウントされている可能性があるため、setIsSubmitting(false)は省略
     };
 
     return (
@@ -139,7 +175,12 @@ export function CreateInfoForm({ teams, groups = [], defaultTeamId, announcement
 
                     <div className="space-y-2">
                         <Label>重要度</Label>
-                        <RadioGroup name="importance" defaultValue="normal" className="flex flex-wrap gap-4 p-1">
+                        <RadioGroup
+                            name="importance"
+                            value={importance}
+                            onValueChange={setImportance}
+                            className="flex flex-wrap gap-4 p-1"
+                        >
                             <div className="flex items-center space-x-2"><RadioGroupItem value="normal" id="normal" /><Label htmlFor="normal" className="font-normal cursor-pointer text-slate-700">通常</Label></div>
                             <div className="flex items-center space-x-2"><RadioGroupItem value="high" id="high" className="text-red-500 border-red-500 text-red-600 focus:ring-red-500" /><Label htmlFor="high" className="font-bold cursor-pointer text-red-600">重要</Label></div>
                         </RadioGroup>

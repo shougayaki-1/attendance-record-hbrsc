@@ -17,7 +17,7 @@ import { DEFAULT_GRADE_CONFIG, GradeConfig } from "@/lib/grade-logic";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 import { FormError } from "@/components/ui/form-error";
-import { GlobalData } from "@/types/app";
+import { GlobalData, EventWithMyAttendance } from "@/types/app";
 import { TEAM_CATEGORY } from "@/lib/constants";
 import { GroupTreeSelect } from "@/components/group-tree-select";
 
@@ -112,6 +112,49 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
         }));
     };
 
+    // Optimistic UI用のイベント発火ヘルパー
+    const dispatchOptimisticEvent = (tempId: string) => {
+        if (isRecurring) return; // 繰り返しイベントは複雑なので対象外とする
+
+        // 日付と時刻の結合
+        const startDateTime = new Date(date!);
+        const [sh, sm] = formData.startTime.split(":").map(Number);
+        startDateTime.setHours(sh, sm);
+
+        let endDateTime = null;
+        if (formData.endTime) {
+            endDateTime = new Date(startDateTime);
+            const [eh, em] = formData.endTime.split(":").map(Number);
+            endDateTime.setHours(eh, em);
+        }
+
+        const optimisticEvent: EventWithMyAttendance = {
+            id: tempId,
+            team_id: selectedTeamId,
+            title: formData.title,
+            event_type: formData.eventType,
+            start_at: startDateTime.toISOString(),
+            end_at: endDateTime ? endDateTime.toISOString() : null,
+            location: formData.location || null,
+            location_url: formData.locationUrl || null,
+            description: formData.description || null,
+            scheduled_at: formData.scheduledAt ? new Date(formData.scheduledAt).toISOString() : null,
+            created_at: new Date().toISOString(),
+            target_grad_years: null, // UI上では考慮しない
+            target_group_ids: null,
+            // 結合データ
+            teams: currentTeam ? { name: currentTeam.name, logo_url: currentTeam.logo_url } : null,
+            attendances: [],
+            myAttendance: { required: 0, completed: 0 }
+        };
+
+        window.dispatchEvent(new CustomEvent('OPTIMISTIC_EVENT_ADD', { detail: optimisticEvent }));
+    };
+
+    const dispatchRollback = (tempId: string) => {
+        window.dispatchEvent(new CustomEvent('OPTIMISTIC_EVENT_REMOVE', { detail: tempId }));
+    };
+
     const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault();
         setErrors({});
@@ -122,10 +165,8 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
             return;
         }
 
-        // 2. FormDataの構築 (ダイアログが閉じてDOMが消える前にデータを確保する)
+        // 2. FormDataの構築
         const fd = new FormData(e.currentTarget);
-
-        // State管理している値のマージ
         Object.entries(formData).forEach(([key, value]) => {
             if (value) fd.set(key, value);
         });
@@ -143,15 +184,20 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
             selectedGroupIds.forEach(id => fd.append("targetGroupIds", id));
         }
 
-        // 3. 即座にダイアログを閉じる
+        // 3. Optimistic Update (繰り返し以外)
+        const tempId = `temp-${Date.now()}`;
+        if (!isRecurring) {
+            dispatchOptimisticEvent(tempId);
+        }
+
+        // 4. 即座にダイアログを閉じる
         if (onSuccess) onSuccess();
 
-        // 4. ローディング表示と非同期処理の開始
         const loadingToast = toast.loading("イベントを作成中...");
         setIsSubmitting(true);
 
         try {
-            // 日付処理の計算
+            // 日付処理
             const startDateTime = new Date(isRecurring ? (fd.get("repeatStartDate") as string) : date!);
             const [sh, sm] = formData.startTime.split(":").map(Number);
             startDateTime.setHours(sh, sm);
@@ -174,11 +220,12 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
                 res = await createEvent(fd);
             }
 
-            // 5. 処理完了後のハンドリング
             toast.dismiss(loadingToast);
 
             if (res.error || res.fieldErrors) {
-                // ダイアログは既に閉じているため、エラーはToastで通知する
+                // エラー時はロールバック
+                if (!isRecurring) dispatchRollback(tempId);
+
                 const errorMsg = res.error || "入力内容に誤りがあります";
                 toast.error(errorMsg, { duration: 5000 });
                 if (res.fieldErrors) {
@@ -187,18 +234,22 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
             } else {
                 toast.success(res.count ? `${res.count}件の予定を作成しました` : "作成しました");
 
+                // 成功したらルーター更新（これにより正式なデータが降ってきて、tempは消える）
+                router.refresh();
+
                 // リダイレクト処理
                 if (!isRecurring && res.id) router.push(`/events/${res.id}`);
                 else router.push("/events");
-
-                router.refresh();
             }
         } catch (e) {
             toast.dismiss(loadingToast);
+            // エラー時はロールバック
+            if (!isRecurring) dispatchRollback(tempId);
+
             toast.error("通信エラーが発生しました");
             console.error(e);
         }
-        // コンポーネントはアンマウントされている可能性があるため、setIsSubmitting(false)は省略
+        // setIsSubmitting(false) はコンポーネントがアンマウントされている可能性があるため省略
     };
 
     const weekDays = [

@@ -467,9 +467,9 @@ import { format, isBefore } from "date-fns";
 import { ja } from "date-fns/locale";
 import { z } from "zod";
 import { requireManagerRole } from "@/lib/auth-check";
-// ★追加インポート
 import { getTargetEmails, isGasEmailEnabled } from "@/lib/mail-utils";
 import { sendNotificationMail } from "@/actions/gas-actions";
+import { Database } from "@/types/supabase";
 
 export type ActionResponse = {
     success?: boolean;
@@ -477,6 +477,11 @@ export type ActionResponse = {
     fieldErrors?: Record<string, string[]>;
     id?: string;
     count?: number;
+};
+
+// メンバー情報の型定義を拡張 (JOIN先のテーブルを含む)
+type MemberWithGroups = Database['public']['Tables']['members']['Row'] & {
+    group_members: { group_id: string }[] | null;
 };
 
 function formatJst(isoString: string, formatStr: string) {
@@ -554,7 +559,7 @@ export async function createEvent(formData: FormData): Promise<ActionResponse> {
     // Notification & Email Logic
     if (!validatedFields.data.scheduledAt || new Date(validatedFields.data.scheduledAt) <= new Date()) {
         const dateStr = formatJst(validatedFields.data.startAt, "M/d(E) HH:mm");
-        
+
         // 1. Push Notification
         await sendNotificationToTeam(teamId, {
             title: `【${team?.name}】新しい予定`,
@@ -574,8 +579,8 @@ export async function createEvent(formData: FormData): Promise<ActionResponse> {
 
                 if (emails.length > 0) {
                     const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'https://attendance-app.com';
-                    const mailBody = 
-`${team?.name || "チーム"} に新しい予定が追加されました。
+                    const mailBody =
+                        `${team?.name || "チーム"} に新しい予定が追加されました。
 
 ■ ${validatedFields.data.title}
 日時: ${dateStr}
@@ -661,7 +666,7 @@ export async function createRecurringEvents(formData: FormData): Promise<ActionR
         duration = new Date(anchorEndDateStr).getTime() - anchorDate.getTime();
     }
 
-    let currentDate = startDate;
+    const currentDate = startDate;
     let loopCount = 0;
 
     while (currentDate <= endDate && eventsToInsert.length < 60 && loopCount < 365) {
@@ -722,8 +727,8 @@ export async function createRecurringEvents(formData: FormData): Promise<ActionR
                 const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'https://attendance-app.com';
                 const dateRangeStr = `${formatJst(startDate.toISOString(), "M/d")} 〜 ${formatJst(endDate.toISOString(), "M/d")}`;
 
-                const mailBody = 
-`${team?.name} に予定が一括追加されました。
+                const mailBody =
+                    `${team?.name} に予定が一括追加されました。
 
 イベント名: ${title}
 追加件数: ${eventsToInsert.length}件
@@ -820,7 +825,7 @@ export async function updateEvent(formData: FormData): Promise<ActionResponse> {
 
         const teamName = Array.isArray(currentEvent.teams)
             ? currentEvent.teams[0]?.name
-            : currentEvent.teams?.name;
+            : (currentEvent.teams as any)?.name;
 
         await sendNotificationToTeam(currentEvent.team_id, {
             title: `【${teamName}】予定の変更`,
@@ -873,16 +878,20 @@ export async function sendAttendanceReminder(eventId: string): Promise<ActionRes
 
     if (!(await requireManagerRole(supabase, event.team_id, user.id))) return { error: "権限がありません" };
 
-    const { data: members } = await supabase.from("members")
+    const { data: membersRaw } = await supabase.from("members")
         .select("id, family_id, graduation_year, status, group_members(group_id)")
         .eq("team_id", event.team_id);
+
+    // 型変換: supabase-jsの型推論と実データの整合性を取る
+    const members = membersRaw as unknown as MemberWithGroups[];
 
     const { data: attendances } = await supabase.from("attendances").select("member_id").eq("event_id", eventId);
 
     const answeredIds = new Set(attendances?.map(a => a.member_id));
 
+    // 修正: 型付けを明示的に行う
     const targetFamilyIds = Array.from(new Set(
-        members?.filter((m: any) => {
+        members?.filter((m) => {
             if (answeredIds.has(m.id)) return false;
             if (m.status === 'archived') return false;
 
@@ -897,16 +906,16 @@ export async function sendAttendanceReminder(eventId: string): Promise<ActionRes
                 }
 
                 if (!isTarget && event.target_group_ids && event.target_group_ids.length > 0 && m.group_members) {
-                    const myGroups = m.group_members.map((gm: any) => gm.group_id);
-                    if (myGroups.some((gid: string) => event.target_group_ids!.includes(gid))) {
+                    const myGroups = m.group_members.map((gm) => gm.group_id);
+                    if (myGroups.some((gid) => event.target_group_ids!.includes(gid))) {
                         isTarget = true;
                     }
                 }
             }
 
             return isTarget;
-        }).map((m: any) => m.family_id).filter(Boolean)
-    )) as string[];
+        }).map((m) => m.family_id).filter((id): id is string => !!id)
+    ));
 
     if (targetFamilyIds.length === 0) return { success: true };
 
@@ -967,7 +976,7 @@ const familyNameSchema = z.object({
     name: z.string().min(1, "家族名を入力してください").max(30),
 });
 
-// 管理者権限クライアントの作成ヘルパー (既存のものをそのまま使用)
+// 管理者権限クライアントの作成ヘルパー
 function createAdminClient() {
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -1060,6 +1069,7 @@ export async function claimMemberAction(formData: FormData): Promise<ActionRespo
 
 // 型ガード
 type AttendanceStatus = Database['public']['Enums']['attendance_status'];
+type AttendanceInsert = Database['public']['Tables']['attendances']['Insert'];
 
 function isValidStatus(status: string): status is AttendanceStatus {
     return Object.values(ATTENDANCE_STATUS).includes(status as any);
@@ -1113,7 +1123,7 @@ export async function updateAttendance(eventId: string, memberId: string, status
     // 実際の書き込みはAdminクライアントで行う
     const supabaseAdmin = createAdminClient();
 
-    const updateData: any = {
+    const updateData: AttendanceInsert = {
         event_id: eventId,
         member_id: memberId,
         status: status,
@@ -1231,13 +1241,11 @@ export async function createFamilyAction() {
     revalidatePath("/");
 }
 
-// ★修正: 連携解除アクション
 export async function unlinkMemberAction(memberId: string) {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { error: "Unauthorized" };
 
-    // 権限チェック: 通常クライアントで「自分がこのメンバーの保護者であるか」を確認
     const { data: m } = await supabase.from("members").select("family_id").eq("id", memberId).single();
     const { data: fu } = await supabase.from("family_users").select("family_id").eq("user_id", user.id).single();
 
@@ -1245,13 +1253,10 @@ export async function unlinkMemberAction(memberId: string) {
         return { error: "権限がありません" };
     }
 
-    // ★変更点: 書き込みは Admin Client を使用して RLS を回避する
     const supabaseAdmin = createAdminClient();
 
-    // 新しい連携コードを生成
     const newCode = Math.random().toString(36).substring(2, 8).toUpperCase();
 
-    // family_idを解除し、新しいコードを付与
     const { error } = await supabaseAdmin
         .from("members")
         .update({
@@ -1562,6 +1567,12 @@ export type ActionResponse = {
     count?: number;
 };
 
+export type FamilyDetails = {
+    self: { id: string; name: string; avatar_url: string | null; role?: string; email?: string | null; };
+    parents: { id: string; name: string; avatar_url: string | null; email: string | null; }[];
+    children: { id: string; name: string; avatar_url: string | null; graduation_year: number | null; }[];
+};
+
 // Admin Client Helper
 function createAdminClient() {
     return createSupabaseClient<Database>(
@@ -1747,17 +1758,17 @@ export async function syncAllTeamMembersGroups(teamId: string): Promise<ActionRe
 
         revalidatePath(`/teams/${teamId}/members`);
         return { success: true, count: members.length };
-    } catch (e: any) {
+    } catch (e: unknown) {
         console.error(e);
         return { error: "同期処理中にエラーが発生しました" };
     }
 }
 
-async function saveManualGroups(supabase: any, memberId: string, groupIds: string[]) {
-    await supabase.from("group_members").delete().eq("member_id", memberId);
+async function saveManualGroups(supabaseAdmin: ReturnType<typeof createAdminClient>, memberId: string, groupIds: string[]) {
+    await supabaseAdmin.from("group_members").delete().eq("member_id", memberId);
     if (groupIds.length > 0) {
         const records = groupIds.map((gid: string) => ({ group_id: gid, member_id: memberId }));
-        await supabase.from("group_members").insert(records);
+        await supabaseAdmin.from("group_members").insert(records);
     }
 }
 
@@ -1826,6 +1837,9 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
         graduationYear = calculateGraduationYearFromDob(data.birthday, baseAge, fMonth, fDay);
     }
 
+    // AdminClientを作成 (RLS回避)
+    const supabaseAdmin = createAdminClient();
+
     let retryCount = 0;
     let insertedId: string | null = null;
     const finalBirthMonth: number = data.birthMonth ?? calculatedBirthMonth;
@@ -1833,7 +1847,7 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
     while (retryCount < 3 && !insertedId) {
         const claimCode = Math.random().toString(36).substring(2, 8).toUpperCase();
 
-        const { data: inserted, error } = await supabase.from("members").insert({
+        const { data: inserted, error } = await supabaseAdmin.from("members").insert({
             team_id: teamId,
             name: data.name,
             birth_month: finalBirthMonth,
@@ -1842,6 +1856,7 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
             avatar_url: avatarUrl || null,
             claim_code: claimCode,
             role: data.role || "general",
+            email: email || null,
         }).select().single();
 
         if (!error && inserted) {
@@ -1856,12 +1871,12 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
     if (!insertedId) return { error: "コード生成エラー" };
 
     if (manualGroupIds.length > 0) {
-        await saveManualGroups(supabase, insertedId, manualGroupIds);
+        await saveManualGroups(supabaseAdmin, insertedId, manualGroupIds);
     }
     await ensureDefaultGroups(teamId);
     await syncMemberGroups(teamId, insertedId);
 
-    // 招待メールの作成処理 (既存確認＆マージ)
+    // 招待メールの作成処理
     if (email && insertedId) {
         try {
             let expiresAt: Date;
@@ -1873,8 +1888,7 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
                 expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
             }
 
-            // 既存の有効な招待を確認
-            const { data: existingInvite } = await supabase
+            const { data: existingInvite } = await supabaseAdmin
                 .from("member_invitations")
                 .select("*")
                 .eq("team_id", teamId)
@@ -1884,28 +1898,24 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
                 .maybeSingle();
 
             if (existingInvite) {
-                // 既存の招待にメンバーを追加（マージ）
                 const mergedTargets = Array.from(new Set([...existingInvite.target_member_ids, insertedId]));
-                
-                // 権限の比較 (より強い方を採用)
                 const roles = ['general', 'coach', 'manager', 'admin'];
                 const currentRole = data.role || 'general';
                 const existingRoleIdx = roles.indexOf(existingInvite.role || 'general');
                 const newRoleIdx = roles.indexOf(currentRole);
                 const finalRole = newRoleIdx > existingRoleIdx ? currentRole : existingInvite.role;
 
-                await supabase.from("member_invitations").update({
+                await supabaseAdmin.from("member_invitations").update({
                     target_member_ids: mergedTargets,
                     role: finalRole,
-                    expires_at: expiresAt.toISOString() // 期限も更新
+                    expires_at: expiresAt.toISOString()
                 }).eq("id", existingInvite.id);
 
             } else {
-                // 新規作成
                 const token = crypto.randomUUID();
                 const code = Math.random().toString(36).substring(2, 8).toUpperCase();
 
-                await supabase.from("member_invitations").insert({
+                await supabaseAdmin.from("member_invitations").insert({
                     token,
                     team_id: teamId,
                     target_member_ids: [insertedId],
@@ -1927,6 +1937,7 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
 
 export const addMember = addMemberSimple;
 
+// --- メンバー更新 ---
 export async function updateMember(formData: FormData): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -1939,6 +1950,7 @@ export async function updateMember(formData: FormData): Promise<ActionResponse> 
     const rawName = formData.get("name");
     const rawBirthday = formData.get("birthday") as string;
     const rawRole = formData.get("role") as string;
+    const email = formData.get("email") as string;
 
     let calculatedBirthMonth = 4;
     if (rawBirthday) {
@@ -1953,6 +1965,16 @@ export async function updateMember(formData: FormData): Promise<ActionResponse> 
         birthday: rawBirthday || undefined,
         role: rawRole,
     };
+
+    if (email) {
+        const emailResult = z.string().email().safeParse(email);
+        if (!emailResult.success) {
+            return {
+                error: "メールアドレスの形式が正しくありません",
+                fieldErrors: { email: ["有効なメールアドレスを入力してください"] }
+            };
+        }
+    }
 
     const validatedFields = memberSchema.safeParse(validationTarget);
 
@@ -1977,8 +1999,10 @@ export async function updateMember(formData: FormData): Promise<ActionResponse> 
         graduationYear = calculateGraduationYearFromDob(data.birthday, baseAge, fMonth, fDay);
     }
 
+    // AdminClientを作成 (RLS回避)
+    const supabaseAdmin = createAdminClient();
+
     if (data.role) {
-        const supabaseAdmin = createAdminClient();
         const { data: member } = await supabaseAdmin.from("members").select("family_id").eq("id", id).single();
         if (member?.family_id) {
             const { data: familyUsers } = await supabaseAdmin.from("family_users").select("user_id").eq("family_id", member.family_id);
@@ -2000,18 +2024,19 @@ export async function updateMember(formData: FormData): Promise<ActionResponse> 
 
     const finalBirthMonth: number = data.birthMonth ?? calculatedBirthMonth;
 
-    const { error } = await supabase.from("members").update({
+    const { error } = await supabaseAdmin.from("members").update({
         name: data.name,
         birth_month: finalBirthMonth,
         birthday: data.birthday || null,
         graduation_year: graduationYear,
         avatar_url: avatarUrl || null,
         role: data.role || "general",
+        email: email || null,
     }).eq("id", id);
 
-    if (error) return { error: "更新に失敗しました" };
+    if (error) return { error: "更新に失敗しました: " + error.message };
 
-    await saveManualGroups(supabase, id, manualGroupIds);
+    await saveManualGroups(supabaseAdmin, id, manualGroupIds);
     await ensureDefaultGroups(teamId);
     await syncMemberGroups(teamId, id);
 
@@ -2019,6 +2044,7 @@ export async function updateMember(formData: FormData): Promise<ActionResponse> 
     return { success: true };
 }
 
+// --- メンバー削除 ---
 export async function deleteMember(memberId: string, teamId: string): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -2034,30 +2060,28 @@ export async function deleteMember(memberId: string, teamId: string): Promise<Ac
         } catch (e) { console.error(e); }
     }
 
-    // 招待データからの削除処理
-    const { data: invitations } = await supabase
+    const supabaseAdmin = createAdminClient();
+
+    const { data: invitations } = await supabaseAdmin
         .from("member_invitations")
         .select("id, target_member_ids")
         .contains("target_member_ids", [memberId]);
 
     if (invitations) {
         for (const invite of invitations) {
-            // 対象配列から削除するメンバーIDを除外
             const newTargets = invite.target_member_ids.filter(id => id !== memberId);
-            
+
             if (newTargets.length === 0) {
-                // 招待対象がいなくなった場合は、招待レコード自体を削除
-                await supabase.from("member_invitations").delete().eq("id", invite.id);
+                await supabaseAdmin.from("member_invitations").delete().eq("id", invite.id);
             } else {
-                // まだ他のメンバーがいる場合は、配列を更新
-                await supabase.from("member_invitations").update({ target_member_ids: newTargets }).eq("id", invite.id);
+                await supabaseAdmin.from("member_invitations").update({ target_member_ids: newTargets }).eq("id", invite.id);
             }
         }
     }
 
-    await supabase.from("group_members").delete().eq("member_id", memberId);
-    await supabase.from("attendances").delete().eq("member_id", memberId);
-    const { error } = await supabase.from("members").delete().eq("id", memberId);
+    await supabaseAdmin.from("group_members").delete().eq("member_id", memberId);
+    await supabaseAdmin.from("attendances").delete().eq("member_id", memberId);
+    const { error } = await supabaseAdmin.from("members").delete().eq("id", memberId);
     if (error) return { error: "削除に失敗しました" };
 
     revalidatePath(`/teams/${teamId}/members`);
@@ -2148,12 +2172,6 @@ export async function bulkArchiveMembers(teamId: string, memberIds: string[]): P
     return { success: true, count: count ?? memberIds.length };
 }
 
-export type FamilyDetails = {
-    self: { id: string; name: string; avatar_url: string | null; role?: string; email?: string | null; };
-    parents: { id: string; name: string; avatar_url: string | null; email: string | null; }[];
-    children: { id: string; name: string; avatar_url: string | null; graduation_year: number | null; }[];
-};
-
 export async function getMemberFamilyDetails(teamId: string, targetId: string, type: 'member' | 'user'): Promise<FamilyDetails | null> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -2206,15 +2224,16 @@ export async function getMemberFamilyDetails(teamId: string, targetId: string, t
             .eq("family_id", familyId);
 
         if (parents) {
-            result.parents = parents.map((p: any) => {
+            result.parents = parents.map((p) => {
                 const profile = Array.isArray(p.profiles) ? p.profiles[0] : p.profiles;
+                const safeProfile = profile || { name: null, avatar_url: null, email: null };
                 return {
                     id: p.user_id,
-                    name: profile?.name || "名称未設定",
-                    avatar_url: profile?.avatar_url || null,
-                    email: profile?.email || null
+                    name: safeProfile.name || "名称未設定",
+                    avatar_url: safeProfile.avatar_url || null,
+                    email: safeProfile.email || null
                 };
-            }).filter((p: any) => p.id !== (type === 'user' ? targetId : ''));
+            }).filter((p) => p.id !== (type === 'user' ? targetId : ''));
         }
 
         const { data: children } = await adminClient
@@ -3787,6 +3806,773 @@ export default function TermsPage() {
 }
 
 
+--- START OF FILE src/app/_components/announcements-list-container.tsx ---
+
+import { createClient } from "@/utils/supabase/server";
+import { InformationClient } from "@/app/information/information-client";
+import { PaginationControls } from "@/components/ui/pagination-controls";
+import { getUserContext } from "@/lib/fetchers";
+import { hasRole } from "@/lib/permissions";
+import { AnnouncementWithTeam } from "@/types/app";
+
+type Props = {
+    page: number;
+    per_page: number;
+};
+
+export async function AnnouncementsListContainer({ page, per_page }: Props) {
+    const supabase = await createClient();
+    const ctx = await getUserContext();
+
+    if (!ctx) return null;
+    const { user, allTeamIds, manageableTeamIds, roleMap, familyMembers } = ctx;
+
+    let announcements: AnnouncementWithTeam[] = [];
+    let totalCount = 0;
+    let myTeams: { id: string; name: string }[] = [];
+
+    if (allTeamIds.length > 0) {
+        const { data: teamsData } = await supabase
+            .from("teams")
+            .select("id, name")
+            .in("id", allTeamIds)
+            .order("name");
+        myTeams = teamsData || [];
+
+        const start = (page - 1) * per_page;
+        const end = start + per_page - 1;
+        const now = new Date();
+
+        const { data: rawData, count } = await supabase
+            .from("announcements")
+            .select("*, teams(name, logo_url), announcement_reads(user_id)", { count: "exact" })
+            .in("team_id", allTeamIds)
+            .order("created_at", { ascending: false })
+            .range(start, end);
+
+        totalCount = count || 0;
+
+        const isTarget = (item: any) => {
+            // 1. 管理者権限
+            if (manageableTeamIds.has(item.team_id)) return true;
+            // 2. 予約投稿チェック
+            if (item.scheduled_at && new Date(item.scheduled_at) > now) return false;
+            // 3. コーチ権限
+            const role = roleMap.get(item.team_id);
+            if (role && hasRole(role, 'coach')) return true;
+
+            // 4. ターゲットチェック
+            const hasGradTarget = item.target_grad_years && item.target_grad_years.length > 0;
+            const hasGroupTarget = item.target_group_ids && item.target_group_ids.length > 0;
+            if (!hasGradTarget && !hasGroupTarget) return true;
+
+            const myChildren = familyMembers.filter(m => m.team_id === item.team_id);
+            return myChildren.some(child => {
+                const isGradMatch = hasGradTarget && item.target_grad_years.includes(child.graduation_year || 0);
+                const isGroupMatch = hasGroupTarget && child.group_members?.some((gm: any) => item.target_group_ids.includes(gm.group_id));
+                return isGradMatch || isGroupMatch;
+            });
+        };
+
+        announcements = (rawData || [])
+            .map((item: any) => {
+                const teamData = Array.isArray(item.teams) ? item.teams[0] : item.teams;
+                return {
+                    ...item,
+                    teams: teamData ? { name: teamData.name, logo_url: teamData.logo_url } : null,
+                    announcement_reads: item.announcement_reads || []
+                } as AnnouncementWithTeam;
+            })
+            .filter(isTarget);
+    }
+
+    return (
+        <>
+            <InformationClient
+                announcements={announcements}
+                teams={myTeams}
+                currentUserId={user.id}
+            />
+            <PaginationControls
+                hasNextPage={totalCount > page * per_page}
+                hasPrevPage={page > 1}
+                totalCount={totalCount}
+            />
+        </>
+    );
+}
+
+
+--- START OF FILE src/app/_components/dashboard-announcements-client.tsx ---
+
+"use client";
+
+import { useState, useEffect } from "react";
+import { AnnouncementCard } from "@/components/announcement-card";
+import { AnnouncementWithTeam } from "@/types/app";
+
+type Props = {
+    announcements: AnnouncementWithTeam[];
+    currentUserId: string;
+};
+
+export function DashboardAnnouncementsClient({ announcements: initialAnnouncements, currentUserId }: Props) {
+    const [optimisticAnnouncements, setOptimisticAnnouncements] = useState<AnnouncementWithTeam[]>([]);
+
+    useEffect(() => {
+        // 追加リスナー
+        const handleAdd = (e: CustomEvent<AnnouncementWithTeam>) => {
+            setOptimisticAnnouncements((prev) => [e.detail, ...prev]);
+        };
+
+        // 削除（ロールバック）リスナー
+        const handleRemove = (e: CustomEvent<string>) => {
+            setOptimisticAnnouncements((prev) => prev.filter(item => item.id !== e.detail));
+        };
+
+        window.addEventListener('OPTIMISTIC_INFO_ADD' as any, handleAdd);
+        window.addEventListener('OPTIMISTIC_INFO_REMOVE' as any, handleRemove);
+
+        return () => {
+            window.removeEventListener('OPTIMISTIC_INFO_ADD' as any, handleAdd);
+            window.removeEventListener('OPTIMISTIC_INFO_REMOVE' as any, handleRemove);
+        };
+    }, []);
+
+    useEffect(() => {
+        setOptimisticAnnouncements([]);
+    }, [initialAnnouncements]);
+
+    // 作成日時順（新しい順）
+    const displayList = [...optimisticAnnouncements, ...initialAnnouncements]
+        .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
+        .slice(0, 5);
+
+    if (displayList.length === 0) {
+        return (
+            <div className="p-10 bg-white rounded-3xl border-2 border-dashed text-center text-slate-400">
+                新しいお知らせはありません
+            </div>
+        );
+    }
+
+    return (
+        <div className="space-y-3">
+            {displayList.map((info) => (
+                <div key={info.id} className={info.id.startsWith("temp-") ? "opacity-70 pointer-events-none" : ""}>
+                    <AnnouncementCard announcement={info} currentUserId={currentUserId} />
+                </div>
+            ))}
+        </div>
+    );
+}
+
+
+--- START OF FILE src/app/_components/dashboard-announcements.tsx ---
+
+import { createClient } from "@/utils/supabase/server";
+import Link from "next/link";
+import { Button } from "@/components/ui/button";
+import { Bell, ArrowRight } from "lucide-react";
+import { getUserContext } from "@/lib/fetchers";
+import { hasRole } from "@/lib/permissions";
+import { AnnouncementWithTeam } from "@/types/app";
+import { DashboardAnnouncementsClient } from "./dashboard-announcements-client";
+
+export async function DashboardAnnouncements() {
+    const supabase = await createClient();
+    const ctx = await getUserContext();
+    if (!ctx || ctx.allTeamIds.length === 0) return null;
+
+    const { user, allTeamIds, manageableTeamIds, roleMap, familyMembers } = ctx;
+    const now = new Date();
+
+    const { data: rawAnnouncements } = await supabase
+        .from("announcements")
+        .select(`
+            *,
+            teams(name, logo_url),
+            announcement_reads(user_id)
+        `)
+        .in("team_id", allTeamIds)
+        .order("created_at", { ascending: false })
+        .limit(20);
+
+    const isTargetContent = (item: any) => {
+        const role = roleMap.get(item.team_id);
+        if (role && hasRole(role, 'coach')) return true;
+
+        const hasGradTarget = item.target_grad_years && item.target_grad_years.length > 0;
+        const hasGroupTarget = item.target_group_ids && item.target_group_ids.length > 0;
+        if (!hasGradTarget && !hasGroupTarget) return true;
+
+        const myChildrenInTeam = familyMembers.filter(m => m.team_id === item.team_id);
+        if (myChildrenInTeam.length === 0) return false;
+
+        return myChildrenInTeam.some(child => {
+            if (hasGradTarget && child.graduation_year) {
+                if (item.target_grad_years!.includes(child.graduation_year)) return true;
+            }
+            if (hasGroupTarget && child.group_members) {
+                const childGroups = child.group_members.map((gm: any) => gm.group_id);
+                if (childGroups.some((gid: string) => item.target_group_ids!.includes(gid))) return true;
+            }
+            return false;
+        });
+    };
+
+    const announcements: AnnouncementWithTeam[] = (rawAnnouncements || [])
+        .map((a: any) => {
+            const team = Array.isArray(a.teams) ? a.teams[0] : a.teams;
+            return {
+                ...a,
+                teams: team ? { name: team.name, logo_url: team.logo_url } : null,
+                announcement_reads: a.announcement_reads || []
+            } as AnnouncementWithTeam;
+        })
+        .filter(a => {
+            const isRead = a.announcement_reads.some((r: any) => r.user_id === user.id);
+            if (isRead) return false; // 未読のみ表示
+            if (a.scheduled_at && new Date(a.scheduled_at) > now && !manageableTeamIds.has(a.team_id)) return false;
+            return isTargetContent(a);
+        })
+        .slice(0, 5);
+
+    return (
+        <section className="space-y-4">
+            <div className="flex items-center justify-between">
+                <h2 className="text-xl font-bold flex items-center gap-2"><Bell className="text-orange-500" /> お知らせ</h2>
+                <Button variant="link" asChild className="text-primary font-bold"><Link href="/information">すべて見る <ArrowRight size={16} /></Link></Button>
+            </div>
+
+            <DashboardAnnouncementsClient
+                announcements={announcements}
+                currentUserId={user.id}
+            />
+        </section>
+    );
+}
+
+
+--- START OF FILE src/app/_components/dashboard-events-client.tsx ---
+
+"use client";
+
+import { useState, useEffect } from "react";
+import Link from "next/link";
+import { Card } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Clock } from "lucide-react";
+import { formatJst } from "@/lib/date-utils";
+import { AttendanceToggle } from "@/app/family/attendance-toggle";
+import { EventWithTeam, EventWithMyAttendance } from "@/types/app";
+
+type Props = {
+    events: EventWithTeam[];
+    currentUserId: string;
+    familyMembers: any[]; // 子供のフィルタリング用
+};
+
+export function DashboardEventsClient({ events: initialEvents, currentUserId, familyMembers }: Props) {
+    const [optimisticEvents, setOptimisticEvents] = useState<EventWithTeam[]>([]);
+
+    useEffect(() => {
+        // イベント追加リスナー
+        const handleAdd = (e: CustomEvent<EventWithMyAttendance>) => {
+            // ダッシュボードの表示条件（今日以降）に合致するかチェック
+            const now = new Date();
+            now.setHours(0, 0, 0, 0);
+            if (new Date(e.detail.start_at) >= now) {
+                setOptimisticEvents((prev) => [e.detail, ...prev]);
+            }
+        };
+
+        // ロールバックリスナー
+        const handleRemove = (e: CustomEvent<string>) => {
+            setOptimisticEvents((prev) => prev.filter(item => item.id !== e.detail));
+        };
+
+        window.addEventListener('OPTIMISTIC_EVENT_ADD' as any, handleAdd);
+        window.addEventListener('OPTIMISTIC_EVENT_REMOVE' as any, handleRemove);
+
+        return () => {
+            window.removeEventListener('OPTIMISTIC_EVENT_ADD' as any, handleAdd);
+            window.removeEventListener('OPTIMISTIC_EVENT_REMOVE' as any, handleRemove);
+        };
+    }, []);
+
+    // サーバーデータ更新時にOptimisticStateをリセット
+    useEffect(() => {
+        setOptimisticEvents([]);
+    }, [initialEvents]);
+
+    // マージとソート（開始日時順）
+    // ダッシュボードは「直近の予定」なので、日時でソートし直すのが自然
+    const displayEvents = [...optimisticEvents, ...initialEvents]
+        .sort((a, b) => new Date(a.start_at).getTime() - new Date(b.start_at).getTime())
+        .slice(0, 5); // 上位5件に制限
+
+    if (displayEvents.length === 0) {
+        return (
+            <div className="p-10 bg-white rounded-3xl border-2 border-dashed text-center text-slate-400">
+                予定はありません
+            </div>
+        );
+    }
+
+    return (
+        <div className="space-y-3">
+            {displayEvents.map((event) => {
+                const isOptimistic = event.id.startsWith("temp-");
+
+                // ターゲットとなる子供を特定
+                const targetChildren = familyMembers.filter(child => {
+                    if (child.team_id !== event.team_id) return false;
+                    if ((!event.target_grad_years?.length) && (!event.target_group_ids?.length)) return true;
+                    const isGradMatch = event.target_grad_years?.includes(child.graduation_year || 0);
+                    const isGroupMatch = child.group_members?.some((gm: any) => event.target_group_ids?.includes(gm.group_id));
+                    return isGradMatch || isGroupMatch;
+                });
+
+                return (
+                    <Card key={event.id} className={`border-0 shadow-soft rounded-3xl overflow-hidden bg-white ${isOptimistic ? "opacity-70 border-dashed" : ""}`}>
+                        <Link
+                            href={isOptimistic ? "#" : `/events/${event.id}`}
+                            className={`block p-5 hover:bg-slate-50 transition-colors ${isOptimistic ? "pointer-events-none" : ""}`}
+                        >
+                            <div className="flex gap-4 items-center">
+                                <div className="w-14 h-14 bg-primary-light rounded-2xl flex flex-col items-center justify-center text-primary flex-shrink-0 border border-blue-100">
+                                    <span className="text-sm font-bold">{formatJst(event.start_at, "M/d")}</span>
+                                    <span className="text-[10px] font-bold opacity-70">{formatJst(event.start_at, "E")}</span>
+                                </div>
+                                <div className="flex-1 min-w-0">
+                                    <div className="flex items-center justify-between mb-1">
+                                        <h3 className="font-bold text-slate-800 truncate">
+                                            {event.title}
+                                            {isOptimistic && <span className="text-[9px] text-slate-400 ml-2 font-normal">(作成中)</span>}
+                                        </h3>
+                                        <Badge variant="outline" className="text-[9px] font-bold">{event.teams?.name}</Badge>
+                                    </div>
+                                    <div className="text-xs text-slate-400"><Clock size={12} className="inline mr-1" />{formatJst(event.start_at, "HH:mm")}</div>
+                                </div>
+                            </div>
+                        </Link>
+                        {/* Optimisticなアイテムに対しては出欠ボタンを表示しない（IDが確定していないため） */}
+                        {!isOptimistic && targetChildren.map((child: any) => {
+                            const att = event.attendances?.find((a: any) => a.member_id === child.id);
+                            const status = att?.status || "undecided";
+                            const note = att?.note || "";
+
+                            return (
+                                <div key={child.id} className="bg-slate-50/80 p-4 border-t space-y-2">
+                                    <span className="text-xs font-bold text-slate-600">{child.name}の出欠</span>
+                                    <AttendanceToggle
+                                        eventId={event.id}
+                                        memberId={child.id}
+                                        initialStatus={status}
+                                        initialNote={note}
+                                    />
+                                </div>
+                            );
+                        })}
+                    </Card>
+                );
+            })}
+        </div>
+    );
+}
+
+
+--- START OF FILE src/app/_components/dashboard-events.tsx ---
+
+import { createClient } from "@/utils/supabase/server";
+import Link from "next/link";
+import { CalendarDays, ArrowRight } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { getUserContext } from "@/lib/fetchers";
+import { hasRole } from "@/lib/permissions";
+import { EventWithTeam } from "@/types/app";
+import { DashboardEventsClient } from "./dashboard-events-client";
+
+export async function DashboardEvents() {
+    const supabase = await createClient();
+    const ctx = await getUserContext();
+    if (!ctx || ctx.allTeamIds.length === 0) {
+        return (
+            <div className="p-10 bg-white rounded-3xl border-2 border-dashed text-center text-slate-400">
+                参加しているチームがありません
+            </div>
+        );
+    }
+
+    const { user, allTeamIds, manageableTeamIds, roleMap, familyMembers } = ctx;
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const now = new Date();
+
+    const { data: rawEvents } = await supabase
+        .from("events")
+        .select(`
+            *,
+            teams(name, logo_url),
+            attendances(status, note, member_id)
+        `)
+        .in("team_id", allTeamIds)
+        .gte("start_at", todayStart.toISOString())
+        .order("start_at", { ascending: true })
+        .limit(20);
+
+    const isTargetContent = (item: any) => {
+        const role = roleMap.get(item.team_id);
+        if (role && hasRole(role, 'coach')) return true;
+
+        const hasGradTarget = item.target_grad_years && item.target_grad_years.length > 0;
+        const hasGroupTarget = item.target_group_ids && item.target_group_ids.length > 0;
+        if (!hasGradTarget && !hasGroupTarget) return true;
+
+        const myChildrenInTeam = familyMembers.filter(m => m.team_id === item.team_id);
+        if (myChildrenInTeam.length === 0) return false;
+
+        return myChildrenInTeam.some(child => {
+            if (hasGradTarget && child.graduation_year) {
+                if (item.target_grad_years!.includes(child.graduation_year)) return true;
+            }
+            if (hasGroupTarget && child.group_members) {
+                const childGroups = child.group_members.map((gm: any) => gm.group_id);
+                if (childGroups.some((gid: string) => item.target_group_ids!.includes(gid))) return true;
+            }
+            return false;
+        });
+    };
+
+    const events: EventWithTeam[] = (rawEvents || [])
+        .map((e: any) => {
+            const teamData = Array.isArray(e.teams) ? e.teams[0] : e.teams;
+            return {
+                ...e,
+                teams: teamData ? { name: teamData.name, logo_url: teamData.logo_url } : null,
+                attendances: e.attendances || []
+            } as EventWithTeam;
+        })
+        .filter(e => {
+            if (e.scheduled_at && new Date(e.scheduled_at) > now && !manageableTeamIds.has(e.team_id)) return false;
+            return isTargetContent(e);
+        })
+        .slice(0, 5);
+
+    return (
+        <section className="space-y-4">
+            <div className="flex items-center justify-between">
+                <h2 className="text-xl font-bold flex items-center gap-2"><CalendarDays className="text-primary" /> スケジュール</h2>
+                <Button variant="link" asChild className="text-primary font-bold"><Link href="/events">すべて見る <ArrowRight size={16} /></Link></Button>
+            </div>
+
+            <DashboardEventsClient
+                events={events}
+                currentUserId={user.id}
+                familyMembers={familyMembers}
+            />
+        </section>
+    );
+}
+
+
+--- START OF FILE src/app/_components/events-list-container.tsx ---
+
+import { createClient } from "@/utils/supabase/server";
+import { EventsClient } from "@/app/events/events-client";
+import { PaginationControls } from "@/components/ui/pagination-controls";
+import { getUserContext } from "@/lib/fetchers";
+import { hasRole } from "@/lib/permissions";
+import { ATTENDANCE_STATUS } from "@/lib/constants";
+import { EventWithTeam, EventWithMyAttendance } from "@/types/app";
+
+type Props = {
+    page: number;
+    per_page: number;
+};
+
+export async function EventsListContainer({ page, per_page }: Props) {
+    const supabase = await createClient();
+    const ctx = await getUserContext();
+
+    if (!ctx) return null;
+    const { allTeamIds, manageableTeamIds, roleMap, familyMembers } = ctx;
+
+    let events: EventWithMyAttendance[] = [];
+    let calendarEvents: Partial<EventWithTeam>[] = [];
+    let totalCount = 0;
+    let myTeams: { id: string; name: string }[] = [];
+
+    if (allTeamIds.length > 0) {
+        // チーム一覧取得
+        const { data: teamsData } = await supabase
+            .from("teams")
+            .select("id, name")
+            .in("id", allTeamIds)
+            .order("name");
+        myTeams = teamsData || [];
+
+        const start = (page - 1) * per_page;
+        const end = start + per_page - 1;
+        const todayStart = new Date();
+        todayStart.setHours(0, 0, 0, 0);
+
+        // 1. リスト表示用データ取得
+        const listQuery = supabase
+            .from("events")
+            .select("*, teams(name, logo_url), attendances(status, member_id)", { count: "exact" })
+            .in("team_id", allTeamIds)
+            .gte("start_at", todayStart.toISOString())
+            .order("start_at", { ascending: true })
+            .range(start, end);
+
+        // 2. カレンダーマーカー用データ取得
+        const oneYearLater = new Date();
+        oneYearLater.setFullYear(oneYearLater.getFullYear() + 1);
+        const oneYearAgo = new Date();
+        oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
+
+        const calendarQuery = supabase
+            .from("events")
+            .select("id, start_at, team_id, scheduled_at, target_grad_years, target_group_ids")
+            .in("team_id", allTeamIds)
+            .gte("start_at", oneYearAgo.toISOString())
+            .lte("start_at", oneYearLater.toISOString());
+
+        const [listRes, calendarRes] = await Promise.all([listQuery, calendarQuery]);
+
+        const rawEvents = listRes.data || [];
+        const rawCalendarEvents = calendarRes.data || [];
+        totalCount = listRes.count || 0;
+        const now = new Date();
+
+        // フィルタリングロジック
+        const isVisibleEvent = (event: any) => {
+            if (manageableTeamIds.has(event.team_id)) return true;
+            if (event.scheduled_at && new Date(event.scheduled_at) > now) return false;
+
+            const role = roleMap.get(event.team_id);
+            if (role && hasRole(role, 'coach')) return true;
+
+            const hasGradTarget = event.target_grad_years && event.target_grad_years.length > 0;
+            const hasGroupTarget = event.target_group_ids && event.target_group_ids.length > 0;
+            if (!hasGradTarget && !hasGroupTarget) return true;
+
+            const myChildren = familyMembers.filter(m => m.team_id === event.team_id);
+            return myChildren.some(child => {
+                const isGradMatch = hasGradTarget && event.target_grad_years.includes(child.graduation_year || 0);
+                const isGroupMatch = hasGroupTarget && child.group_members?.some((gm: any) => event.target_group_ids.includes(gm.group_id));
+                return isGradMatch || isGroupMatch;
+            });
+        };
+
+        // データ整形
+        events = rawEvents.map((e: any) => {
+            const teamData = Array.isArray(e.teams) ? e.teams[0] : e.teams;
+            const targetChildren = familyMembers.filter(m => m.team_id === e.team_id);
+
+            const required = targetChildren.length;
+            let completed = 0;
+            if (required > 0) {
+                const childIds = new Set(targetChildren.map(c => c.id));
+                const myResponses = e.attendances.filter((a: any) =>
+                    childIds.has(a.member_id) && a.status !== ATTENDANCE_STATUS.UNDECIDED
+                );
+                completed = myResponses.length;
+            }
+
+            return {
+                ...e,
+                teams: teamData ? { name: teamData.name, logo_url: teamData.logo_url } : null,
+                attendances: e.attendances || [],
+                myAttendance: { required, completed }
+            } as EventWithMyAttendance;
+        }).filter(isVisibleEvent);
+
+        calendarEvents = rawCalendarEvents.filter(isVisibleEvent);
+    }
+
+    return (
+        <>
+            <EventsClient
+                events={events}
+                calendarEvents={calendarEvents}
+                teams={myTeams}
+            />
+            <PaginationControls
+                hasNextPage={totalCount > page * per_page}
+                hasPrevPage={page > 1}
+                totalCount={totalCount}
+            />
+        </>
+    );
+}
+
+
+--- START OF FILE src/app/_components/team-event-list.tsx ---
+
+import { createClient } from "@/utils/supabase/server";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { CalendarDays, Clock } from "lucide-react";
+import { formatJst } from "@/lib/date-utils";
+import { Role, hasRole } from "@/lib/permissions";
+import { EventWithTeam } from "@/types/app";
+
+type Props = {
+    teamId: string;
+    teamName: string;
+    logoUrl: string | null;
+    userRole: Role;
+};
+
+export async function TeamEventList({ teamId, teamName, logoUrl, userRole }: Props) {
+    const supabase = await createClient();
+    const now = new Date();
+
+    // 必要なカラムのみ取得
+    const { data: rawEvents } = await supabase
+        .from("events")
+        .select("id, title, start_at, location, scheduled_at, attendances(status)")
+        .eq("team_id", teamId)
+        .gte("start_at", new Date().toISOString())
+        .order("start_at", { ascending: true })
+        .limit(20);
+
+    const events: EventWithTeam[] = (rawEvents || []).map((e: any) => ({
+        ...e,
+        teams: { name: teamName, logo_url: logoUrl },
+        attendances: e.attendances || []
+    })).filter((e) => {
+        if (hasRole(userRole, 'manager')) return true;
+        if (!e.scheduled_at) return true;
+        return new Date(e.scheduled_at) <= now;
+    }).slice(0, 10);
+
+    return (
+        <Card className="lg:col-span-2 border-0 shadow-soft rounded-3xl overflow-hidden bg-white">
+            <CardHeader className="border-b bg-slate-50/50 px-5 py-4">
+                <CardTitle className="text-lg font-bold flex items-center gap-2">
+                    <CalendarDays className="h-5 w-5 text-primary" /> Upcoming Events
+                </CardTitle>
+            </CardHeader>
+            <CardContent className="p-4 md:p-6">
+                {events.length > 0 ? (
+                    <div className="space-y-4">
+                        {events.map((event) => (
+                            <div key={event.id} className="flex gap-4 p-4 border rounded-2xl bg-white hover:border-primary/30 transition-all shadow-sm">
+                                <div className="w-14 h-14 bg-primary-light rounded-xl flex flex-col items-center justify-center text-primary flex-shrink-0 border border-blue-100">
+                                    <span className="text-sm font-bold leading-none">{formatJst(event.start_at, "M/d")}</span>
+                                    <span className="text-[10px] font-bold opacity-70">{formatJst(event.start_at, "E")}</span>
+                                </div>
+                                <div className="flex-1 min-w-0 flex flex-col justify-center">
+                                    <div className="flex items-center gap-2 mb-1">
+                                        <h3 className="font-bold text-slate-800 truncate">{event.title}</h3>
+                                        {event.scheduled_at && new Date(event.scheduled_at) > now && (
+                                            <Badge variant="outline" className="text-[8px] h-4 bg-orange-50 text-orange-600 border-orange-200">予約済</Badge>
+                                        )}
+                                    </div>
+                                    <div className="text-xs text-slate-400 flex items-center gap-2">
+                                        <span className="flex items-center gap-1 font-bold text-slate-500">
+                                            <Clock size={12} />{formatJst(event.start_at, "HH:mm")}
+                                        </span>
+                                        {event.location && <span className="truncate">📍 {event.location}</span>}
+                                    </div>
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                ) : (
+                    <div className="p-20 text-center text-slate-400 font-bold border-2 border-dashed rounded-[2rem]">
+                        予定はありません
+                    </div>
+                )}
+            </CardContent>
+        </Card>
+    );
+}
+
+
+--- START OF FILE src/app/_components/team-member-list.tsx ---
+
+import { createClient } from "@/utils/supabase/server";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
+import { Users as UsersIcon } from "lucide-react";
+import { AddMemberDialog } from "@/components/add-member-dialog";
+import { getGradeLabel, GradeConfig } from "@/lib/grade-logic";
+import { TEAM_CATEGORY } from "@/lib/constants";
+import { Role, hasRole } from "@/lib/permissions";
+
+type Props = {
+    teamId: string;
+    teamCategory: "school" | "general";
+    gradeConfig: GradeConfig[];
+    fMonth: number;
+    fDay: number;
+    userRole: Role;
+};
+
+export async function TeamMemberList({ teamId, teamCategory, gradeConfig, fMonth, fDay, userRole }: Props) {
+    const supabase = await createClient();
+
+    // 必要なカラムのみ取得
+    const { data: members } = await supabase
+        .from("members")
+        .select("id, name, avatar_url, graduation_year, family_id, claim_code")
+        .eq("team_id", teamId)
+        .eq("status", "active")
+        .order("graduation_year", { ascending: true })
+        .order("name", { ascending: true });
+
+    const memberList = members || [];
+
+    return (
+        <Card className="lg:col-span-1 border-0 shadow-soft rounded-3xl overflow-hidden bg-white h-fit">
+            <CardHeader className="flex flex-row items-center justify-between border-b bg-slate-50/50 px-5 py-4">
+                <CardTitle className="text-lg font-bold flex items-center gap-2">
+                    <UsersIcon className="h-5 w-5 text-primary" /> Members
+                </CardTitle>
+                {hasRole(userRole, 'admin') && <AddMemberDialog teamId={teamId} category={teamCategory} />}
+            </CardHeader>
+            <CardContent className="p-0 max-h-[500px] overflow-y-auto">
+                {memberList.length > 0 ? (
+                    <ul className="divide-y">
+                        {memberList.map((member) => (
+                            <li key={member.id} className="p-4 flex justify-between items-center hover:bg-slate-50 transition-colors">
+                                <div className="flex items-center gap-3">
+                                    <Avatar className="h-10 w-10 border shadow-sm">
+                                        <AvatarImage src={member.avatar_url || ""} />
+                                        <AvatarFallback className="text-xs bg-primary/5 text-primary font-bold">{member.name[0]}</AvatarFallback>
+                                    </Avatar>
+                                    <div className="min-w-0">
+                                        <div className="font-bold text-sm text-slate-800 truncate">{member.name}</div>
+                                        <div className="text-[10px] text-slate-400 font-medium">
+                                            {teamCategory === TEAM_CATEGORY.SCHOOL
+                                                ? getGradeLabel(member.graduation_year, gradeConfig, fMonth, fDay)
+                                                : "一般"}
+                                        </div>
+                                    </div>
+                                </div>
+                                {!member.family_id && (
+                                    <Badge variant="outline" className="text-[10px] font-mono text-primary border-primary/20 bg-primary/5">
+                                        {member.claim_code}
+                                    </Badge>
+                                )}
+                            </li>
+                        ))}
+                    </ul>
+                ) : (
+                    <div className="p-10 text-center text-slate-400 text-sm">メンバーはいません。</div>
+                )}
+            </CardContent>
+        </Card>
+    );
+}
+
+
 --- START OF FILE src/app/api/calendar/[token]/route.ts ---
 
 import { createClient } from "@supabase/supabase-js";
@@ -4680,12 +5466,13 @@ export function AttendanceSummary({ eventId, totalMembers, attendances, userRole
 
 "use client";
 
-import { useOptimistic, startTransition } from "react";
+import { useState, useOptimistic, startTransition } from "react";
 import { toggleVerification } from "@/actions/event-actions";
 import { Button } from "@/components/ui/button";
 import { Check } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import { useRouter } from "next/navigation"; // 追加
 
 type Props = {
     attendanceId: string;
@@ -4694,23 +5481,44 @@ type Props = {
 };
 
 export function CoachCheckButton({ attendanceId, initialVerified, disabled }: Props) {
+    const router = useRouter(); // 追加
+
+    // サーバー更新待ちの間の状態を保持するローカルState
+    const [currentVerified, setCurrentVerified] = useState(initialVerified);
+
     const [optimisticVerified, setOptimisticVerified] = useOptimistic(
-        initialVerified,
+        currentVerified,
         (state, newState: boolean) => newState
     );
 
     const handleClick = async () => {
         if (disabled) return;
+
         const newState = !optimisticVerified;
 
+        // 1. 即座にUI更新
         startTransition(() => {
             setOptimisticVerified(newState);
         });
 
         try {
+            // 2. Server Action
+            // 引数は現在の逆（=newState）ではなく、トグル処理なので現状の値を渡して判定させる、
+            // もしくは toggleVerification の引数を「新しい状態」を受け取るようにするのが確実ですが、
+            // 既存の toggleVerification は (id, currentStatus) を受け取って反転させるロジックのようです。
+            // ここでは Action の仕様に合わせて「変更前の状態(optimisticVerified)」を渡します。
+            // ※Action側で !currentStatus しているので、これでOKです。
             await toggleVerification(attendanceId, optimisticVerified);
+
+            // 3. 成功したらローカルStateを更新
+            setCurrentVerified(newState);
+
+            // 4. データ整合性のためにリフレッシュ
+            router.refresh();
         } catch (e) {
+            console.error(e);
             toast.error("確認状態の更新に失敗しました");
+            router.refresh(); // 失敗時は元に戻す
         }
     };
 
@@ -5555,7 +6363,7 @@ export function EventDetailView({ event, open, onOpenChange }: Props) {
 
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { Calendar } from "@/components/ui/calendar";
 import { Badge } from "@/components/ui/badge";
@@ -5566,14 +6374,7 @@ import { CalendarDays, List, MapPin, Clock, CheckCircle2, AlertCircle } from "lu
 import { formatJst, isSameDayJst, toJstDate } from "@/lib/date-utils";
 import { ja } from "date-fns/locale";
 import { format as fnsFormat } from "date-fns";
-import { EventWithTeam } from "@/types/app";
-
-export type EventWithMyAttendance = EventWithTeam & {
-    myAttendance?: {
-        required: number;
-        completed: number;
-    };
-};
+import { EventWithTeam, EventWithMyAttendance } from "@/types/app";
 
 type Props = {
     events: EventWithMyAttendance[];
@@ -5587,17 +6388,62 @@ export function EventsClient({ events, calendarEvents = [], teams, isTeamContext
     const [viewMode, setViewMode] = useState<"list" | "calendar">("list");
     const [selectedDate, setSelectedDate] = useState<Date | undefined>(new Date());
 
-    const filteredEvents = events.filter(e => filterTeamId === "all" || e.team_id === filterTeamId);
+    // --- Optimistic UI Implementation ---
+    const [optimisticEvents, setOptimisticEvents] = useState<EventWithMyAttendance[]>([]);
 
-    const eventDays = (calendarEvents.length > 0 ? calendarEvents : events)
+    useEffect(() => {
+        // イベント追加リスナー
+        const handleAdd = (e: CustomEvent<EventWithMyAttendance>) => {
+            setOptimisticEvents((prev) => [e.detail, ...prev]);
+        };
+
+        // イベント削除（ロールバック）リスナー
+        const handleRemove = (e: CustomEvent<string>) => {
+            setOptimisticEvents((prev) => prev.filter(item => item.id !== e.detail));
+        };
+
+        window.addEventListener('OPTIMISTIC_EVENT_ADD' as any, handleAdd);
+        window.addEventListener('OPTIMISTIC_EVENT_REMOVE' as any, handleRemove);
+
+        return () => {
+            window.removeEventListener('OPTIMISTIC_EVENT_ADD' as any, handleAdd);
+            window.removeEventListener('OPTIMISTIC_EVENT_REMOVE' as any, handleRemove);
+        };
+    }, []);
+
+    // サーバーデータが更新されたら、重複するOptimisticデータを削除（または全クリア）
+    useEffect(() => {
+        // シンプルに、サーバーから新しいpropsが来たらOptimisticStateをリセットするのが安全
+        // ただし、連続作成などで消えてほしくない場合もあるため、ID重複チェックを行うのがベスト
+        setOptimisticEvents((prev) => {
+            if (prev.length === 0) return prev;
+            // サーバーのリストに含まれていないものだけ残す (基本的には router.refresh で全クリアで良い)
+            // ここでは簡易的に空にする
+            return [];
+        });
+    }, [events]);
+
+    // マージされたリスト
+    const mergedEvents = useMemo(() => {
+        // 重複排除（万が一IDが被った場合、Optimisticを優先して上書き表示させるとUXが良いが、
+        // 今回はOptimisticのIDは `temp-` なので被らない）
+        return [...optimisticEvents, ...events];
+    }, [events, optimisticEvents]);
+    // ------------------------------------
+
+    const filteredEvents = mergedEvents.filter(e => filterTeamId === "all" || e.team_id === filterTeamId);
+
+    const eventDays = (calendarEvents.length > 0 ? calendarEvents : mergedEvents)
         .filter(e => e.start_at && (filterTeamId === "all" || e.team_id === filterTeamId))
         .map(e => toJstDate(e.start_at!));
 
     const selectedDayEvents = filteredEvents.filter(e => isSameDayJst(e.start_at, selectedDate));
 
     const EventCard = ({ event }: { event: EventWithMyAttendance }) => {
+        const isOptimistic = event.id.startsWith("temp-");
+
         let statusBadge = null;
-        if (event.myAttendance && event.myAttendance.required > 0) {
+        if (!isOptimistic && event.myAttendance && event.myAttendance.required > 0) {
             const { required, completed } = event.myAttendance;
             if (completed >= required) {
                 statusBadge = (
@@ -5617,8 +6463,11 @@ export function EventsClient({ events, calendarEvents = [], teams, isTeamContext
         }
 
         return (
-            <Link href={`/events/${event.id}`} className="block w-full">
-                <Card className="hover:shadow-md transition active:scale-[0.99] border-slate-100 rounded-xl overflow-hidden">
+            <Link
+                href={isOptimistic ? "#" : `/events/${event.id}`}
+                className={`block w-full ${isOptimistic ? "pointer-events-none" : ""}`}
+            >
+                <Card className={`hover:shadow-md transition active:scale-[0.99] border-slate-100 rounded-xl overflow-hidden ${isOptimistic ? "opacity-70 bg-slate-50 border-dashed" : ""}`}>
                     <CardContent className="p-4 flex gap-4 items-center">
                         <div className="flex-shrink-0 flex flex-col items-center justify-center bg-primary-light rounded-lg w-14 h-14 text-primary border border-blue-100">
                             <span className="text-sm font-bold">{formatJst(event.start_at, "M/d")}</span>
@@ -5626,7 +6475,10 @@ export function EventsClient({ events, calendarEvents = [], teams, isTeamContext
                         </div>
                         <div className="flex-1 min-w-0">
                             <div className="flex justify-between items-start mb-1">
-                                <h3 className="font-bold text-base text-slate-800 truncate">{event.title}</h3>
+                                <h3 className="font-bold text-base text-slate-800 truncate">
+                                    {event.title}
+                                    {isOptimistic && <span className="text-[10px] text-slate-400 font-normal ml-2">(作成中...)</span>}
+                                </h3>
                                 <div className="flex items-center gap-2 ml-2 flex-shrink-0">
                                     {statusBadge}
                                     {!isTeamContext && event.teams && (
@@ -5647,7 +6499,6 @@ export function EventsClient({ events, calendarEvents = [], teams, isTeamContext
 
     return (
         <div className="space-y-6 pb-20">
-            {/* ★修正: flex-wrapを追加し、レスポンシブに対応 */}
             <div className="flex flex-wrap justify-between items-center gap-4 bg-white p-4 rounded-2xl border shadow-soft sticky top-0 z-10">
                 {!isTeamContext && (
                     <Select value={filterTeamId} onValueChange={setFilterTeamId}>
@@ -5655,7 +6506,6 @@ export function EventsClient({ events, calendarEvents = [], teams, isTeamContext
                         <SelectContent><SelectItem value="all">全てのチーム</SelectItem>{teams.map(t => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}</SelectContent>
                     </Select>
                 )}
-                {/* チームコンテキストの場合はスペーサーとして機能させるか、左寄せにする */}
                 {isTeamContext && <div />}
 
                 <Tabs value={viewMode} onValueChange={(v) => setViewMode(v as "list" | "calendar")} className="w-full sm:w-auto">
@@ -5890,6 +6740,7 @@ import { CheckCircle2, XCircle, Clock, LogOut } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { ATTENDANCE_STATUS } from "@/lib/constants";
+import { useRouter } from "next/navigation";
 
 type Props = {
     eventId: string;
@@ -5899,16 +6750,20 @@ type Props = {
 };
 
 export function AttendanceToggle({ eventId, memberId, initialStatus, initialNote }: Props) {
+    const router = useRouter();
     const [note, setNote] = useState(initialNote || "");
 
-    // Optimistic UI State
+    // サーバーのデータ更新を待たずにUIを維持するためのローカルState
+    const [currentStatus, setCurrentStatus] = useState(initialStatus);
+
+    // Optimistic UI State (currentStatusをベースにする)
     const [optimisticStatus, setOptimisticStatus] = useOptimistic(
-        initialStatus,
+        currentStatus,
         (state, newStatus: string) => newStatus
     );
 
     async function handleValueChange(value: string) {
-        // ★修正: valueが空文字(選択解除)の場合は未回答(UNDECIDED)として扱う
+        // valueが空文字(選択解除)の場合は未回答(UNDECIDED)として扱う
         const nextStatus = value || ATTENDANCE_STATUS.UNDECIDED;
 
         if (nextStatus === optimisticStatus) return;
@@ -5921,19 +6776,30 @@ export function AttendanceToggle({ eventId, memberId, initialStatus, initialNote
         try {
             // 2. サーバーアクション実行
             await updateAttendance(eventId, memberId, nextStatus, note);
-            // 成功時は何もしない（サーバーの状態と一致するため）
+
+            // 3. 成功したらローカルStateを更新して、Refresh待ちの間のチラつきを防ぐ
+            setCurrentStatus(nextStatus);
+
+            // 4. 念のためサーバーデータを再取得
+            router.refresh();
         } catch (error: any) {
-            // 3. 失敗時
+            // 失敗時は自動的にOptimisticStateがロールバックされるが、
+            // currentStatusは変更していないので元の状態に戻る
             console.error("Attendance update failed:", error);
             toast.error(error.message || "更新に失敗しました");
+
+            // エラー時は強制的に元の状態に戻すためにRefresh
+            router.refresh();
         }
     }
 
     async function handleNoteBlur() {
         if (note === initialNote) return;
         try {
+            // 備考の更新時はステータスは現在のものを使用
             await updateAttendance(eventId, memberId, optimisticStatus, note);
             toast.success("備考を保存しました");
+            router.refresh();
         } catch (error: any) {
             toast.error(error.message || "保存に失敗しました");
         }
@@ -6384,7 +7250,7 @@ export function DeleteAccountSection() {
 
 "use client";
 
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { updateFamilyNameAction } from "@/actions/family-actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -6393,6 +7259,7 @@ import { CardContent, CardFooter } from "@/components/ui/card";
 import { FormError } from "@/components/ui/form-error";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { Loader2 } from "lucide-react";
 
 type Props = {
     familyId: string;
@@ -6401,16 +7268,30 @@ type Props = {
 
 export function FamilyNameForm({ familyId, initialName }: Props) {
     const [errors, setErrors] = useState<Record<string, string[]>>({});
+    const [isSubmitting, setIsSubmitting] = useState(false);
+
+    // Optimistic UIは使いませんが、UX向上のためローディング制御とトーストを調整します
+    // ※フォーム送信時に即座に「保存しました」と出すのは、入力バリデーションがあるため少し危険です。
+    // 代わりに、保存ボタンを押した後のフィードバックを高速化します。
 
     const handleSubmit = async (formData: FormData) => {
+        setIsSubmitting(true);
         setErrors({});
-        const res = await updateFamilyNameAction(formData);
 
-        if (res.error || res.fieldErrors) {
-            if (res.fieldErrors) setErrors(res.fieldErrors);
-            if (res.error) toast.error(res.error);
-        } else {
-            toast.success("家族名を更新しました");
+        try {
+            const res = await updateFamilyNameAction(formData);
+
+            if (res.error || res.fieldErrors) {
+                if (res.fieldErrors) setErrors(res.fieldErrors);
+                if (res.error) toast.error(res.error);
+            } else {
+                toast.success("家族名を更新しました");
+                // 入力欄の値はそのまま維持
+            }
+        } catch {
+            toast.error("更新に失敗しました");
+        } finally {
+            setIsSubmitting(false);
         }
     };
 
@@ -6425,12 +7306,16 @@ export function FamilyNameForm({ familyId, initialName }: Props) {
                         defaultValue={initialName}
                         placeholder="例: 佐藤家"
                         className={cn("rounded-xl h-11", errors.name && "border-red-300")}
+                        disabled={isSubmitting}
                     />
                     <FormError messages={errors.name} />
                 </div>
             </CardContent>
             <CardFooter className="bg-slate-50/50 rounded-b-2xl p-4 flex justify-end">
-                <Button type="submit" className="bg-primary hover:bg-primary/90 font-bold rounded-xl px-6">保存する</Button>
+                <Button type="submit" disabled={isSubmitting} className="bg-primary hover:bg-primary/90 font-bold rounded-xl px-6">
+                    {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                    保存する
+                </Button>
             </CardFooter>
         </form>
     );
@@ -7372,6 +8257,7 @@ type UserProfile = {
     name: string | null;
     avatar_url: string | null;
     email: string | null;
+    readAt?: string | null; // マッピング用に追加
 };
 
 type ReadRecord = {
@@ -7390,54 +8276,28 @@ const COLORS = {
     unread: "#cbd5e1", // slate-300
 };
 
-export function ReadStats({ targetUsers, readRecords, teamId }: Props) {
-    const [activeTab, setActiveTab] = useState("chart");
-
-    // 集計ロジック
-    const { readUserIds, readUsers, unreadUsers, stats } = (() => {
-        const readSet = new Set(readRecords.map(r => r.user_id));
-        const readMap = new Map(readRecords.map(r => [r.user_id, r.read_at]));
-
-        const read = targetUsers
-            .filter(u => readSet.has(u.id))
-            .map(u => ({ ...u, readAt: readMap.get(u.id) }));
-
-        const unread = targetUsers.filter(u => !readSet.has(u.id));
-
-        return {
-            readUserIds: readSet,
-            readUsers: read,
-            unreadUsers: unread,
-            stats: [
-                { name: "既読", value: read.length, color: COLORS.read },
-                { name: "未読", value: unread.length, color: COLORS.unread },
-            ]
-        };
-    })();
-
-    const readRate = targetUsers.length > 0
-        ? Math.round((readUsers.length / targetUsers.length) * 100)
-        : 0;
-
-    const UserList = ({ users, isRead }: { users: typeof readUsers | typeof unreadUsers, isRead: boolean }) => (
+// コンポーネントを外に出して定義
+function UserList({ users, isRead, teamId }: { users: UserProfile[], isRead: boolean, teamId: string }) {
+    return (
         <div className="space-y-2 max-h-[400px] overflow-y-auto pr-2">
             {users.length > 0 ? (
                 users.map((u) => (
                     <div key={u.id} className="flex items-center justify-between p-3 bg-white rounded-xl border border-slate-100 shadow-sm">
                         <div className="flex items-center gap-3">
                             <MemberDetailModal teamId={teamId} targetId={u.id} type="user">
-                                <Avatar className="h-8 w-8 border border-slate-100 cursor-pointer hover:opacity-80">
-                                    <AvatarImage src={u.avatar_url || ""} />
-                                    <AvatarFallback className="bg-slate-100 text-slate-500 text-xs font-bold">
-                                        {u.name?.[0] || "?"}
-                                    </AvatarFallback>
-                                </Avatar>
+                                <div className="cursor-pointer hover:opacity-80">
+                                    <Avatar className="h-8 w-8 border border-slate-100">
+                                        <AvatarImage src={u.avatar_url || ""} />
+                                        <AvatarFallback className="bg-slate-100 text-slate-500 text-xs font-bold">
+                                            {u.name?.[0] || "?"}
+                                        </AvatarFallback>
+                                    </Avatar>
+                                </div>
                             </MemberDetailModal>
                             <div>
                                 <MemberDetailModal teamId={teamId} targetId={u.id} type="user">
                                     <div className="font-bold text-sm text-slate-700 cursor-pointer hover:underline decoration-slate-300 underline-offset-2">{u.name || "名称未設定"}</div>
                                 </MemberDetailModal>
-                                {/* メールアドレス表示を削除 */}
                             </div>
                         </div>
                         {isRead ? (
@@ -7446,7 +8306,6 @@ export function ReadStats({ targetUsers, readRecords, teamId }: Props) {
                                     <CheckCircle2 className="h-3 w-3" /> 既読
                                 </Badge>
                                 <div className="text-[10px] text-slate-400 font-mono">
-                                    {/* @ts-ignore readAtはreadUsersにのみ存在 */}
                                     {u.readAt ? format(new Date(u.readAt), "M/d HH:mm") : ""}
                                 </div>
                             </div>
@@ -7462,6 +8321,35 @@ export function ReadStats({ targetUsers, readRecords, teamId }: Props) {
             )}
         </div>
     );
+}
+
+export function ReadStats({ targetUsers, readRecords, teamId }: Props) {
+    const [activeTab, setActiveTab] = useState("chart");
+
+    // 集計ロジック
+    const { readUsers, unreadUsers, stats } = (() => {
+        const readSet = new Set(readRecords.map(r => r.user_id));
+        const readMap = new Map(readRecords.map(r => [r.user_id, r.read_at]));
+
+        const read = targetUsers
+            .filter(u => readSet.has(u.id))
+            .map(u => ({ ...u, readAt: readMap.get(u.id) }));
+
+        const unread = targetUsers.filter(u => !readSet.has(u.id));
+
+        return {
+            readUsers: read,
+            unreadUsers: unread,
+            stats: [
+                { name: "既読", value: read.length, color: COLORS.read },
+                { name: "未読", value: unread.length, color: COLORS.unread },
+            ]
+        };
+    })();
+
+    const readRate = targetUsers.length > 0
+        ? Math.round((readUsers.length / targetUsers.length) * 100)
+        : 0;
 
     return (
         <div className="space-y-6">
@@ -7524,22 +8412,22 @@ export function ReadStats({ targetUsers, readRecords, teamId }: Props) {
                                     {unreadUsers.length > 0 && (
                                         <div>
                                             <h4 className="text-xs font-bold text-red-500 mb-2 px-1">未読のメンバー</h4>
-                                            <UserList users={unreadUsers} isRead={false} />
+                                            <UserList users={unreadUsers} isRead={false} teamId={teamId} />
                                         </div>
                                     )}
                                     {readUsers.length > 0 && (
                                         <div>
                                             <h4 className="text-xs font-bold text-green-600 mb-2 px-1 mt-4">既読のメンバー</h4>
-                                            <UserList users={readUsers} isRead={true} />
+                                            <UserList users={readUsers} isRead={true} teamId={teamId} />
                                         </div>
                                     )}
                                 </div>
                             </TabsContent>
                             <TabsContent value="read" className="mt-0">
-                                <UserList users={readUsers} isRead={true} />
+                                <UserList users={readUsers} isRead={true} teamId={teamId} />
                             </TabsContent>
                             <TabsContent value="unread" className="mt-0">
-                                <UserList users={unreadUsers} isRead={false} />
+                                <UserList users={unreadUsers} isRead={false} teamId={teamId} />
                             </TabsContent>
                         </Tabs>
                     </CardContent>
@@ -7554,7 +8442,7 @@ export function ReadStats({ targetUsers, readRecords, teamId }: Props) {
 
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { format, isSameDay, parseISO } from "date-fns";
 import { ja } from "date-fns/locale";
 import { Calendar } from "@/components/ui/calendar";
@@ -7575,7 +8463,41 @@ export function InformationClient({ announcements, teams, currentUserId }: Props
   const [viewMode, setViewMode] = useState<"list" | "calendar">("list");
   const [selectedDate, setSelectedDate] = useState<Date | undefined>(new Date());
 
-  const filteredList = announcements.filter((info) => {
+  // --- Optimistic UI ---
+  const [optimisticList, setOptimisticList] = useState<AnnouncementWithTeam[]>([]);
+
+  useEffect(() => {
+    // リスナー登録
+    const handleAdd = (e: CustomEvent<AnnouncementWithTeam>) => {
+      setOptimisticList((prev) => [e.detail, ...prev]);
+    };
+    const handleRemove = (e: CustomEvent<string>) => {
+      setOptimisticList((prev) => prev.filter(item => item.id !== e.detail));
+    };
+
+    window.addEventListener('OPTIMISTIC_INFO_ADD' as any, handleAdd);
+    window.addEventListener('OPTIMISTIC_INFO_REMOVE' as any, handleRemove);
+
+    return () => {
+      window.removeEventListener('OPTIMISTIC_INFO_ADD' as any, handleAdd);
+      window.removeEventListener('OPTIMISTIC_INFO_REMOVE' as any, handleRemove);
+    };
+  }, []);
+
+  useEffect(() => {
+    // データ更新時にリセット
+    setOptimisticList((prev) => {
+      if (prev.length === 0) return prev;
+      return [];
+    });
+  }, [announcements]);
+
+  const mergedList = useMemo(() => {
+    return [...optimisticList, ...announcements];
+  }, [announcements, optimisticList]);
+  // --------------------
+
+  const filteredList = mergedList.filter((info) => {
     if (filterTeamId === "all") return true;
     return info.team_id === filterTeamId;
   });
@@ -7619,7 +8541,9 @@ export function InformationClient({ announcements, teams, currentUserId }: Props
         <div className="space-y-4">
           {filteredList.length > 0 ? (
             filteredList.map((info) => (
-              <AnnouncementCard key={info.id} announcement={info} currentUserId={currentUserId} />
+              <div key={info.id} className={info.id.startsWith("temp-") ? "opacity-70 pointer-events-none" : ""}>
+                <AnnouncementCard announcement={info} currentUserId={currentUserId} />
+              </div>
             ))
           ) : (
             <div className="p-10 text-center bg-white rounded-2xl border-2 border-dashed border-slate-200 text-slate-400">
@@ -7648,7 +8572,9 @@ export function InformationClient({ announcements, teams, currentUserId }: Props
             {selectedDayList.length > 0 ? (
               <div className="space-y-4">
                 {selectedDayList.map((info) => (
-                  <AnnouncementCard key={info.id} announcement={info} currentUserId={currentUserId} />
+                  <div key={info.id} className={info.id.startsWith("temp-") ? "opacity-70 pointer-events-none" : ""}>
+                    <AnnouncementCard announcement={info} currentUserId={currentUserId} />
+                  </div>
                 ))}
               </div>
             ) : (
@@ -7666,11 +8592,10 @@ export function InformationClient({ announcements, teams, currentUserId }: Props
 
 import { createClient } from "@/utils/supabase/server";
 import { redirect } from "next/navigation";
-import { InformationClient } from "./information-client";
-import { PaginationControls } from "@/components/ui/pagination-controls";
-import { AnnouncementWithTeam } from "@/types/app";
-import { hasRole, Role } from "@/lib/permissions";
-import { ROLES } from "@/lib/constants";
+import { Suspense } from "react";
+import { DashboardListSkeleton } from "@/components/skeletons";
+// 統一したフォルダからインポート
+import { AnnouncementsListContainer } from "@/app/_components/announcements-list-container";
 
 export default async function InformationListPage({
     searchParams,
@@ -7685,115 +8610,6 @@ export default async function InformationListPage({
     const page = typeof params.page === "string" ? Number(params.page) : 1;
     const per_page = typeof params.per_page === "string" ? Number(params.per_page) : 10;
 
-    const { data: adminRoles } = await supabase.from("team_admins").select("team_id, role").eq("user_id", user.id);
-    const { data: familyUser } = await supabase.from("family_users").select("family_id").eq("user_id", user.id).single();
-    const { data: ownedTeams } = await supabase.from("teams").select("id").eq("owner_id", user.id);
-
-    // ★修正: 判定用メンバー情報の取得 (学年とグループ情報を含める)
-    let familyMembers: any[] = [];
-    let familyTeamIds: string[] = [];
-    if (familyUser) {
-        const { data } = await supabase.from("members")
-            .select("id, team_id, graduation_year, group_members(group_id)")
-            .eq("family_id", familyUser.family_id);
-        familyMembers = data || [];
-        familyTeamIds = familyMembers.map((m) => m.team_id);
-    }
-
-    const allTeamIds = Array.from(new Set([
-        ...(adminRoles?.map((r) => r.team_id) || []),
-        ...familyTeamIds,
-        ...(ownedTeams?.map((t) => t.id) || [])
-    ]));
-
-    // 権限マップ作成
-    const roleMap = new Map<string, Role>();
-    ownedTeams?.forEach(t => roleMap.set(t.id, ROLES.OWNER));
-    adminRoles?.forEach(a => roleMap.set(a.team_id, a.role as Role));
-
-    // 管理者権限(Manager以上)を持つチームID
-    const manageableTeamIds = new Set(
-        Array.from(roleMap.entries())
-            .filter(([_, role]) => hasRole(role, 'manager'))
-            .map(([id]) => id)
-    );
-
-    let announcements: AnnouncementWithTeam[] = [];
-    let totalCount = 0;
-    let myTeams: { id: string; name: string }[] = [];
-
-    if (allTeamIds.length > 0) {
-        const { data: teamsData } = await supabase
-            .from("teams")
-            .select("id, name")
-            .in("id", allTeamIds)
-            .order("name");
-        myTeams = teamsData || [];
-
-        const start = (page - 1) * per_page;
-        const end = start + per_page - 1;
-
-        let query = supabase
-            .from("announcements")
-            .select("*, teams(name, logo_url), announcement_reads(user_id)", { count: "exact" })
-            .in("team_id", allTeamIds)
-            .order("created_at", { ascending: false })
-            .range(start, end);
-
-        const { data, count } = await query;
-        const rawData = data || [];
-        totalCount = count || 0;
-
-        const now = new Date();
-
-        announcements = rawData.map((item: any) => {
-            const teamData = Array.isArray(item.teams) ? item.teams[0] : item.teams;
-            return {
-                ...item,
-                teams: teamData ? { name: teamData.name, logo_url: teamData.logo_url } : null,
-                announcement_reads: item.announcement_reads || []
-            };
-        }).filter(item => {
-            // 1. 管理者権限(Manager以上)があれば予約投稿も含めて表示
-            if (manageableTeamIds.has(item.team_id)) return true;
-
-            // 2. スタッフ権限(Coach)ならターゲットに関わらず表示
-            const role = roleMap.get(item.team_id);
-            if (role && hasRole(role, 'coach')) return true;
-
-            // 3. 予約投稿チェック (一般ユーザーは未来の投稿不可)
-            if (item.scheduled_at && new Date(item.scheduled_at) > now) return false;
-
-            // 4. ★修正: ターゲットチェック
-            const hasGradTarget = item.target_grad_years && item.target_grad_years.length > 0;
-            const hasGroupTarget = item.target_group_ids && item.target_group_ids.length > 0;
-
-            // ターゲット指定がないなら全員対象
-            if (!hasGradTarget && !hasGroupTarget) return true;
-
-            // 自分の子供が対象かチェック
-            const myChildren = familyMembers.filter(m => m.team_id === item.team_id);
-
-            const isTarget = myChildren.some(child => {
-                let isMatch = false;
-                // 学年チェック
-                if (hasGradTarget && item.target_grad_years!.includes(child.graduation_year || 0)) {
-                    isMatch = true;
-                }
-                // グループチェック
-                if (!isMatch && hasGroupTarget && child.group_members) {
-                    const childGroups = child.group_members.map((gm: any) => gm.group_id);
-                    if (childGroups.some((gid: string) => item.target_group_ids!.includes(gid))) {
-                        isMatch = true;
-                    }
-                }
-                return isMatch;
-            });
-
-            return isTarget;
-        });
-    }
-
     return (
         <div className="max-w-4xl mx-auto space-y-6 pb-20 p-4 md:p-8">
             <div className="bg-white p-6 rounded-2xl shadow-soft border-0">
@@ -7801,17 +8617,9 @@ export default async function InformationListPage({
                 <p className="text-slate-500 text-sm mt-1">チームからのお知らせ一覧</p>
             </div>
 
-            <InformationClient
-                announcements={announcements}
-                teams={myTeams}
-                currentUserId={user.id}
-            />
-
-            <PaginationControls
-                hasNextPage={totalCount > page * per_page}
-                hasPrevPage={page > 1}
-                totalCount={totalCount}
-            />
+            <Suspense fallback={<DashboardListSkeleton />}>
+                <AnnouncementsListContainer page={page} per_page={per_page} />
+            </Suspense>
         </div>
     );
 }
@@ -8187,7 +8995,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   const gaId = process.env.NEXT_PUBLIC_GA_ID;
 
   return (
-    <html lang="ja">
+    // ★修正: suppressHydrationWarning を追加
+    <html lang="ja" suppressHydrationWarning>
       <body className={`${inter.variable} ${poppins.variable} ${notoSansJP.variable} font-sans bg-background text-foreground antialiased`}>
         <AppLayout>
           {children}
@@ -9117,19 +9926,12 @@ export default function OnboardingPage() {
 
 import { createClient } from "@/utils/supabase/server";
 import { LandingPage } from "@/components/landing-page";
-import { redirect } from "next/navigation";
-import Link from "next/link";
-import { CalendarDays, Bell, ArrowRight, Clock } from "lucide-react";
-import { Card } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { AnnouncementCard } from "@/components/announcement-card";
-import { AttendanceToggle } from "@/app/family/attendance-toggle";
-import { formatJst } from "@/lib/date-utils";
-import { EventWithTeam, AnnouncementWithTeam } from "@/types/app";
 import { ClaimMemberDialog } from "@/app/family/claim-dialog";
-import { ROLES } from "@/lib/constants";
-import { Role, hasRole } from "@/lib/permissions";
+import { Suspense } from "react";
+// 正しいダッシュボード用コンポーネントをインポート
+import { DashboardEvents } from "@/app/_components/dashboard-events";
+import { DashboardAnnouncements } from "@/app/_components/dashboard-announcements";
+import { DashboardListSkeleton } from "@/components/skeletons";
 
 export default async function Page() {
   const supabase = await createClient();
@@ -9140,115 +9942,6 @@ export default async function Page() {
     return <LandingPage />;
   }
 
-  // --- 以下、ログイン後のダッシュボード表示ロジック ---
-
-  const { data: adminRoles } = await supabase.from("team_admins").select("team_id, role").eq("user_id", user.id);
-  const { data: familyUser } = await supabase.from("family_users").select("family_id").eq("user_id", user.id).single();
-  const { data: ownedTeams } = await supabase.from("teams").select("id").eq("owner_id", user.id);
-
-  let familyMembers: any[] = [];
-  if (familyUser) {
-    const { data } = await supabase.from("members")
-      .select("id, name, team_id, avatar_url, graduation_year, group_members(group_id)")
-      .eq("family_id", familyUser.family_id);
-    familyMembers = data || [];
-  }
-
-  const allTeamIds = Array.from(new Set([
-    ...(adminRoles?.map(r => r.team_id) || []),
-    ...familyMembers.map(m => m.team_id),
-    ...(ownedTeams?.map(t => t.id) || [])
-  ]));
-
-  // チーム未所属の場合はオンボーディングへ
-  if (allTeamIds.length === 0) {
-    redirect("/onboarding");
-  }
-
-  const roleMap = new Map<string, Role>();
-  ownedTeams?.forEach(t => roleMap.set(t.id, ROLES.OWNER));
-  adminRoles?.forEach(a => roleMap.set(a.team_id, a.role as Role));
-
-  const manageableTeamIds = new Set(
-    Array.from(roleMap.entries())
-      .filter(([_, role]) => hasRole(role, 'manager'))
-      .map(([id]) => id)
-  );
-
-  const now = new Date();
-  const todayStart = new Date();
-  todayStart.setHours(0, 0, 0, 0);
-
-  const eventsRes = await supabase
-    .from("events")
-    .select("*, teams(name), attendances(status, note)")
-    .in("team_id", allTeamIds)
-    .gte("start_at", todayStart.toISOString())
-    .order("start_at", { ascending: true })
-    .limit(20);
-
-  const announcementsRes = await supabase
-    .from("announcements")
-    .select("*, teams(name, logo_url), announcement_reads(user_id)")
-    .in("team_id", allTeamIds)
-    .order("created_at", { ascending: false })
-    .limit(20);
-
-  const isTargetContent = (item: { team_id: string, target_grad_years?: number[] | null, target_group_ids?: string[] | null }) => {
-    const role = roleMap.get(item.team_id);
-    if (role && hasRole(role, 'coach')) return true;
-
-    const hasGradTarget = item.target_grad_years && item.target_grad_years.length > 0;
-    const hasGroupTarget = item.target_group_ids && item.target_group_ids.length > 0;
-    if (!hasGradTarget && !hasGroupTarget) return true;
-
-    const myChildrenInTeam = familyMembers.filter(m => m.team_id === item.team_id);
-    if (myChildrenInTeam.length === 0) return false;
-
-    return myChildrenInTeam.some(child => {
-      if (hasGradTarget && child.graduation_year) {
-        if (item.target_grad_years!.includes(child.graduation_year)) return true;
-      }
-      if (hasGroupTarget && child.group_members) {
-        const childGroups = child.group_members.map((gm: any) => gm.group_id);
-        if (childGroups.some((gid: string) => item.target_group_ids!.includes(gid))) return true;
-      }
-      return false;
-    });
-  };
-
-  const events: EventWithTeam[] = (eventsRes.data || [])
-    .map(e => {
-      const team = Array.isArray(e.teams) ? e.teams[0] : e.teams;
-      return {
-        ...e,
-        teams: team ? { name: team.name, logo_url: null } : null,
-        attendances: e.attendances || []
-      };
-    })
-    .filter(e => {
-      if (e.scheduled_at && new Date(e.scheduled_at) > now && !manageableTeamIds.has(e.team_id)) return false;
-      return isTargetContent(e);
-    })
-    .slice(0, 5);
-
-  const announcements: AnnouncementWithTeam[] = (announcementsRes.data || [])
-    .map(a => {
-      const team = Array.isArray(a.teams) ? a.teams[0] : a.teams;
-      return {
-        ...a,
-        teams: team ? { name: team.name, logo_url: team.logo_url } : null,
-        announcement_reads: a.announcement_reads || []
-      };
-    })
-    .filter(a => {
-      const isRead = a.announcement_reads.some(r => r.user_id === user.id);
-      if (isRead) return false;
-      if (a.scheduled_at && new Date(a.scheduled_at) > now && !manageableTeamIds.has(a.team_id)) return false;
-      return isTargetContent(a);
-    })
-    .slice(0, 5);
-
   return (
     <div className="max-w-6xl mx-auto space-y-8 pb-24 p-4 md:p-8">
       <div className="flex justify-between items-center">
@@ -9257,70 +9950,15 @@ export default async function Page() {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-        <section className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xl font-bold flex items-center gap-2"><CalendarDays className="text-primary" /> スケジュール</h2>
-            <Button variant="link" asChild className="text-primary font-bold"><Link href="/events">すべて見る <ArrowRight size={16} /></Link></Button>
-          </div>
-          {events && events.length > 0 ? events.map((event) => {
-            const targetChildren = familyMembers.filter(child => {
-              if (child.team_id !== event.team_id) return false;
-              if ((!event.target_grad_years?.length) && (!event.target_group_ids?.length)) return true;
-              const isGradMatch = event.target_grad_years?.includes(child.graduation_year || 0);
-              const isGroupMatch = child.group_members?.some((gm: any) => event.target_group_ids?.includes(gm.group_id));
-              return isGradMatch || isGroupMatch;
-            });
+        {/* イベント一覧（上位5件） */}
+        <Suspense fallback={<DashboardListSkeleton />}>
+          <DashboardEvents />
+        </Suspense>
 
-            return (
-              <Card key={event.id} className="border-0 shadow-soft rounded-3xl overflow-hidden bg-white">
-                <Link href={`/events/${event.id}`} className="block p-5 hover:bg-slate-50 transition-colors">
-                  <div className="flex gap-4 items-center">
-                    <div className="w-14 h-14 bg-primary-light rounded-2xl flex flex-col items-center justify-center text-primary flex-shrink-0 border border-blue-100">
-                      <span className="text-sm font-bold">{formatJst(event.start_at, "M/d")}</span>
-                      <span className="text-[10px] font-bold opacity-70">{formatJst(event.start_at, "E")}</span>
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between mb-1">
-                        <h3 className="font-bold text-slate-800 truncate">{event.title}</h3>
-                        <Badge variant="outline" className="text-[9px] font-bold">{event.teams?.name}</Badge>
-                      </div>
-                      <div className="text-xs text-slate-400"><Clock size={12} className="inline mr-1" />{formatJst(event.start_at, "HH:mm")}</div>
-                    </div>
-                  </div>
-                </Link>
-                {targetChildren.map((child: any) => {
-                  const att = (event.attendances as any[])?.find((a: any) => a.member_id === child.id);
-                  const status = att?.status || "undecided";
-                  const note = att?.note || "";
-
-                  return (
-                    <div key={child.id} className="bg-slate-50/80 p-4 border-t space-y-2">
-                      <span className="text-xs font-bold text-slate-600">{child.name}の出欠</span>
-                      <AttendanceToggle
-                        eventId={event.id}
-                        memberId={child.id}
-                        initialStatus={status}
-                        initialNote={note}
-                      />
-                    </div>
-                  );
-                })}
-              </Card>
-            )
-          }) : <div className="p-10 bg-white rounded-3xl border-2 border-dashed text-center text-slate-400">予定はありません</div>}
-        </section>
-
-        <section className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xl font-bold flex items-center gap-2"><Bell className="text-orange-500" /> お知らせ</h2>
-            <Button variant="link" asChild className="text-primary font-bold"><Link href="/information">すべて見る <ArrowRight size={16} /></Link></Button>
-          </div>
-          <div className="space-y-3">
-            {announcements?.map((info) => (
-              <AnnouncementCard key={info.id} announcement={info} currentUserId={user.id} />
-            ))}
-          </div>
-        </section>
+        {/* お知らせ一覧（上位5件） */}
+        <Suspense fallback={<DashboardListSkeleton />}>
+          <DashboardAnnouncements />
+        </Suspense>
       </div>
     </div>
   );
@@ -9886,7 +10524,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
 
 "use client";
 
-import { useState } from "react";
+import { useState, useOptimistic, startTransition } from "react";
 import { TeamSummary, updateTeamStatus } from "@/actions/super-admin-actions";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { Switch } from "@/components/ui/switch";
@@ -9898,23 +10536,43 @@ import { Loader2 } from "lucide-react";
 export function AdminTeamRow({ team }: { team: TeamSummary }) {
     const [isLoading, setIsLoading] = useState(false);
 
+    // --- Optimistic UI ---
+    const [optimisticTeam, setOptimisticTeam] = useOptimistic(
+        team,
+        (state, newStatus: Partial<TeamSummary>) => ({ ...state, ...newStatus })
+    );
+
     const handleToggleGas = async (checked: boolean) => {
+        // 1. Optimistic Update
+        startTransition(() => {
+            setOptimisticTeam({ is_gas_enabled: checked });
+        });
+        toast.success(`GAS送信を ${checked ? "有効" : "無効"} にしました`);
+
+        // 2. Server Action
         setIsLoading(true);
         try {
             await updateTeamStatus(team.id, { is_gas_enabled: checked });
-            toast.success(`GAS送信を ${checked ? "有効" : "無効"} にしました`);
         } catch {
             toast.error("更新に失敗しました");
+            // リフレッシュ等は親コンポーネントまたはServer Action内で行われる前提だが
+            // 失敗時は状態が不整合になるためリロードなどを促すか、エラーハンドリングを強化
         } finally {
             setIsLoading(false);
         }
     };
 
     const handleChangePlan = async (plan: string) => {
+        // 1. Optimistic Update
+        startTransition(() => {
+            setOptimisticTeam({ billing_plan: plan });
+        });
+        toast.success(`プランを ${plan} に変更しました`);
+
+        // 2. Server Action
         setIsLoading(true);
         try {
             await updateTeamStatus(team.id, { billing_plan: plan });
-            toast.success(`プランを ${plan} に変更しました`);
         } catch {
             toast.error("更新に失敗しました");
         } finally {
@@ -9925,16 +10583,16 @@ export function AdminTeamRow({ team }: { team: TeamSummary }) {
     return (
         <TableRow>
             <TableCell>
-                <div className="font-bold text-slate-800">{team.name}</div>
-                <div className="text-[10px] text-slate-400 font-mono">{team.id}</div>
+                <div className="font-bold text-slate-800">{optimisticTeam.name}</div>
+                <div className="text-[10px] text-slate-400 font-mono">{optimisticTeam.id}</div>
             </TableCell>
-            <TableCell>{team.owner_name}</TableCell>
-            <TableCell>{team.member_count}名</TableCell>
+            <TableCell>{optimisticTeam.owner_name}</TableCell>
+            <TableCell>{optimisticTeam.member_count}名</TableCell>
             <TableCell className="text-xs text-slate-500">
-                {format(new Date(team.created_at), "yyyy/MM/dd")}
+                {format(new Date(optimisticTeam.created_at), "yyyy/MM/dd")}
             </TableCell>
             <TableCell>
-                <Select defaultValue={team.billing_plan} onValueChange={handleChangePlan} disabled={isLoading}>
+                <Select value={optimisticTeam.billing_plan} onValueChange={handleChangePlan} disabled={isLoading}>
                     <SelectTrigger className="h-8 w-24 text-xs">
                         <SelectValue />
                     </SelectTrigger>
@@ -9948,12 +10606,12 @@ export function AdminTeamRow({ team }: { team: TeamSummary }) {
             <TableCell>
                 <div className="flex items-center gap-2">
                     <Switch
-                        checked={team.is_gas_enabled}
+                        checked={optimisticTeam.is_gas_enabled}
                         onCheckedChange={handleToggleGas}
                         disabled={isLoading}
                     />
                     <span className="text-xs text-slate-500">
-                        {team.is_gas_enabled ? "有効" : "無効"}
+                        {optimisticTeam.is_gas_enabled ? "有効" : "無効"}
                     </span>
                 </div>
             </TableCell>
@@ -10066,31 +10724,36 @@ export default async function SuperAdminPage() {
 
 import { createClient } from "@/utils/supabase/server";
 import { notFound } from "next/navigation";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
-import { AddMemberDialog } from "@/components/add-member-dialog";
-import { getGradeLabel } from "@/lib/grade-logic";
-import { Role, hasRole } from "@/lib/permissions";
+import { Suspense } from "react";
+import { Role } from "@/lib/permissions";
 import { ROLES } from "@/lib/constants";
-import { CalendarDays, Users as UsersIcon, Clock } from "lucide-react";
-import { formatJst } from "@/lib/date-utils";
-import { EventWithTeam } from "@/types/app";
-import { safeParseGradeConfig } from "@/lib/type-guards"; // ★追加
+import { safeParseGradeConfig } from "@/lib/type-guards";
+// ↓ パスを修正しました
+import { TeamMemberList } from "@/app/_components/team-member-list";
+import { TeamEventList } from "@/app/_components/team-event-list";
+import { DashboardListSkeleton } from "@/components/skeletons";
 
 export default async function TeamDashboardPage({ params }: { params: Promise<{ id: string }> }) {
     const { id } = await params;
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
 
-    const { data: team, error } = await supabase.from("teams").select("*").eq("id", id).single();
+    // チーム情報は軽量なのでここで取得（存在確認も兼ねる）
+    const { data: team, error } = await supabase
+        .from("teams")
+        .select("id, name, logo_url, category, grade_config, fiscal_year_start_month, fiscal_year_start_day, owner_id, base_graduation_age")
+        .eq("id", id)
+        .single();
+
     if (error || !team) notFound();
 
-    const { data: members } = await supabase.from("members").select("*").eq("team_id", id).eq("status", "active").order("graduation_year", { ascending: true }).order("name", { ascending: true });
-
-    const { data: rawEvents } = await supabase.from("events").select("*, attendances(status)").eq("team_id", id).gte("start_at", new Date().toISOString()).order("start_at", { ascending: true }).limit(20);
-
-    const { data: admin } = await supabase.from("team_admins").select("role").eq("team_id", id).eq("user_id", user?.id || "").maybeSingle();
+    // 権限チェック
+    const { data: admin } = await supabase
+        .from("team_admins")
+        .select("role")
+        .eq("team_id", id)
+        .eq("user_id", user?.id || "")
+        .maybeSingle();
 
     let role: Role = ROLES.GENERAL;
     if (user && team.owner_id === user.id) {
@@ -10099,78 +10762,31 @@ export default async function TeamDashboardPage({ params }: { params: Promise<{ 
         role = admin.role as Role;
     }
 
-    const memberList = members || [];
-
-    // ★型ガードを使用
     const gradeConfig = safeParseGradeConfig(team.grade_config);
-
     const fMonth = team.fiscal_year_start_month ?? 4;
     const fDay = team.fiscal_year_start_day ?? 1;
-    const now = new Date();
-
-    const events: EventWithTeam[] = (rawEvents || []).map(e => ({
-        ...e,
-        teams: { name: team.name, logo_url: team.logo_url },
-        attendances: e.attendances || []
-    })).filter((e) => {
-        if (hasRole(role, 'manager')) return true;
-        if (!e.scheduled_at) return true;
-        return new Date(e.scheduled_at) <= now;
-    }).slice(0, 10);
 
     return (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 pb-24 text-left">
-            <Card className="lg:col-span-1 border-0 shadow-soft rounded-3xl overflow-hidden bg-white h-fit">
-                <CardHeader className="flex flex-row items-center justify-between border-b bg-slate-50/50 px-5 py-4">
-                    <CardTitle className="text-lg font-bold flex items-center gap-2"><UsersIcon className="h-5 w-5 text-primary" /> Members</CardTitle>
-                    {hasRole(role, 'admin') && <AddMemberDialog teamId={team.id} category={team.category} />}
-                </CardHeader>
-                <CardContent className="p-0 max-h-[500px] overflow-y-auto">
-                    {memberList.length > 0 ? (
-                        <ul className="divide-y">
-                            {memberList.map((member) => (
-                                <li key={member.id} className="p-4 flex justify-between items-center hover:bg-slate-50 transition-colors">
-                                    <div className="flex items-center gap-3">
-                                        <Avatar className="h-10 w-10 border shadow-sm"><AvatarImage src={member.avatar_url || ""} /><AvatarFallback className="text-xs bg-primary/5 text-primary font-bold">{member.name[0]}</AvatarFallback></Avatar>
-                                        <div className="min-w-0">
-                                            <div className="font-bold text-sm text-slate-800 truncate">{member.name}</div>
-                                            <div className="text-[10px] text-slate-400 font-medium">
-                                                {team.category === 'school' ? getGradeLabel(member.graduation_year, gradeConfig, fMonth, fDay) : "一般"}
-                                            </div>
-                                        </div>
-                                    </div>
-                                    {!member.family_id && <Badge variant="outline" className="text-[10px] font-mono text-primary border-primary/20 bg-primary/5">{member.claim_code}</Badge>}
-                                </li>
-                            ))}
-                        </ul>
-                    ) : <div className="p-10 text-center text-slate-400 text-sm">メンバーはいません。</div>}
-                </CardContent>
-            </Card>
+            <Suspense fallback={<DashboardListSkeleton />}>
+                <TeamMemberList
+                    teamId={team.id}
+                    teamCategory={team.category}
+                    gradeConfig={gradeConfig}
+                    fMonth={fMonth}
+                    fDay={fDay}
+                    userRole={role}
+                />
+            </Suspense>
 
-            <Card className="lg:col-span-2 border-0 shadow-soft rounded-3xl overflow-hidden bg-white">
-                <CardHeader className="border-b bg-slate-50/50 px-5 py-4"><CardTitle className="text-lg font-bold flex items-center gap-2"><CalendarDays className="h-5 w-5 text-primary" /> Upcoming Events</CardTitle></CardHeader>
-                <CardContent className="p-4 md:p-6">
-                    {events.length > 0 ? (
-                        <div className="space-y-4">
-                            {events.map((event) => (
-                                <div key={event.id} className="flex gap-4 p-4 border rounded-2xl bg-white hover:border-primary/30 transition-all shadow-sm">
-                                    <div className="w-14 h-14 bg-primary-light rounded-xl flex flex-col items-center justify-center text-primary flex-shrink-0 border border-blue-100">
-                                        <span className="text-sm font-bold leading-none">{formatJst(event.start_at, "M/d")}</span>
-                                        <span className="text-[10px] font-bold opacity-70">{formatJst(event.start_at, "E")}</span>
-                                    </div>
-                                    <div className="flex-1 min-w-0 flex flex-col justify-center">
-                                        <div className="flex items-center gap-2 mb-1">
-                                            <h3 className="font-bold text-slate-800 truncate">{event.title}</h3>
-                                            {event.scheduled_at && new Date(event.scheduled_at) > now && <Badge variant="outline" className="text-[8px] h-4 bg-orange-50 text-orange-600 border-orange-200">予約済</Badge>}
-                                        </div>
-                                        <div className="text-xs text-slate-400 flex items-center gap-2"><span className="flex items-center gap-1 font-bold text-slate-500"><Clock size={12} />{formatJst(event.start_at, "HH:mm")}</span>{event.location && <span className="truncate">📍 {event.location}</span>}</div>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    ) : <div className="p-20 text-center text-slate-400 font-bold border-2 border-dashed rounded-[2rem]">予定はありません</div>}
-                </CardContent>
-            </Card>
+            <Suspense fallback={<DashboardListSkeleton />}>
+                <TeamEventList
+                    teamId={team.id}
+                    teamName={team.name}
+                    logoUrl={team.logo_url}
+                    userRole={role}
+                />
+            </Suspense>
         </div>
     );
 }
@@ -10983,7 +11599,7 @@ export async function getMemberFamilyDetails(teamId: string, targetId: string, t
 
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { upsertGroup } from "./actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10997,6 +11613,7 @@ import { cn } from "@/lib/utils";
 import { Database } from "@/types/supabase";
 import { GradeConfig } from "@/lib/grade-logic";
 import { TEAM_CATEGORY } from "@/lib/constants";
+import { GroupOptimisticAction } from "./types"; // ★ここからインポート
 
 type Group = Database['public']['Tables']['groups']['Row'];
 
@@ -11004,34 +11621,57 @@ type Props = {
     open: boolean;
     onOpenChange: (open: boolean) => void;
     teamId: string;
-    groups: Group[]; // 親グループ選択用
-    gradeConfig: GradeConfig[]; // 学年選択用
+    groups: Group[];
+    gradeConfig: GradeConfig[];
     teamCategory: string;
-    editingGroup?: Group | null; // 編集モード用
+    editingGroup?: Group | null;
+    onOptimisticUpdate: (action: GroupOptimisticAction) => void;
 };
 
-export function GroupDialog({ open, onOpenChange, teamId, groups, gradeConfig, teamCategory, editingGroup }: Props) {
+export function GroupDialog({ open, onOpenChange, teamId, groups, gradeConfig, teamCategory, editingGroup, onOptimisticUpdate }: Props) {
     const [errors, setErrors] = useState<Record<string, string[]>>({});
 
-    // 編集モードの場合、初期値をセット
     const defaultParentId = editingGroup?.parent_group_id || "none";
     const defaultOffsets = editingGroup?.target_grad_offsets || [];
 
     const handleAction = async (formData: FormData) => {
         setErrors({});
+
+        // --- Optimistic Update ---
+        const name = formData.get("name") as string;
+        const parentId = formData.get("parentId") as string;
+        const offsets = formData.getAll("targetGradOffsets").map(v => parseInt(v as string));
+
+        if (!name) {
+            setErrors({ name: ["グループ名を入力してください"] });
+            return;
+        }
+
+        const optimisticGroup: Group = {
+            id: editingGroup?.id || `temp-group-${Date.now()}`,
+            team_id: teamId,
+            name: name,
+            parent_group_id: parentId === "none" ? null : parentId,
+            target_grad_offsets: offsets.length > 0 ? offsets : null,
+            created_at: editingGroup?.created_at || new Date().toISOString()
+        };
+
+        onOptimisticUpdate(editingGroup
+            ? { type: "update", group: optimisticGroup }
+            : { type: "create", group: optimisticGroup }
+        );
+        onOpenChange(false);
+        toast.success(editingGroup ? "グループを更新しました" : "グループを作成しました");
+
+        // --- Server Action ---
         const res = await upsertGroup(formData);
 
         if (res?.error || res?.fieldErrors) {
             if (res.fieldErrors) setErrors(res.fieldErrors);
             if (res.error) toast.error(res.error);
-        } else {
-            toast.success(editingGroup ? "グループを更新しました" : "グループを作成しました");
-            onOpenChange(false);
         }
     };
 
-    // 自分自身と、自分を親に持つグループ（循環参照防止）を除外したリスト
-    // ※厳密な循環参照チェックは複雑なので、ここでは「自分自身」のみ除外する簡易実装
     const parentOptions = groups.filter(g => g.id !== editingGroup?.id);
 
     return (
@@ -11126,6 +11766,7 @@ import { FolderOpen, Plus, Trash2, Archive, Settings, CornerDownRight, Search, L
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { CsvGroupManager } from "@/components/csv-group-manager";
+import { GroupOptimisticAction } from "./types"; // ★ここからインポート
 
 type Group = Database['public']['Tables']['groups']['Row'];
 
@@ -11140,7 +11781,8 @@ type Props = {
     onToggleArchived: () => void;
     onOpenCreateDialog: () => void;
     onEditGroup: (group: Group) => void;
-    className?: string; // 追加: スタイル上書き用
+    className?: string;
+    onOptimisticUpdate?: (action: GroupOptimisticAction) => void;
 };
 
 export function GroupList({
@@ -11154,7 +11796,8 @@ export function GroupList({
     onToggleArchived,
     onOpenCreateDialog,
     onEditGroup,
-    className
+    className,
+    onOptimisticUpdate
 }: Props) {
     const [searchQuery, setSearchQuery] = useState("");
     const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
@@ -11166,16 +11809,27 @@ export function GroupList({
 
     const handleDelete = async () => {
         if (!deleteTarget) return;
+
+        // Optimistic Delete
+        if (onOptimisticUpdate) {
+            onOptimisticUpdate({ type: "delete", id: deleteTarget.id });
+            if (selectedGroupId === deleteTarget.id) onSelectGroup(null);
+            setDeleteTarget(null); // 即座に閉じる
+            toast.success("グループを削除しました");
+        }
+
+        // Server Action
         setIsDeleting(true);
         const res = await deleteGroup(deleteTarget.id, teamId);
         setIsDeleting(false);
-        setDeleteTarget(null);
 
         if (res?.error) {
             toast.error(res.error);
-        } else {
+        } else if (!onOptimisticUpdate) {
+            // onOptimisticUpdateがない場合（フォールバック）
             toast.success("グループを削除しました");
             if (selectedGroupId === deleteTarget.id) onSelectGroup(null);
+            setDeleteTarget(null);
         }
     };
 
@@ -11350,7 +12004,7 @@ export function GroupList({
 
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useOptimistic, startTransition } from "react";
 import { cancelInvitation, regenerateAllTeamInvitations } from "@/actions/member-invite-actions";
 import { sendBatchMailViaGas } from "@/actions/gas-actions";
 import { Button } from "@/components/ui/button";
@@ -11375,6 +12029,7 @@ import { Mail, Trash2, Copy, Loader2, Link as LinkIcon, Check, Printer, Infinity
 import { format } from "date-fns";
 import { toast } from "sonner";
 import { generateInvitationPdf } from "@/lib/pdf-generator";
+import { useRouter } from "next/navigation";
 
 export type InvitationData = {
     id: string;
@@ -11392,9 +12047,15 @@ type Props = {
     invitations: InvitationData[];
 };
 
+// Optimistic Action
+type InviteOptimisticAction =
+    | { type: "delete"; id: string }
+    | { type: "regenerate" }; // 再生成時はリストをクリア
+
 export function InvitationManagerDialog({ teamId, teamName, invitations }: Props) {
+    const router = useRouter();
     const [open, setOpen] = useState(false);
-    const [isDeleting, setIsDeleting] = useState<string | null>(null);
+    const [isDeleting, setIsDeleting] = useState(false); // ID管理不要(Optimisticで消えるため)
     const [copiedId, setCopiedId] = useState<string | null>(null);
 
     const [processingId, setProcessingId] = useState<string | null>(null);
@@ -11410,15 +12071,31 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
     const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
     const [searchQuery, setSearchQuery] = useState("");
 
+    // --- Optimistic UI ---
+    const [optimisticInvitations, setOptimisticInvitations] = useOptimistic(
+        invitations,
+        (state, action: InviteOptimisticAction) => {
+            switch (action.type) {
+                case "delete":
+                    return state.filter(inv => inv.id !== action.id);
+                case "regenerate":
+                    return []; // 一旦空にする
+                default:
+                    return state;
+            }
+        }
+    );
+
     const filteredInvitations = useMemo(() => {
-        if (!searchQuery) return invitations;
+        if (!searchQuery) return optimisticInvitations;
         const lowerQuery = searchQuery.toLowerCase();
-        return invitations.filter(inv =>
+        return optimisticInvitations.filter(inv =>
             (inv.email && inv.email.toLowerCase().includes(lowerQuery)) ||
             (inv.code && inv.code.toLowerCase().includes(lowerQuery)) ||
             (inv.target_names && inv.target_names.toLowerCase().includes(lowerQuery))
         );
-    }, [invitations, searchQuery]);
+    }, [optimisticInvitations, searchQuery]);
+    // --------------------
 
     const selectedInvitations = useMemo(() => {
         return filteredInvitations.filter(inv => selectedIds.has(inv.id));
@@ -11478,21 +12155,42 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
 
     const executeDelete = async () => {
         if (!deleteTargetId) return;
-        setIsDeleting(deleteTargetId);
-        const res = await cancelInvitation(deleteTargetId, teamId);
-        setIsDeleting(null);
+
+        const targetId = deleteTargetId;
+
+        // 1. Optimistic Update
+        startTransition(() => {
+            setOptimisticInvitations({ type: "delete", id: targetId });
+        });
+
+        // 選択状態からも削除
+        const newSet = new Set(selectedIds);
+        newSet.delete(targetId);
+        setSelectedIds(newSet);
+
         setDeleteTargetId(null);
+        toast.success("招待を取り消しました");
+
+        // 2. Server Action
+        setIsDeleting(true);
+        const res = await cancelInvitation(targetId, teamId);
+        setIsDeleting(false);
+
         if (res?.error) {
             toast.error(res.error);
-        } else {
-            toast.success("招待を取り消しました");
-            const newSet = new Set(selectedIds);
-            newSet.delete(deleteTargetId);
-            setSelectedIds(newSet);
+            router.refresh(); // エラー時は復帰
         }
     };
 
     const executeRegenerate = async () => {
+        // 1. Optimistic Update
+        startTransition(() => {
+            setOptimisticInvitations({ type: "regenerate" });
+        });
+        setIsRegenerateDialogOpen(false);
+        toast.success("再生成リクエストを送信しました");
+
+        // 2. Server Action
         setIsRegenerating(true);
         try {
             const res = await regenerateAllTeamInvitations(teamId, regenerateExpiresIn);
@@ -11500,12 +12198,12 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                 toast.error(res.error);
             } else {
                 toast.success(`${res.count}件の招待を再生成しました`);
-                setIsRegenerateDialogOpen(false);
             }
         } catch (e) {
             toast.error("エラーが発生しました");
         } finally {
             setIsRegenerating(false);
+            router.refresh();
         }
     };
 
@@ -11632,7 +12330,6 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                 </Button>
             </DialogTrigger>
 
-            {/* w-[95vw] を削除し、レスポンシブな幅指定に変更 */}
             <DialogContent className="w-full max-w-[95vw] sm:max-w-6xl max-h-[90vh] flex flex-col p-4 sm:p-6 rounded-2xl">
                 <DialogHeader>
                     <div className="flex items-center justify-between">
@@ -11714,7 +12411,7 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                 <div className="flex-1 overflow-auto border rounded-xl bg-white mt-2 relative">
                     {filteredInvitations.length === 0 ? (
                         <div className="text-center py-12 text-slate-400 text-sm">
-                            表示する招待がありません
+                            {invitations.length === 0 ? "招待はありません" : "検索条件に一致する招待がありません"}
                         </div>
                     ) : (
                         <Table style={{ minWidth: "950px" }}>
@@ -11823,12 +12520,12 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                                                 <Button
                                                     variant="ghost"
                                                     size="icon"
-                                                    disabled={!!isDeleting}
+                                                    disabled={isDeleting}
                                                     onClick={() => setDeleteTargetId(inv.id)}
                                                     className="text-slate-400 hover:text-red-500 hover:bg-red-50 h-9 w-9"
                                                     title="招待を取り消す"
                                                 >
-                                                    {isDeleting === inv.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+                                                    <Trash2 className="h-4 w-4" />
                                                 </Button>
                                             </div>
                                         </TableCell>
@@ -11884,7 +12581,6 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                     </AlertDialogContent>
                 </AlertDialog>
 
-                {/* 型定義修正: onOpenChange に boolean を指定 */}
                 <AlertDialog open={!!deleteTargetId} onOpenChange={(open: boolean) => !open && setDeleteTargetId(null)}>
                     <AlertDialogContent>
                         <AlertDialogHeader>
@@ -11898,13 +12594,13 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                             </AlertDialogDescription>
                         </AlertDialogHeader>
                         <AlertDialogFooter>
-                            <AlertDialogCancel disabled={!!isDeleting}>キャンセル</AlertDialogCancel>
+                            <AlertDialogCancel disabled={isDeleting}>キャンセル</AlertDialogCancel>
                             <AlertDialogAction
                                 onClick={(e: React.MouseEvent) => {
                                     e.preventDefault();
                                     executeDelete();
                                 }}
-                                disabled={!!isDeleting}
+                                disabled={isDeleting}
                                 className="bg-red-600 hover:bg-red-700 font-bold"
                             >
                                 {isDeleting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : "削除する"}
@@ -11936,9 +12632,10 @@ import { toast } from "sonner";
 import { FormError } from "@/components/ui/form-error";
 import { cn } from "@/lib/utils";
 import { GradeConfig, calculateGraduationYearFromDob, getGradeLabel } from "@/lib/grade-logic";
-import { TEAM_CATEGORY } from "@/lib/constants";
+import { TEAM_CATEGORY, MEMBER_STATUS } from "@/lib/constants";
 import { GroupTreeSelect } from "@/components/group-tree-select";
 import { Database } from "@/types/supabase";
+import { MemberOptimisticAction } from "./types"; // ★ここからインポート
 
 type Group = Database['public']['Tables']['groups']['Row'];
 
@@ -11953,6 +12650,7 @@ type Props = {
     fMonth: number;
     fDay: number;
     baseGraduationAge?: number;
+    onOptimisticUpdate: (action: MemberOptimisticAction) => void;
 };
 
 export function MemberDialog({
@@ -11965,7 +12663,8 @@ export function MemberDialog({
     groups,
     fMonth,
     fDay,
-    baseGraduationAge = 12
+    baseGraduationAge = 12,
+    onOptimisticUpdate
 }: Props) {
     const [avatarUrl, setAvatarUrl] = useState("");
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -11976,6 +12675,7 @@ export function MemberDialog({
     const [role, setRole] = useState<string>("general");
     const [regType, setRegType] = useState<"player" | "staff">("player");
     const [email, setEmail] = useState<string>("");
+    const [name, setName] = useState<string>("");
 
     useEffect(() => {
         if (open) {
@@ -11987,13 +12687,15 @@ export function MemberDialog({
                 setSelectedGroupIds(member.group_ids || []);
                 setBirthday(member.birthday || "");
                 setRole(member.role || "general");
-                setEmail(member.email || ""); // 既存メールをセット
+                setEmail(member.email || "");
+                setName(member.name || "");
             } else {
                 // 新規モード
                 setRegType("player");
                 setBirthday("");
                 setRole("general");
-                setEmail(""); // リセット
+                setEmail("");
+                setName("");
                 // 初期化時は「選手」グループを選択状態にする
                 const playerGroup = groups.find(g => g.name === "選手");
                 setSelectedGroupIds(playerGroup ? [playerGroup.id] : []);
@@ -12001,9 +12703,8 @@ export function MemberDialog({
         }
     }, [open, member, groups]);
 
-    // 登録タイプ切り替え時にデフォルトグループを自動選択
     useEffect(() => {
-        if (member || !open) return; // 編集モードやダイアログが閉じている時は自動変更しない
+        if (member || !open) return;
 
         const targetGroupName = regType === "player" ? "選手" : "スタッフ";
         const defaultGroup = groups.find(g => g.name === targetGroupName);
@@ -12014,7 +12715,6 @@ export function MemberDialog({
             setSelectedGroupIds([]);
         }
 
-        // スタッフの場合は権限の初期値も調整
         if (regType === "staff" && role === "general") {
             setRole("coach");
         } else if (regType === "player") {
@@ -12027,33 +12727,60 @@ export function MemberDialog({
         : "-";
 
     const handleSave = async (formData: FormData) => {
+        if (!name) { setErrors({ name: ["名前を入力してください"] }); return; }
+        if (teamCategory === TEAM_CATEGORY.SCHOOL && !member && !birthday && regType === "player") {
+            setErrors({ birthday: ["生年月日を入力してください"] });
+            return;
+        }
+
+        const tempGradYear = (birthday && teamCategory === TEAM_CATEGORY.SCHOOL)
+            ? calculateGraduationYearFromDob(birthday, baseGraduationAge, fMonth, fDay)
+            : null;
+
+        const optimisticData: UnifiedMember = {
+            id: member?.id || `temp-${Date.now()}`,
+            team_id: teamId,
+            name: name,
+            email: email || null,
+            role: role,
+            birthday: birthday || null,
+            graduation_year: tempGradYear,
+            group_ids: selectedGroupIds,
+            status: MEMBER_STATUS.ACTIVE,
+            avatar_url: avatarUrl || null,
+            birth_month: birthday ? new Date(birthday).getMonth() + 1 : 4,
+            claim_code: member?.claim_code || (member ? null : "WAITING..."),
+            created_at: member?.created_at || new Date().toISOString(),
+            family_id: member?.family_id || null,
+            // teamsプロパティ削除 (UnifiedMember型に合わせる)
+        };
+
+        onOptimisticUpdate(member
+            ? { type: "update", member: optimisticData }
+            : { type: "create", member: optimisticData }
+        );
+        onOpenChange(false);
+        toast.success(member ? "更新しました" : "登録しました");
+
         setIsSubmitting(true);
         setErrors({});
 
         formData.set("role", role);
         if (email) formData.set("email", email);
-
-        if (teamCategory === TEAM_CATEGORY.SCHOOL) {
-            if (birthday) formData.set("birthday", birthday);
-            if (!member && !birthday && regType === "player") {
-                setErrors({ birthday: ["生年月日を入力してください"] });
-                setIsSubmitting(false);
-                return;
-            }
-        }
+        if (teamCategory === TEAM_CATEGORY.SCHOOL && birthday) formData.set("birthday", birthday);
 
         formData.delete("groups");
         selectedGroupIds.forEach(id => formData.append("groups", id));
 
-        const res = member ? await updateMember(formData) : await addMemberSimple(formData);
-
-        if (res?.error || res?.fieldErrors) {
-            if (res.fieldErrors) setErrors(res.fieldErrors);
-            if (res.error) toast.error(res.error);
-            setIsSubmitting(false);
-        } else {
-            toast.success(member ? "更新しました" : "登録しました");
-            onOpenChange(false);
+        try {
+            const res = member ? await updateMember(formData) : await addMemberSimple(formData);
+            if (res?.error || res?.fieldErrors) {
+                if (res.fieldErrors) console.error(res.fieldErrors);
+                toast.error(res.error || "保存に失敗しました");
+            }
+        } catch (e) {
+            toast.error("通信エラーが発生しました");
+        } finally {
             setIsSubmitting(false);
         }
     };
@@ -12061,21 +12788,33 @@ export function MemberDialog({
     const handleDelete = async () => {
         if (!member) return;
         if (!confirm("本当に削除しますか？")) return;
+
+        onOptimisticUpdate({ type: "delete", id: member.id });
+        onOpenChange(false);
+        toast.success("削除しました");
+
         setIsSubmitting(true);
         const res = await deleteMember(member.id, teamId);
         setIsSubmitting(false);
+
         if (res?.error) toast.error(res.error);
-        else { toast.success("削除しました"); onOpenChange(false); }
     };
 
     const handleUnarchive = async () => {
         if (!member) return;
         if (!confirm("復元しますか？")) return;
+
+        const restoredMember = { ...member, status: MEMBER_STATUS.ACTIVE };
+        onOptimisticUpdate({ type: "update", member: restoredMember });
+
+        onOpenChange(false);
+        toast.success("復元しました");
+
         setIsSubmitting(true);
         const res = await unarchiveMember(member.id, teamId);
         setIsSubmitting(false);
+
         if (res?.error) toast.error(res.error);
-        else { toast.success("復元しました"); onOpenChange(false); }
     };
 
     return (
@@ -12119,7 +12858,8 @@ export function MemberDialog({
                             <Input
                                 id="name"
                                 name="name"
-                                defaultValue={member?.name}
+                                value={name}
+                                onChange={(e) => setName(e.target.value)}
                                 placeholder="例: 山田 太郎"
                                 required
                                 className={cn("rounded-xl h-11", errors.name && "border-red-300")}
@@ -12127,7 +12867,6 @@ export function MemberDialog({
                             <FormError messages={errors.name} />
                         </div>
 
-                        {/* メールアドレス入力 (常時表示) */}
                         <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 space-y-3">
                             <div className="space-y-2">
                                 <Label htmlFor="email" className="flex items-center gap-2 text-xs font-bold text-slate-500">
@@ -12145,7 +12884,6 @@ export function MemberDialog({
                                 <FormError messages={errors.email} />
                             </div>
 
-                            {/* 新規登録時のみ: 招待リンクの有効期限 */}
                             {!member && (
                                 <div className="space-y-2">
                                     <Label htmlFor="expiresIn" className="flex items-center gap-2 text-xs font-bold text-slate-500">
@@ -12249,7 +12987,8 @@ export function MemberDialog({
 "use client";
 
 import { UnifiedMember } from "@/types/app";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+// import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"; // 削除
+import { OptimizedAvatar } from "@/components/optimized-avatar"; // 追加
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -12267,7 +13006,7 @@ type Group = Database['public']['Tables']['groups']['Row'];
 type Props = {
     members: UnifiedMember[];
     groups: Group[];
-    teamName: string; // ★追加
+    teamName: string;
     teamCategory: string;
     gradeConfig: GradeConfig[];
     fMonth: number;
@@ -12278,7 +13017,7 @@ type Props = {
 export function MemberList({
     members,
     groups,
-    teamName, // ★追加
+    teamName,
     teamCategory,
     gradeConfig,
     fMonth,
@@ -12316,12 +13055,14 @@ export function MemberList({
                             <TableCell className="pl-6 py-3">
                                 <div className="flex items-center gap-3">
                                     <MemberDetailModal teamId={m.team_id} targetId={m.id} type="member">
-                                        <Avatar className="h-9 w-9 border border-slate-100 cursor-pointer hover:opacity-80 transition-opacity">
-                                            <AvatarImage src={m.avatar_url || ""} />
-                                            <AvatarFallback className="bg-slate-100 text-slate-500 font-bold text-xs">
-                                                {m.name[0]}
-                                            </AvatarFallback>
-                                        </Avatar>
+                                        <div className="cursor-pointer hover:opacity-80 transition-opacity">
+                                            {/* ★OptimizedAvatar に置換 */}
+                                            <OptimizedAvatar
+                                                src={m.avatar_url}
+                                                fallback={m.name[0]}
+                                                className="h-9 w-9 border border-slate-100"
+                                            />
+                                        </div>
                                     </MemberDetailModal>
                                     <MemberDetailModal teamId={m.team_id} targetId={m.id} type="member">
                                         <span className="font-bold text-sm text-slate-700 cursor-pointer hover:underline decoration-slate-300 underline-offset-2">
@@ -12394,7 +13135,6 @@ export function MemberList({
 
                             <TableCell>
                                 <div className="flex items-center gap-1">
-                                    {/* ★修正: チーム名をPropsから使用 */}
                                     {!m.family_id && !m.is_owner && m.claim_code && (
                                         <MemberClaimSheetButton
                                             teamName={teamName}
@@ -12430,7 +13170,7 @@ export function MemberList({
 
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useOptimistic, startTransition } from "react";
 import { UnifiedMember } from "@/types/app";
 import { MEMBER_STATUS, TEAM_CATEGORY } from "@/lib/constants";
 import { Card } from "@/components/ui/card";
@@ -12441,7 +13181,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { UserPlus, RefreshCw, FolderOpen, Filter } from "lucide-react";
 import { CsvManager } from "@/components/csv-manager";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { getGradeLabel, GradeConfig } from "@/lib/grade-logic";
 import { Database } from "@/types/supabase";
 import { toast } from "sonner";
@@ -12452,6 +13192,7 @@ import { MemberList } from "./member-list";
 import { MemberDialog } from "./member-dialog";
 import { GroupDialog } from "./group-dialog";
 import { InvitationManagerDialog, InvitationData } from "./invitation-manager-dialog";
+import { MemberOptimisticAction, GroupOptimisticAction } from "./types"; // ★ここからインポート
 
 type Group = Database['public']['Tables']['groups']['Row'];
 
@@ -12493,10 +13234,59 @@ export function MembersGroupsClient({
     const [editingGroup, setEditingGroup] = useState<Group | null>(null);
     const [isGroupSheetOpen, setIsGroupSheetOpen] = useState(false);
 
+    // --- Optimistic UI for Members ---
+    const [optimisticMembers, setOptimisticMembers] = useOptimistic(
+        initialMembers,
+        (state, action: MemberOptimisticAction) => {
+            switch (action.type) {
+                case "create":
+                    return [...state, action.member];
+                case "update":
+                    return state.map(m => m.id === action.member.id ? action.member : m);
+                case "delete":
+                    return state.filter(m => m.id !== action.id);
+                case "archive":
+                    return state.map(m => m.id === action.id ? { ...m, status: MEMBER_STATUS.ARCHIVED } : m);
+                default:
+                    return state;
+            }
+        }
+    );
+
+    const handleOptimisticMemberUpdate = (action: MemberOptimisticAction) => {
+        startTransition(() => {
+            setOptimisticMembers(action);
+        });
+    };
+
+    // --- Optimistic UI for Groups ---
+    const [optimisticGroups, setOptimisticGroups] = useOptimistic(
+        initialGroups,
+        (state, action: GroupOptimisticAction) => {
+            switch (action.type) {
+                case "create":
+                    return [...state, action.group].sort((a, b) => a.name.localeCompare(b.name));
+                case "update":
+                    return state.map(g => g.id === action.group.id ? action.group : g).sort((a, b) => a.name.localeCompare(b.name));
+                case "delete":
+                    return state.filter(g => g.id !== action.id);
+                default:
+                    return state;
+            }
+        }
+    );
+
+    const handleOptimisticGroupUpdate = (action: GroupOptimisticAction) => {
+        startTransition(() => {
+            setOptimisticGroups(action);
+        });
+    };
+    // ---------------------------------
+
     const groupCounts = useMemo(() => {
         const counts: Record<string, number> = {};
-        initialGroups.forEach(g => counts[g.id] = 0);
-        initialMembers.forEach(m => {
+        optimisticGroups.forEach(g => counts[g.id] = 0);
+        optimisticMembers.forEach(m => {
             if (m.status !== MEMBER_STATUS.ACTIVE) return;
             m.group_ids?.forEach(gid => {
                 if (counts[gid] !== undefined) {
@@ -12505,10 +13295,10 @@ export function MembersGroupsClient({
             });
         });
         return counts;
-    }, [initialGroups, initialMembers]);
+    }, [optimisticGroups, optimisticMembers]);
 
     const filteredMembers = useMemo(() => {
-        return initialMembers.filter((m) => {
+        return optimisticMembers.filter((m) => {
             if (showArchived) {
                 if (m.status !== MEMBER_STATUS.ARCHIVED) return false;
             } else {
@@ -12533,11 +13323,11 @@ export function MembersGroupsClient({
 
             return matchSearch && matchGroup && matchRole && matchGrade;
         });
-    }, [initialMembers, showArchived, searchQuery, selectedGroupId, filterGrade, currentTab, teamCategory, gradeConfig, fMonth, fDay]);
+    }, [optimisticMembers, showArchived, searchQuery, selectedGroupId, filterGrade, currentTab, teamCategory, gradeConfig, fMonth, fDay]);
 
     const activeMembersCount = useMemo(() => {
-        return initialMembers.filter(m => m.status !== MEMBER_STATUS.ARCHIVED).length;
-    }, [initialMembers]);
+        return optimisticMembers.filter(m => m.status !== MEMBER_STATUS.ARCHIVED).length;
+    }, [optimisticMembers]);
 
     const handleCreateMember = () => {
         setEditMember(null);
@@ -12569,11 +13359,11 @@ export function MembersGroupsClient({
     };
 
     const selectedGroupName = selectedGroupId
-        ? initialGroups.find(g => g.id === selectedGroupId)?.name
+        ? optimisticGroups.find(g => g.id === selectedGroupId)?.name
         : "全員";
 
     const groupListProps = {
-        groups: initialGroups,
+        groups: optimisticGroups,
         selectedGroupId: selectedGroupId,
         onSelectGroup: (id: string | null) => {
             setSelectedGroupId(id);
@@ -12593,7 +13383,8 @@ export function MembersGroupsClient({
         onEditGroup: (group: Group) => {
             setEditingGroup(group);
             setIsGroupDialogOpen(true);
-        }
+        },
+        onOptimisticUpdate: handleOptimisticGroupUpdate
     };
 
     return (
@@ -12703,11 +13494,10 @@ export function MembersGroupsClient({
                     </div>
                 </div>
 
-                {/* テーブルを横スクロール可能にするコンテナ */}
                 <div className="flex-1 overflow-y-auto overflow-x-auto p-0 bg-slate-50/50 w-full relative">
                     <MemberList
                         members={filteredMembers}
-                        groups={initialGroups}
+                        groups={optimisticGroups}
                         teamName={teamName}
                         teamCategory={teamCategory}
                         gradeConfig={gradeConfig}
@@ -12725,20 +13515,22 @@ export function MembersGroupsClient({
                 teamId={teamId}
                 teamCategory={teamCategory}
                 gradeConfig={gradeConfig}
-                groups={initialGroups}
+                groups={optimisticGroups}
                 fMonth={fMonth}
                 fDay={fDay}
                 baseGraduationAge={baseGraduationAge}
+                onOptimisticUpdate={handleOptimisticMemberUpdate}
             />
 
             <GroupDialog
                 open={isGroupDialogOpen}
                 onOpenChange={setIsGroupDialogOpen}
                 teamId={teamId}
-                groups={initialGroups}
+                groups={optimisticGroups}
                 gradeConfig={gradeConfig}
                 teamCategory={teamCategory}
                 editingGroup={editingGroup}
+                onOptimisticUpdate={handleOptimisticGroupUpdate}
             />
         </div>
     );
@@ -13094,6 +13886,7 @@ export function TeamUserList({ users, currentUserId, onEditRole }: Props) {
 
 import { Database } from "@/types/supabase";
 import { GradeConfig } from "@/lib/grade-logic";
+import { UnifiedMember } from "@/types/app"; // UnifiedMemberはapp.tsから
 
 type TableMember = Database['public']['Tables']['members']['Row'];
 type TableGroup = Database['public']['Tables']['groups']['Row'];
@@ -13108,7 +13901,6 @@ export type TeamUser = {
     email: string | null;
     role: Database['public']['Enums']['admin_role'] | 'general';
     is_parent: boolean;
-    // ★追加
     is_pending?: boolean;
     claim_code?: string | null;
 };
@@ -13123,6 +13915,18 @@ export type MembersPageProps = {
     fMonth: number;
     fDay: number;
 };
+
+// ★ここに追加: Optimistic UI用のアクション型定義
+export type MemberOptimisticAction =
+    | { type: "create"; member: UnifiedMember }
+    | { type: "update"; member: UnifiedMember }
+    | { type: "delete"; id: string }
+    | { type: "archive"; id: string };
+
+export type GroupOptimisticAction =
+    | { type: "create"; group: TableGroup }
+    | { type: "update"; group: TableGroup }
+    | { type: "delete"; id: string };
 
 
 --- START OF FILE src/app/teams/[id]/page.tsx ---
@@ -13143,7 +13947,7 @@ import { PaginationControls } from "@/components/ui/pagination-controls";
 import { redirect } from "next/navigation";
 import { Role, hasRole } from "@/lib/permissions";
 import { ROLES } from "@/lib/constants";
-import { EventWithTeam } from "@/types/app"; // ★追加
+import { EventWithTeam } from "@/types/app";
 
 export default async function TeamSchedulePage({
     params,
@@ -13179,9 +13983,10 @@ export default async function TeamSchedulePage({
     today.setHours(0, 0, 0, 0);
 
     // 1. リスト表示用
+    // ★修正: attendances(status, note, member_id) に変更して型定義と合わせる
     const listQuery = supabase
         .from("events")
-        .select("*, teams(name, logo_url), attendances(status)", { count: "exact" })
+        .select("*, teams(name, logo_url), attendances(status, note, member_id)", { count: "exact" })
         .eq("team_id", teamId)
         .gte("start_at", today.toISOString())
         .order("start_at", { ascending: true })
@@ -13207,7 +14012,7 @@ export default async function TeamSchedulePage({
     const now = new Date();
     const isManager = hasRole(role, 'manager');
 
-    // ★修正: 型変換関数。Supabaseの戻り値をアプリ内型にマップする。
+    // 型変換関数。Supabaseの戻り値をアプリ内型にマップする。
     const formatEvents = (eventList: typeof rawEvents): EventWithTeam[] => {
         return eventList.map(e => {
             const teamData = Array.isArray(e.teams) ? e.teams[0] : e.teams;
@@ -13644,7 +14449,7 @@ export function GeneralSettings({ team, userRole, staffCandidates }: Props) {
 
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { GradeConfig, GRADE_PRESETS } from "@/lib/grade-logic";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13684,19 +14489,19 @@ const PRESET_OPTIONS = [
 ] as const;
 
 export function GradeConfigEditor({ initialConfig, onChange, baseAge, onChangeBaseAge, currentFY }: Props) {
-    const [items, setItems] = useState<ConfigItem[]>([]);
-    const [draggedItemIndex, setDraggedItemIndex] = useState<number | null>(null);
-    const [manualLabel, setManualLabel] = useState("");
-    const [manualOffset, setManualOffset] = useState("0");
-
-    useEffect(() => {
+    // 修正: useStateの初期化関数で計算を行い、useEffectを排除
+    const [items, setItems] = useState<ConfigItem[]>(() => {
         const sorted = [...initialConfig].sort((a, b) => a.offset - b.offset);
-        setItems(sorted.map(c => ({
+        return sorted.map(c => ({
             id: Math.random().toString(36).substring(7),
             label: c.label,
             offset: c.offset
-        })));
-    }, []);
+        }));
+    });
+
+    const [draggedItemIndex, setDraggedItemIndex] = useState<number | null>(null);
+    const [manualLabel, setManualLabel] = useState("");
+    const [manualOffset, setManualOffset] = useState("0");
 
     const updateParent = (newItems: ConfigItem[]) => {
         const config: GradeConfig[] = newItems.map((item) => ({
@@ -13775,15 +14580,6 @@ export function GradeConfigEditor({ initialConfig, onChange, baseAge, onChangeBa
         updateParent(newItems);
     };
 
-    const updateOffset = (id: string, value: string) => {
-        const off = parseInt(value);
-        if (isNaN(off)) return;
-        const newItems = items.map(i => i.id === id ? { ...i, offset: off } : i);
-        newItems.sort((a, b) => a.offset - b.offset);
-        setItems(newItems);
-        updateParent(newItems);
-    };
-
     const handleDragOver = (e: React.DragEvent, index: number) => {
         e.preventDefault();
         if (draggedItemIndex === null || draggedItemIndex === index) return;
@@ -13827,7 +14623,7 @@ export function GradeConfigEditor({ initialConfig, onChange, baseAge, onChangeBa
                         <button
                             key={option.key}
                             type="button"
-                            onClick={() => addPreset(option.key as any)}
+                            onClick={() => addPreset(option.key)}
                             className={cn(
                                 "flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-bold transition-all shadow-sm",
                                 "bg-white text-slate-600 border-slate-200",
@@ -14178,7 +14974,7 @@ export function SettingsClient({
 
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useOptimistic, startTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14201,20 +14997,27 @@ type TemplateItemProps = {
     icon: LucideIcon;
     onEdit: (item: AnyTemplate) => void;
     onDelete: (id: string) => Promise<any>;
+    // ★追加: 楽観的更新ハンドラ
+    onOptimisticDelete: (id: string) => void;
 };
 
-function TemplateItem({ item, title, subtitle, icon: Icon, onEdit, onDelete }: TemplateItemProps) {
+function TemplateItem({ item, title, subtitle, icon: Icon, onEdit, onDelete, onOptimisticDelete }: TemplateItemProps) {
     const handleDelete = async () => {
         if (!confirm("削除しますか？")) return;
+
+        // 1. Optimistic UI update
+        onOptimisticDelete(item.id);
+        toast.success("削除しました");
+
+        // 2. Server Action
         const res = await onDelete(item.id);
+
+        // 3. Error Handling
         if (res?.error) toast.error(res.error);
-        else {
-            toast.success("削除しました");
-        }
     };
 
     return (
-        <div className="bg-white p-3 md:p-4 rounded-xl border shadow-sm flex items-center justify-between gap-3 mb-3 text-left transition-colors hover:border-primary/30">
+        <div className="bg-white p-3 md:p-4 rounded-xl border shadow-sm flex items-center justify-between gap-3 mb-3 text-left transition-colors hover:border-primary/30 animate-in fade-in slide-in-from-bottom-2">
             <div className="flex items-center gap-3 overflow-hidden flex-1 cursor-pointer" onClick={() => onEdit(item)}>
                 <div className="p-2.5 bg-primary/10 rounded-lg text-primary flex-shrink-0">
                     <Icon className="h-5 w-5" />
@@ -14261,6 +15064,12 @@ type TemplateTabProps = {
     itemSubtitleKey?: string;
 };
 
+// Optimistic Action
+type TemplateOptimisticAction =
+    | { type: "create"; item: AnyTemplate }
+    | { type: "update"; item: AnyTemplate }
+    | { type: "delete"; id: string };
+
 export function TemplateTab({
     teamId, items, icon, title, fields, onSave, onDelete, itemTitleKey, itemSubtitleKey
 }: TemplateTabProps) {
@@ -14270,14 +15079,35 @@ export function TemplateTab({
     const [editingItem, setEditingItem] = useState<AnyTemplate | null>(null);
     const isDesktop = useMediaQuery("(min-width: 768px)");
 
-    // フォームの状態管理
+    // --- Optimistic UI ---
+    const [optimisticItems, setOptimisticItems] = useOptimistic(
+        items,
+        (state, action: TemplateOptimisticAction) => {
+            switch (action.type) {
+                case "create":
+                    return [action.item, ...state]; // 先頭に追加
+                case "update":
+                    return state.map(item => item.id === action.item.id ? action.item : item);
+                case "delete":
+                    return state.filter(item => item.id !== action.id);
+                default:
+                    return state;
+            }
+        }
+    );
+
+    const handleOptimisticUpdate = (action: TemplateOptimisticAction) => {
+        startTransition(() => {
+            setOptimisticItems(action);
+        });
+    };
+    // --------------------
+
     const [formValues, setFormValues] = useState<Record<string, string>>({});
 
-    // ダイアログが開閉されたときや、編集対象が変わったときの初期化処理
     useEffect(() => {
         if (isOpen) {
             if (editingItem) {
-                // 編集モード：既存の値をセット
                 const initialValues: Record<string, string> = {};
                 fields.forEach(field => {
                     const val = (editingItem as any)[field.name];
@@ -14287,7 +15117,6 @@ export function TemplateTab({
                 });
                 setFormValues(initialValues);
             } else {
-                // 新規モード：リセット
                 setFormValues({});
             }
             setErrors({});
@@ -14321,25 +15150,42 @@ export function TemplateTab({
 
     const handleSave = async (formData: FormData) => {
         setErrors({});
-        // stateの値をFormDataに反映
         Object.entries(formValues).forEach(([key, val]) => {
             formData.set(key, val);
         });
 
-        // 編集モードの場合はIDを含める（これによりサーバー側でUPDATEになる）
         if (editingItem) {
             formData.set("id", editingItem.id);
         }
 
+        // 1. Optimistic Update
+        const optimisticItem: any = {
+            id: editingItem?.id || `temp-${Date.now()}`,
+            team_id: teamId,
+            created_at: new Date().toISOString(),
+            ...formValues
+        };
+        // 数値変換が必要なフィールド（例: target_weekday）の処理
+        if (optimisticItem.target_weekday) optimisticItem.target_weekday = parseInt(optimisticItem.target_weekday);
+
+        handleOptimisticUpdate(editingItem
+            ? { type: "update", item: optimisticItem }
+            : { type: "create", item: optimisticItem }
+        );
+
+        setIsOpen(false);
+        toast.success(editingItem ? "更新しました" : "作成しました");
+
+        // 2. Server Action
         const res = await onSave(formData);
 
+        // 3. Error / Success Handling
         if (res?.error || res?.fieldErrors) {
-            if (res.fieldErrors) setErrors(res.fieldErrors);
+            if (res.fieldErrors) setErrors(res.fieldErrors); // ダイアログ閉じてるので見えないが...
             if (res.error) toast.error(res.error);
+            router.refresh(); // エラー時は整合性のためリフレッシュ
         } else {
-            toast.success(editingItem ? "更新しました" : "作成しました");
-            setIsOpen(false);
-            router.refresh();
+            router.refresh(); // ID確定のためリフレッシュ
         }
     };
 
@@ -14352,8 +15198,6 @@ export function TemplateTab({
                 <div key={field.name} className="grid gap-2">
                     <div className="flex justify-between items-end">
                         <Label>{field.label}</Label>
-
-                        {/* 場所選択UI */}
                         {field.assistType === "location" && field.assistData && field.assistData.length > 0 && (
                             <Select onValueChange={(val) => handleAssist(field.name, val, "location")}>
                                 <SelectTrigger className="h-6 w-[140px] text-[10px]">
@@ -14378,7 +15222,6 @@ export function TemplateTab({
                                 value={formValues[field.name] || ""}
                                 onChange={(e) => handleInputChange(field.name, e.target.value)}
                             />
-                            {/* 定型文挿入UI */}
                             {field.assistType === "description" && field.assistData && field.assistData.length > 0 && (
                                 <div className="flex flex-wrap gap-2 mt-1">
                                     {field.assistData.map((d, i) => (
@@ -14432,7 +15275,6 @@ export function TemplateTab({
                             />
                         </div>
                     )}
-
                     <FormError messages={errors.name ? errors.name : errors[field.name]} />
                 </div>
             ))}
@@ -14476,8 +15318,8 @@ export function TemplateTab({
             )}
 
             <div className="space-y-2">
-                {items.length > 0 ? (
-                    items.map((item) => {
+                {optimisticItems.length > 0 ? (
+                    optimisticItems.map((item) => {
                         const itemAny = item as Record<string, any>;
                         const titleVal = String(itemAny[itemTitleKey] || "No Title");
                         const subtitleVal = itemSubtitleKey ? String(itemAny[itemSubtitleKey] || "") : null;
@@ -14490,10 +15332,8 @@ export function TemplateTab({
                                 subtitle={subtitleVal}
                                 icon={icon}
                                 onEdit={handleOpenEdit}
-                                onDelete={async (id) => {
-                                    await onDelete(id);
-                                    router.refresh();
-                                }}
+                                onDelete={onDelete}
+                                onOptimisticDelete={(id) => handleOptimisticUpdate({ type: "delete", id })}
                             />
                         );
                     })
@@ -14539,7 +15379,7 @@ export type SettingsProps = {
 
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import {
     BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
     LineChart, Line, PieChart, Pie, Cell
@@ -14548,20 +15388,26 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { format } from "date-fns";
 import { getGradeLabel } from "@/lib/grade-logic";
-import { Filter, TrendingUp, Users, PieChart as PieIcon } from "lucide-react";
-import { EventForStats, Member } from "@/types/app"; // ★追加
+import { Filter, TrendingUp, Users, PieChart as PieIcon, Loader2 } from "lucide-react";
+import { EventForStats, Member } from "@/types/app";
 
 type Props = {
     category: "school" | "general";
-    events: EventForStats[]; // ★型修正
+    events: EventForStats[];
     members: Member[];
 };
 
 const COLORS = ['#2255CC', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6'];
 
 export function ChartsClient({ category, events, members }: Props) {
+    const [isMounted, setIsMounted] = useState(false); // ★追加: マウント状態
     const [filterGrade, setFilterGrade] = useState<string>("all");
     const [filterMemberId, setFilterMemberId] = useState<string>("all");
+
+    // ★追加: クライアントサイドでのみレンダリングを許可
+    useEffect(() => {
+        setIsMounted(true);
+    }, []);
 
     // 学年リストの生成
     const memberGrades = useMemo(() => {
@@ -14620,6 +15466,11 @@ export function ChartsClient({ category, events, members }: Props) {
 
         return { eventTrendData: trend, attendanceData: ranking, eventTypeData: pieData };
     }, [events, members, targetMemberIds]);
+
+    // ★修正: マウント前はローディングを表示
+    if (!isMounted) {
+        return <div className="flex h-[500px] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-slate-300" /></div>;
+    }
 
     return (
         <div className="space-y-6 pb-24">
@@ -14719,11 +15570,11 @@ export function ChartsClient({ category, events, members }: Props) {
 --- START OF FILE src/app/teams/[id]/stats/page.tsx ---
 
 import { createClient } from "@/utils/supabase/server";
-import { ChartsClient } from "./charts-client";
+import { ChartsClient } from "./charts-client"; // ★修正: 通常のインポートに戻す
 import { redirect } from "next/navigation";
 import { Role, hasRole } from "@/lib/permissions";
 import { ROLES } from "@/lib/constants";
-import { EventForStats } from "@/types/app"; // ★追加
+import { EventForStats } from "@/types/app";
 
 export default async function TeamStatsPage({ params }: { params: Promise<{ id: string }> }) {
     const { id: teamId } = await params;
@@ -14767,7 +15618,6 @@ export default async function TeamStatsPage({ params }: { params: Promise<{ id: 
         .eq("team_id", teamId)
         .order("graduation_year", { ascending: false });
 
-    // ★修正: 明示的に型変換を行い、as any を回避
     const formattedEvents: EventForStats[] = (events || []).map((e) => ({
         id: e.id,
         title: e.title,
@@ -15276,6 +16126,8 @@ export function AddToCalendarButton({ event }: Props) {
 
 --- START OF FILE src/components/announcement-card.tsx ---
 
+"use client";
+
 import Link from "next/link";
 import { format } from "date-fns";
 import { ja } from "date-fns/locale";
@@ -15283,21 +16135,42 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { CheckCircle2, AlertCircle, ChevronRight, Bell, CalendarClock } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { AnnouncementWithTeam } from "@/types/app"; // ★追加
+import { AnnouncementWithTeam } from "@/types/app";
+import { useState } from "react";
+import { markAsRead } from "@/actions/announcement-actions";
+import { useRouter } from "next/navigation";
 
 type Props = {
-    announcement: AnnouncementWithTeam; // ★型修正
+    announcement: AnnouncementWithTeam;
     currentUserId: string;
 };
 
 export function AnnouncementCard({ announcement: info, currentUserId }: Props) {
-    const myRead = info.announcement_reads?.find((r) => r.user_id === currentUserId);
-    const isRead = !!myRead;
-    const isImportant = info.importance === "high";
+    const router = useRouter();
+    // 初期状態: サーバーからのデータで既読かどうか判定
+    const initialIsRead = info.announcement_reads?.some((r) => r.user_id === currentUserId);
 
+    // ローカルStateで即時反映を実現
+    const [isRead, setIsRead] = useState(initialIsRead);
+
+    const isImportant = info.importance === "high";
     const now = new Date();
     const scheduledDate = info.scheduled_at ? new Date(info.scheduled_at) : new Date(info.created_at || now);
     const isScheduled = scheduledDate > now;
+
+    // クリック時のハンドラ
+    const handleClick = () => {
+        if (!isRead && !isScheduled) {
+            // 1. 即座に既読にする (Optimistic UI)
+            setIsRead(true);
+
+            // 2. バックグラウンドで既読APIを叩く
+            markAsRead(info.id).then(() => {
+                // 3. 完了したらルーターをリフレッシュして、全体の未読バッジ等も更新
+                router.refresh();
+            });
+        }
+    };
 
     const borderClass = isScheduled
         ? "border-l-4 border-l-slate-300 bg-slate-50 opacity-70"
@@ -15308,7 +16181,11 @@ export function AnnouncementCard({ announcement: info, currentUserId }: Props) {
                 : "border-l-4 border-l-primary bg-white";
 
     return (
-        <Link href={`/information/${info.id}`} className="block group w-full">
+        <Link
+            href={`/information/${info.id}`}
+            className="block group w-full"
+            onClick={handleClick} // クリックイベントを追加
+        >
             <Card className={`border-0 shadow-soft rounded-xl transition-all hover:shadow-md active:scale-[0.99] overflow-hidden ${borderClass} w-full`}>
                 <CardContent className="p-4 flex gap-4 items-start w-full">
                     <div className={`mt-1 p-2 rounded-full flex-shrink-0 ${isScheduled ? 'bg-slate-200 text-slate-500' :
@@ -15377,103 +16254,26 @@ export function AnnouncementCard({ announcement: info, currentUserId }: Props) {
 --- START OF FILE src/components/app-layout.tsx ---
 
 import { SidebarContent } from "./sidebar-content";
-import { createClient } from "@/utils/supabase/server";
 import { MobileNav } from "./mobile-nav";
 import { MobileCreateFab } from "./mobile-create-fab";
 import { RealtimeTracker } from "./realtime-tracker";
 import { MobileHeader } from "./mobile-header";
-import { Role } from "@/lib/permissions";
-import { GlobalData } from "@/types/app";
+import { getLayoutData } from "@/lib/fetchers";
 
 export async function AppLayout({ children }: { children: React.ReactNode }) {
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
+    const data = await getLayoutData();
 
-    if (!user) return <>{children}</>;
+    if (!data) return <>{children}</>;
 
-    const [familyRes, adminRes, ownedRes, profileRes] = await Promise.all([
-        supabase.from("family_users").select("family_id").eq("user_id", user.id).single(),
-        supabase.from("team_admins").select("role, team_id").eq("user_id", user.id),
-        supabase.from("teams").select("id").eq("owner_id", user.id),
-        supabase.from("profiles").select("avatar_url, name").eq("id", user.id).single()
-    ]);
+    const { user, unreadCount, globalData, permissions } = data;
 
-    const familyUser = familyRes.data;
-    const adminRoles = adminRes.data || [];
-    const ownedTeams = ownedRes.data || [];
-    const userProfile = profileRes.data;
-
-    const userRolesMap = new Map<string, Role>();
-    ownedTeams.forEach((t) => userRolesMap.set(t.id, 'owner'));
-    adminRoles.forEach((r) => {
-        if (!userRolesMap.has(r.team_id)) userRolesMap.set(r.team_id, r.role as Role);
+    // 管理可能なチームのみを抽出（FAB用）
+    const manageableTeams = globalData.teams.filter(t => {
+        const role = globalData.userRolesMap[t.id];
+        return role === 'owner' || role === 'admin' || role === 'manager';
     });
 
-    let familyTeamIds: string[] = [];
-    if (familyUser) {
-        const { data: familyMembers } = await supabase.from("members").select("team_id").eq("family_id", familyUser.family_id);
-        familyTeamIds = familyMembers?.map(m => m.team_id) || [];
-        familyTeamIds.forEach(id => {
-            if (!userRolesMap.has(id)) userRolesMap.set(id, 'general');
-        });
-    }
-
-    const allTeamIds = Array.from(userRolesMap.keys());
-    const manageableTeamIds = Array.from(userRolesMap.entries())
-        .filter(([_, role]) => ['owner', 'admin', 'manager'].includes(role))
-        .map(([id]) => id);
-
-    // 並列データ取得
-    const [teamsRes, announcementsRes, etRes, ltRes, dtRes, atRes, groupsRes] = await Promise.all([
-        allTeamIds.length > 0
-            ? supabase.from("teams").select("id, name, logo_url, category, event_type_config, grade_config, fiscal_year_start_month, fiscal_year_start_day").in("id", allTeamIds).order("name")
-            : Promise.resolve({ data: [] }),
-
-        allTeamIds.length > 0
-            ? supabase.from("announcements").select("id").in("team_id", allTeamIds).gte("created_at", new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString())
-            : Promise.resolve({ data: [] }),
-
-        manageableTeamIds.length > 0 ? supabase.from("event_templates").select("*").in("team_id", manageableTeamIds) : Promise.resolve({ data: [] }),
-        manageableTeamIds.length > 0 ? supabase.from("location_templates").select("*").in("team_id", manageableTeamIds) : Promise.resolve({ data: [] }),
-        manageableTeamIds.length > 0 ? supabase.from("description_templates").select("*").in("team_id", manageableTeamIds) : Promise.resolve({ data: [] }),
-        manageableTeamIds.length > 0 ? supabase.from("announcement_templates").select("*").in("team_id", manageableTeamIds) : Promise.resolve({ data: [] }),
-        manageableTeamIds.length > 0 ? supabase.from("groups").select("*").in("team_id", manageableTeamIds).order("name") : Promise.resolve({ data: [] }),
-    ]);
-
-    const myTeams = teamsRes.data || [];
-
-    let unreadCount = 0;
-    const recentAnnouncements = announcementsRes.data || [];
-    if (recentAnnouncements.length > 0) {
-        const { data: myReads } = await supabase
-            .from("announcement_reads")
-            .select("announcement_id")
-            .eq("user_id", user.id)
-            .in("announcement_id", recentAnnouncements.map((a) => a.id));
-        const readIds = new Set(myReads?.map(r => r.announcement_id));
-        unreadCount = recentAnnouncements.filter((a) => !readIds.has(a.id)).length;
-    }
-
-    const globalData: GlobalData = {
-        teams: myTeams,
-        groups: groupsRes.data || [],
-        eventTemplates: etRes.data || [],
-        locationTemplates: ltRes.data || [],
-        descTemplates: dtRes.data || [],
-        announcementTemplates: atRes.data || [],
-        userRolesMap: Object.fromEntries(userRolesMap),
-        userAvatarUrl: userProfile?.avatar_url || null,
-        userName: userProfile?.name || null,
-    };
-
-    const permissions = {
-        isFamily: !!familyUser,
-        isManager: manageableTeamIds.length > 0,
-        isAdmin: ownedTeams.length > 0
-    };
-
     return (
-        // ★修正: overflow-x-hidden をルートに追加して横スクロールを完全に防止
         <div className="flex min-h-screen w-full bg-[#F8F9FA] overflow-x-hidden">
             <aside className="hidden md:block w-80 border-r bg-white fixed inset-y-0 z-30 shadow-sm">
                 <SidebarContent
@@ -15485,7 +16285,6 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
                 />
             </aside>
 
-            {/* ★修正: w-full と overflow-x-hidden をここにも追加して、メインコンテンツのはみ出しを確実に防ぐ */}
             <div className="flex-1 flex flex-col md:pl-80 mb-16 md:mb-0 w-full max-w-full overflow-x-hidden">
                 <MobileHeader
                     email={user.email || ""}
@@ -15508,9 +16307,9 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
                 globalData={globalData}
             />
 
-            {manageableTeamIds.length > 0 && (
+            {permissions.isManager && (
                 <MobileCreateFab
-                    teams={globalData.teams.filter((t) => manageableTeamIds.includes(t.id))}
+                    teams={manageableTeams}
                     groups={globalData.groups}
                     eventTemplates={globalData.eventTemplates}
                     locationTemplates={globalData.locationTemplates}
@@ -15536,18 +16335,17 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { format, addDays, getDay } from "date-fns";
 import { ja } from "date-fns/locale";
-import { CalendarIcon, Loader2, Plus, CalendarClock, Repeat, Copy, MapPin, Target, X } from "lucide-react";
+import { Loader2, Plus, CalendarClock, Repeat, Copy, MapPin, Target, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { DEFAULT_GRADE_CONFIG, GradeConfig } from "@/lib/grade-logic";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 import { FormError } from "@/components/ui/form-error";
-import { GlobalData } from "@/types/app";
+import { GlobalData, EventWithMyAttendance } from "@/types/app";
 import { TEAM_CATEGORY } from "@/lib/constants";
 import { GroupTreeSelect } from "@/components/group-tree-select";
 
@@ -15642,44 +16440,92 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
         }));
     };
 
+    // Optimistic UI用のイベント発火ヘルパー
+    const dispatchOptimisticEvent = (tempId: string) => {
+        if (isRecurring) return; // 繰り返しイベントは複雑なので対象外とする
+
+        // 日付と時刻の結合
+        const startDateTime = new Date(date!);
+        const [sh, sm] = formData.startTime.split(":").map(Number);
+        startDateTime.setHours(sh, sm);
+
+        let endDateTime = null;
+        if (formData.endTime) {
+            endDateTime = new Date(startDateTime);
+            const [eh, em] = formData.endTime.split(":").map(Number);
+            endDateTime.setHours(eh, em);
+        }
+
+        const optimisticEvent: EventWithMyAttendance = {
+            id: tempId,
+            team_id: selectedTeamId,
+            title: formData.title,
+            event_type: formData.eventType,
+            start_at: startDateTime.toISOString(),
+            end_at: endDateTime ? endDateTime.toISOString() : null,
+            location: formData.location || null,
+            location_url: formData.locationUrl || null,
+            description: formData.description || null,
+            scheduled_at: formData.scheduledAt ? new Date(formData.scheduledAt).toISOString() : null,
+            created_at: new Date().toISOString(),
+            target_grad_years: null, // UI上では考慮しない
+            target_group_ids: null,
+            // 結合データ
+            teams: currentTeam ? { name: currentTeam.name, logo_url: currentTeam.logo_url } : null,
+            attendances: [],
+            myAttendance: { required: 0, completed: 0 }
+        };
+
+        window.dispatchEvent(new CustomEvent('OPTIMISTIC_EVENT_ADD', { detail: optimisticEvent }));
+    };
+
+    const dispatchRollback = (tempId: string) => {
+        window.dispatchEvent(new CustomEvent('OPTIMISTIC_EVENT_REMOVE', { detail: tempId }));
+    };
+
     const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
-        e.preventDefault(); // 重要: ブラウザのデフォルト送信とNext.jsの介入を防ぐ
+        e.preventDefault();
         setErrors({});
 
+        // 1. バリデーション（必須項目チェック）
         if (!date && !isRecurring) {
             setErrors({ startAt: ["日付を選択してください"] });
             return;
         }
 
-        // ★最優先: 即座にダイアログを閉じる
+        // 2. FormDataの構築
+        const fd = new FormData(e.currentTarget);
+        Object.entries(formData).forEach(([key, value]) => {
+            if (value) fd.set(key, value);
+        });
+
+        if (formData.scheduledAt) {
+            const scheduledDate = new Date(formData.scheduledAt);
+            fd.set("scheduledAt", scheduledDate.toISOString());
+        }
+
+        if (targetType === "all") {
+            fd.delete("targetGradYears");
+            fd.delete("targetGroupIds");
+        } else {
+            fd.delete("targetGroupIds");
+            selectedGroupIds.forEach(id => fd.append("targetGroupIds", id));
+        }
+
+        // 3. Optimistic Update (繰り返し以外)
+        const tempId = `temp-${Date.now()}`;
+        if (!isRecurring) {
+            dispatchOptimisticEvent(tempId);
+        }
+
+        // 4. 即座にダイアログを閉じる
         if (onSuccess) onSuccess();
 
-        // 閉じた後にローディング表示
         const loadingToast = toast.loading("イベントを作成中...");
         setIsSubmitting(true);
 
         try {
-            // FormDataの構築
-            const fd = new FormData(e.currentTarget);
-
-            // State管理している値のマージ
-            Object.entries(formData).forEach(([key, value]) => {
-                if (value) fd.set(key, value);
-            });
-
-            if (formData.scheduledAt) {
-                const scheduledDate = new Date(formData.scheduledAt);
-                fd.set("scheduledAt", scheduledDate.toISOString());
-            }
-
-            if (targetType === "all") {
-                fd.delete("targetGradYears");
-                fd.delete("targetGroupIds");
-            } else {
-                fd.delete("targetGroupIds");
-                selectedGroupIds.forEach(id => fd.append("targetGroupIds", id));
-            }
-
+            // 日付処理
             const startDateTime = new Date(isRecurring ? (fd.get("repeatStartDate") as string) : date!);
             const [sh, sm] = formData.startTime.split(":").map(Number);
             startDateTime.setHours(sh, sm);
@@ -15705,24 +16551,33 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
             toast.dismiss(loadingToast);
 
             if (res.error || res.fieldErrors) {
-                // エラー時はダイアログが閉じているためToastで詳細を通知するしかない
-                if (res.fieldErrors) setErrors(res.fieldErrors); // これは表示されないがstateとしては更新
-                if (res.error) toast.error(res.error, { duration: 5000 });
+                // エラー時はロールバック
+                if (!isRecurring) dispatchRollback(tempId);
+
+                const errorMsg = res.error || "入力内容に誤りがあります";
+                toast.error(errorMsg, { duration: 5000 });
                 if (res.fieldErrors) {
-                    toast.error("入力内容に誤りがあります", { duration: 5000 });
+                    console.error("Field Errors:", res.fieldErrors);
                 }
             } else {
                 toast.success(res.count ? `${res.count}件の予定を作成しました` : "作成しました");
+
+                // 成功したらルーター更新（これにより正式なデータが降ってきて、tempは消える）
+                router.refresh();
+
+                // リダイレクト処理
                 if (!isRecurring && res.id) router.push(`/events/${res.id}`);
                 else router.push("/events");
-                router.refresh();
             }
         } catch (e) {
             toast.dismiss(loadingToast);
+            // エラー時はロールバック
+            if (!isRecurring) dispatchRollback(tempId);
+
             toast.error("通信エラーが発生しました");
-        } finally {
-            setIsSubmitting(false);
+            console.error(e);
         }
+        // setIsSubmitting(false) はコンポーネントがアンマウントされている可能性があるため省略
     };
 
     const weekDays = [
@@ -16013,10 +16868,11 @@ import { Loader2, Send, CalendarClock, Copy, Target, X } from "lucide-react";
 import { toast } from "sonner";
 import { FormError } from "@/components/ui/form-error";
 import { cn } from "@/lib/utils";
-import { GlobalData } from "@/types/app";
+import { GlobalData, AnnouncementWithTeam } from "@/types/app";
 import { DEFAULT_GRADE_CONFIG, GradeConfig } from "@/lib/grade-logic";
 import { TEAM_CATEGORY } from "@/lib/constants";
 import { GroupTreeSelect } from "@/components/group-tree-select";
+import { useRouter } from "next/navigation";
 
 type GradeOption = { offset: number; label: string; };
 
@@ -16029,6 +16885,7 @@ type Props = {
 };
 
 export function CreateInfoForm({ teams, groups = [], defaultTeamId, announcementTemplates = [], onSuccess }: Props) {
+    const router = useRouter();
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [errors, setErrors] = useState<Record<string, string[]>>({});
 
@@ -16038,6 +16895,7 @@ export function CreateInfoForm({ teams, groups = [], defaultTeamId, announcement
     const [title, setTitle] = useState("");
     const [content, setContent] = useState("");
     const [scheduledAt, setScheduledAt] = useState("");
+    const [importance, setImportance] = useState("normal");
     const [targetType, setTargetType] = useState<"all" | "select">("all");
 
     const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
@@ -16054,47 +16912,85 @@ export function CreateInfoForm({ teams, groups = [], defaultTeamId, announcement
         }
     };
 
+    // Optimistic UI用のイベント発火ヘルパー
+    const dispatchOptimisticInfo = (tempId: string) => {
+        const optimisticInfo: AnnouncementWithTeam = {
+            id: tempId,
+            team_id: selectedTeamId,
+            title: title,
+            content: content,
+            importance: importance,
+            scheduled_at: scheduledAt ? new Date(scheduledAt).toISOString() : null,
+            created_at: new Date().toISOString(),
+            created_by: "me", // 仮
+            target_grad_years: null,
+            target_group_ids: null,
+            // 結合データ
+            teams: currentTeam ? { name: currentTeam.name, logo_url: currentTeam.logo_url } : null,
+            announcement_reads: [] // 既読なし
+        };
+
+        window.dispatchEvent(new CustomEvent('OPTIMISTIC_INFO_ADD', { detail: optimisticInfo }));
+    };
+
+    const dispatchRollback = (tempId: string) => {
+        window.dispatchEvent(new CustomEvent('OPTIMISTIC_INFO_REMOVE', { detail: tempId }));
+    };
+
     const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault();
         setErrors({});
 
-        // ★最優先: 即座に閉じる
+        // 1. FormDataの構築
+        const formData = new FormData(e.currentTarget);
+
+        if (scheduledAt) {
+            const date = new Date(scheduledAt);
+            formData.set("scheduledAt", date.toISOString());
+        }
+
+        if (title) formData.set("title", title);
+        if (content) formData.set("content", content);
+        formData.set("importance", importance);
+
+        if (targetType === "all") {
+            formData.delete("targetGradYears");
+            formData.delete("targetGroupIds");
+        } else {
+            formData.delete("targetGroupIds");
+            selectedGroupIds.forEach(id => formData.append("targetGroupIds", id));
+        }
+
+        // 2. Optimistic Update
+        const tempId = `temp-${Date.now()}`;
+        dispatchOptimisticInfo(tempId);
+
+        // 3. 即座にダイアログを閉じる
         if (onSuccess) onSuccess();
 
         const loadingToast = toast.loading(scheduledAt ? "予約設定中..." : "お知らせを配信中...");
         setIsSubmitting(true);
 
         try {
-            const formData = new FormData(e.currentTarget);
-
-            if (scheduledAt) {
-                const date = new Date(scheduledAt);
-                formData.set("scheduledAt", date.toISOString());
-            }
-
-            if (title) formData.set("title", title);
-            if (content) formData.set("content", content);
-
-            if (targetType === "all") {
-                formData.delete("targetGradYears");
-                formData.delete("targetGroupIds");
-            } else {
-                formData.delete("targetGroupIds");
-                selectedGroupIds.forEach(id => formData.append("targetGroupIds", id));
-            }
-
             const res = await createAnnouncement(formData);
 
             toast.dismiss(loadingToast);
 
             if (res.error || res.fieldErrors) {
-                if (res.fieldErrors) setErrors(res.fieldErrors);
-                if (res.error) toast.error(res.error, { duration: 5000 });
+                // エラー時はロールバック
+                dispatchRollback(tempId);
+
+                const errorMsg = res.error || "入力内容に誤りがあります";
+                toast.error(errorMsg, { duration: 5000 });
                 if (res.fieldErrors) {
-                    toast.error("入力内容に誤りがあります", { duration: 5000 });
+                    console.error("Field Errors:", res.fieldErrors);
                 }
             } else {
                 toast.success(scheduledAt ? "予約投稿を保存しました" : "お知らせを配信しました");
+
+                router.refresh();
+
+                // フォームのリセット
                 setTitle("");
                 setContent("");
                 setScheduledAt("");
@@ -16103,9 +16999,8 @@ export function CreateInfoForm({ teams, groups = [], defaultTeamId, announcement
             }
         } catch {
             toast.dismiss(loadingToast);
+            dispatchRollback(tempId);
             toast.error("通信エラーが発生しました");
-        } finally {
-            setIsSubmitting(false);
         }
     };
 
@@ -16134,7 +17029,12 @@ export function CreateInfoForm({ teams, groups = [], defaultTeamId, announcement
 
                     <div className="space-y-2">
                         <Label>重要度</Label>
-                        <RadioGroup name="importance" defaultValue="normal" className="flex flex-wrap gap-4 p-1">
+                        <RadioGroup
+                            name="importance"
+                            value={importance}
+                            onValueChange={setImportance}
+                            className="flex flex-wrap gap-4 p-1"
+                        >
                             <div className="flex items-center space-x-2"><RadioGroupItem value="normal" id="normal" /><Label htmlFor="normal" className="font-normal cursor-pointer text-slate-700">通常</Label></div>
                             <div className="flex items-center space-x-2"><RadioGroupItem value="high" id="high" className="text-red-500 border-red-500 text-red-600 focus:ring-red-500" /><Label htmlFor="high" className="font-bold cursor-pointer text-red-600">重要</Label></div>
                         </RadioGroup>
@@ -17945,18 +18845,15 @@ export function OfflineIndicator() {
     const [isOffline, setIsOffline] = useState(false);
 
     useEffect(() => {
-        // 状態変更時のハンドラ
+        // マウント後に現在の状態を確認してセット
+        setIsOffline(!navigator.onLine);
+
         const handleOnline = () => setIsOffline(false);
         const handleOffline = () => setIsOffline(true);
 
-        // イベントリスナー登録
         window.addEventListener("online", handleOnline);
         window.addEventListener("offline", handleOffline);
 
-        // 初期状態チェック
-        setIsOffline(!navigator.onLine);
-
-        // クリーンアップ
         return () => {
             window.removeEventListener("online", handleOnline);
             window.removeEventListener("offline", handleOffline);
@@ -17966,7 +18863,6 @@ export function OfflineIndicator() {
     if (!isOffline) return null;
 
     return (
-        // モバイルナビ(bottom-16)と被らないように位置調整
         <div className="fixed bottom-20 left-4 right-4 md:bottom-6 md:left-auto md:right-6 z-[100] animate-in slide-in-from-bottom-4 fade-in duration-300">
             <div className="bg-slate-900/90 text-white px-4 py-3 rounded-2xl shadow-xl flex items-center gap-3 text-sm font-bold backdrop-blur-md border border-white/10">
                 <div className="bg-red-500/20 p-2 rounded-full flex-shrink-0">
@@ -17981,6 +18877,42 @@ export function OfflineIndicator() {
                 </div>
             </div>
         </div>
+    );
+}
+
+
+--- START OF FILE src/components/optimized-avatar.tsx ---
+
+"use client";
+
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import Image from "next/image";
+import { cn } from "@/lib/utils";
+
+type Props = {
+    src: string | null | undefined;
+    fallback: string;
+    className?: string;
+    alt?: string;
+};
+
+export function OptimizedAvatar({ src, fallback, className, alt = "Avatar" }: Props) {
+    return (
+        <Avatar className={cn("relative overflow-hidden", className)}>
+            {src ? (
+                <Image
+                    src={src}
+                    alt={alt}
+                    fill
+                    sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
+                    className="object-cover"
+                    priority={false} // 遅延読み込み有効
+                />
+            ) : null}
+            <AvatarFallback className="bg-slate-100 text-slate-500 font-bold">
+                {fallback}
+            </AvatarFallback>
+        </Avatar>
     );
 }
 
@@ -18384,6 +19316,33 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
 }
 
 
+--- START OF FILE src/components/skeletons.tsx ---
+
+import { Card, CardHeader, CardContent } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+
+export function DashboardListSkeleton() {
+    return (
+        <Card className="border-0 shadow-soft rounded-3xl overflow-hidden bg-white h-full">
+            <CardHeader className="border-b bg-slate-50/50 px-5 py-4">
+                <Skeleton className="h-6 w-48 rounded-lg" />
+            </CardHeader>
+            <CardContent className="p-4 md:p-6 space-y-4">
+                {[...Array(5)].map((_, i) => (
+                    <div key={i} className="flex gap-4 p-4 border rounded-2xl bg-white">
+                        <Skeleton className="w-14 h-14 rounded-2xl flex-shrink-0" />
+                        <div className="flex-1 space-y-2 py-1">
+                            <Skeleton className="h-4 w-3/4" />
+                            <Skeleton className="h-3 w-1/2" />
+                        </div>
+                    </div>
+                ))}
+            </CardContent>
+        </Card>
+    );
+}
+
+
 --- START OF FILE src/components/team-nav.tsx ---
 
 "use client";
@@ -18744,7 +19703,6 @@ function AvatarFallback({
 }
 
 export { Avatar, AvatarImage, AvatarFallback }
-
 
 
 --- START OF FILE src/components/ui/badge.tsx ---
@@ -20967,27 +21925,43 @@ export { Toggle, toggleVariants }
 
 --- START OF FILE src/hooks/use-media-query.ts ---
 
+"use client";
+
 import { useState, useEffect } from "react";
 
 export function useMediaQuery(query: string) {
-  // 初期値をfalseにしておく (SSR対策)
-  const [value, setValue] = useState(false);
+  // SSR時はfalse、クライアントでも初期レンダリングはfalse
+  const [matches, setMatches] = useState(false);
 
   useEffect(() => {
-    const result = window.matchMedia(query);
+    // マウント後にメディアクエリを評価
+    const media = window.matchMedia(query);
 
-    // マウント時に一度だけ値をセット
-    setValue(result.matches);
+    // 初期値をセット
+    setMatches(media.matches);
 
-    function onChange(event: MediaQueryListEvent) {
-      setValue(event.matches);
+    const listener = (event: MediaQueryListEvent) => {
+      setMatches(event.matches);
+    };
+
+    // モダンブラウザ対応
+    if (media.addEventListener) {
+      media.addEventListener("change", listener);
+    } else {
+      // 古いブラウザ（Safari等）のフォールバック
+      media.addListener(listener);
     }
 
-    result.addEventListener("change", onChange);
-    return () => result.removeEventListener("change", onChange);
+    return () => {
+      if (media.removeEventListener) {
+        media.removeEventListener("change", listener);
+      } else {
+        media.removeListener(listener);
+      }
+    };
   }, [query]);
 
-  return value;
+  return matches;
 }
 
 
@@ -21248,6 +22222,188 @@ export function toJstDate(dateStr: string): Date {
     const localOffset = date.getTimezoneOffset() * 60 * 1000;
     return new Date(date.getTime() + jstOffset + localOffset);
 }
+
+
+--- START OF FILE src/lib/fetchers.ts ---
+
+import { cache } from "react";
+import { createClient } from "@/utils/supabase/server";
+import { ROLES } from "@/lib/constants";
+import { Role } from "@/lib/permissions";
+import { GlobalData, UserPermissions } from "@/types/app";
+import { unstable_cache } from "next/cache";
+// ★追加: Cookieを使わないクライアント作成用
+import { createClient as createSupabaseClient } from "@supabase/supabase-js";
+import { Database } from "@/types/supabase";
+
+export type UserContext = {
+    user: any;
+    allTeamIds: string[];
+    roleMap: Map<string, Role>;
+    manageableTeamIds: Set<string>;
+    familyMembers: any[];
+    familyUser: any;
+    userProfile: any;
+};
+
+// ユーザー認証は動的なので cache (Request Memoization) のみ
+export const getUserContext = cache(async (): Promise<UserContext | null> => {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return null;
+
+    const [adminRes, familyRes, ownedRes, profileRes] = await Promise.all([
+        supabase.from("team_admins").select("team_id, role").eq("user_id", user.id),
+        supabase.from("family_users").select("family_id").eq("user_id", user.id).single(),
+        supabase.from("teams").select("id").eq("owner_id", user.id),
+        supabase.from("profiles").select("*").eq("id", user.id).single()
+    ]);
+
+    const adminRoles = adminRes.data || [];
+    const familyUser = familyRes.data;
+    const ownedTeams = ownedRes.data || [];
+    const userProfile = profileRes.data;
+
+    let familyMembers: any[] = [];
+    let familyTeamIds: string[] = [];
+
+    if (familyUser) {
+        const { data } = await supabase.from("members")
+            .select("id, name, team_id, avatar_url, graduation_year, group_members(group_id)")
+            .eq("family_id", familyUser.family_id);
+        familyMembers = data || [];
+        familyTeamIds = familyMembers.map(m => m.team_id);
+    }
+
+    const roleMap = new Map<string, Role>();
+    ownedTeams.forEach(t => roleMap.set(t.id, ROLES.OWNER));
+    adminRoles.forEach(a => {
+        if (!roleMap.has(a.team_id)) roleMap.set(a.team_id, a.role as Role);
+    });
+
+    familyTeamIds.forEach(id => {
+        if (!roleMap.has(id)) roleMap.set(id, ROLES.GENERAL);
+    });
+
+    const allTeamIds = Array.from(roleMap.keys());
+
+    const manageableTeamIds = new Set<string>();
+    roleMap.forEach((role, teamId) => {
+        if (role === 'owner' || role === 'admin' || role === 'manager') {
+            manageableTeamIds.add(teamId);
+        }
+    });
+
+    return {
+        user,
+        allTeamIds,
+        roleMap,
+        manageableTeamIds,
+        familyMembers,
+        familyUser,
+        userProfile
+    };
+});
+
+// ★キャッシュされるデータ取得関数 (DBアクセス部分)
+// Cookie依存の createClient ではなく、Service Role Key を使った Admin Client を使用する
+const fetchLayoutDataInternal = async (userId: string, allTeamIds: string[], manageableTeamIds: string[]) => {
+    // ★修正: Admin Clientの作成
+    const supabase = createSupabaseClient<Database>(
+        process.env.NEXT_PUBLIC_SUPABASE_URL!,
+        process.env.SUPABASE_SERVICE_ROLE_KEY!,
+        {
+            auth: {
+                autoRefreshToken: false,
+                persistSession: false
+            }
+        }
+    );
+
+    const [teamsRes, announcementsRes, etRes, ltRes, dtRes, atRes, groupsRes] = await Promise.all([
+        allTeamIds.length > 0
+            ? supabase.from("teams").select("id, name, logo_url, category, event_type_config, grade_config, fiscal_year_start_month, fiscal_year_start_day").in("id", allTeamIds).order("name")
+            : Promise.resolve({ data: [] }),
+
+        allTeamIds.length > 0
+            ? supabase.from("announcements").select("id").in("team_id", allTeamIds).gte("created_at", new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString())
+            : Promise.resolve({ data: [] }),
+
+        manageableTeamIds.length > 0 ? supabase.from("event_templates").select("*").in("team_id", manageableTeamIds) : Promise.resolve({ data: [] }),
+        manageableTeamIds.length > 0 ? supabase.from("location_templates").select("*").in("team_id", manageableTeamIds) : Promise.resolve({ data: [] }),
+        manageableTeamIds.length > 0 ? supabase.from("description_templates").select("*").in("team_id", manageableTeamIds) : Promise.resolve({ data: [] }),
+        manageableTeamIds.length > 0 ? supabase.from("announcement_templates").select("*").in("team_id", manageableTeamIds) : Promise.resolve({ data: [] }),
+        manageableTeamIds.length > 0 ? supabase.from("groups").select("*").in("team_id", manageableTeamIds).order("name") : Promise.resolve({ data: [] }),
+    ]);
+
+    return {
+        teams: teamsRes.data || [],
+        announcements: announcementsRes.data || [],
+        eventTemplates: etRes.data || [],
+        locationTemplates: ltRes.data || [],
+        descTemplates: dtRes.data || [],
+        announcementTemplates: atRes.data || [],
+        groups: groupsRes.data || [],
+    };
+};
+
+export const getLayoutData = cache(async () => {
+    const ctx = await getUserContext();
+    if (!ctx) return null;
+
+    const { user, allTeamIds, manageableTeamIds, roleMap, familyUser, userProfile } = ctx;
+    const supabase = await createClient(); // ここはキャッシュ外なので通常クライアントでOK
+
+    const getCachedData = unstable_cache(
+        async () => fetchLayoutDataInternal(user.id, allTeamIds, Array.from(manageableTeamIds)),
+        [`layout-data-${user.id}`], // キャッシュキー
+        {
+            revalidate: 60, // 60秒間はキャッシュを維持
+            tags: [`layout-${user.id}`]
+        }
+    );
+
+    const data = await getCachedData();
+
+    // 未読カウント計算 (ここは動的なのでキャッシュしない)
+    let unreadCount = 0;
+    const recentAnnouncements = data.announcements;
+
+    if (recentAnnouncements.length > 0) {
+        const { data: myReads } = await supabase
+            .from("announcement_reads")
+            .select("announcement_id")
+            .eq("user_id", user.id)
+            .in("announcement_id", recentAnnouncements.map((a: any) => a.id));
+        const readIds = new Set(myReads?.map(r => r.announcement_id));
+        unreadCount = recentAnnouncements.filter((a: any) => !readIds.has(a.id)).length;
+    }
+
+    const globalData: GlobalData = {
+        teams: data.teams,
+        groups: data.groups,
+        eventTemplates: data.eventTemplates,
+        locationTemplates: data.locationTemplates,
+        descTemplates: data.descTemplates,
+        announcementTemplates: data.announcementTemplates,
+        userRolesMap: Object.fromEntries(roleMap),
+        userAvatarUrl: userProfile?.avatar_url || null,
+        userName: userProfile?.name || null,
+    };
+
+    const permissions: UserPermissions = {
+        isFamily: !!familyUser,
+        isManager: manageableTeamIds.size > 0,
+        isAdmin: Array.from(roleMap.values()).includes(ROLES.OWNER)
+    };
+
+    return {
+        user,
+        unreadCount,
+        globalData,
+        permissions
+    };
+});
 
 
 --- START OF FILE src/lib/grade-logic.ts ---
@@ -22043,6 +23199,27 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
+// ★追加: Supabase Storageの画像リサイズ用ヘルパー
+export function getResizedImageUrl(url: string | null | undefined, width: number = 100, quality: number = 80): string {
+  if (!url) return "";
+
+  // Supabase StorageのURLかチェック
+  if (url.includes("supabase.co/storage/v1/object/public")) {
+    // 既にクエリパラメータがある場合は & でつなぐ、なければ ? で開始
+    const separator = url.includes("?") ? "&" : "?";
+    // render/image エンドポイント経由でのリサイズ指定
+    // 注意: Supabaseプロジェクトの設定で Image Transformation が有効になっている必要があります
+    // 無料プランでも基本的なリサイズは機能しますが、
+    // 確実に動作させるには `transform` 構文ではなく Next.js の Image Optimization を噛ませるのが一般的です。
+    // ここでは簡易的な cache-bust 対策と、将来的な transform 対応のための基盤とします。
+
+    // Supabase Proプラン以上であれば以下が機能します:
+    // return `${url}${separator}width=${width}&quality=${quality}&resize=cover`;
+
+    return url;
+  }
+  return url;
+}
 
 
 --- START OF FILE src/middleware.ts ---
@@ -22074,7 +23251,7 @@ export type Team = Database['public']['Tables']['teams']['Row'];
 export type Event = Database['public']['Tables']['events']['Row'];
 export type Announcement = Database['public']['Tables']['announcements']['Row'];
 export type Member = Database['public']['Tables']['members']['Row'] & {
-    birthday?: string | null; // 追加
+    birthday?: string | null;
 };
 export type Attendance = Database['public']['Tables']['attendances']['Row'];
 export type Group = Database['public']['Tables']['groups']['Row'];
@@ -22089,7 +23266,14 @@ export type AnyTemplate = EventTemplate | LocationTemplate | DescriptionTemplate
 // 拡張型
 export type EventWithTeam = Event & {
     teams: Pick<Team, 'name' | 'logo_url'> | null;
-    attendances: Pick<Attendance, 'status'>[];
+    attendances: Pick<Attendance, 'status' | 'note' | 'member_id'>[];
+};
+
+export type EventWithMyAttendance = EventWithTeam & {
+    myAttendance?: {
+        required: number;
+        completed: number;
+    };
 };
 
 export type EventForStats = Pick<Event, 'id' | 'title' | 'start_at' | 'event_type'> & {
@@ -22105,10 +23289,8 @@ export type MemberWithTeam = Member & {
     teams: Pick<Team, 'name' | 'category'> | null;
 };
 
-// ★修正: グループ情報と統合された権限情報を持つメンバー型
 export type UnifiedMember = Member & {
     group_ids: string[];
-    // 表示用に追加情報
     is_owner?: boolean;
     email?: string | null;
 };

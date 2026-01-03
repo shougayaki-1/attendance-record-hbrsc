@@ -326,9 +326,10 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                 </Button>
             </DialogTrigger>
 
+            {/* 幅制限とスクロール設定を修正 */}
             <DialogContent className="w-full max-w-[95vw] sm:max-w-6xl max-h-[90vh] flex flex-col p-4 sm:p-6 rounded-2xl">
                 <DialogHeader>
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <DialogTitle className="flex items-center gap-2 text-xl">
                             <Mail className="h-6 w-6 text-primary" />
                             招待中のメンバー
@@ -338,7 +339,7 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                             <Button
                                 variant="ghost"
                                 size="sm"
-                                className="text-amber-600 hover:text-amber-700 hover:bg-amber-50 h-8 text-xs font-bold"
+                                className="text-amber-600 hover:text-amber-700 hover:bg-amber-50 h-8 text-xs font-bold self-end sm:self-auto"
                                 onClick={() => setIsRegenerateDialogOpen(true)}
                                 disabled={isRegenerating}
                             >
@@ -354,13 +355,13 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                             <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
                             <Input
                                 placeholder="名前、メール、コードで検索..."
-                                className="pl-9 h-10 rounded-xl bg-slate-50 border-slate-200"
+                                className="pl-9 h-10 rounded-xl bg-slate-50 border-slate-200 w-full"
                                 value={searchQuery}
                                 onChange={(e) => setSearchQuery(e.target.value)}
                             />
                         </div>
 
-                        {/* 一括操作ボタン */}
+                        {/* 一括操作ボタン - flex-wrap でスマホ対応 */}
                         <div className="flex flex-col sm:flex-row justify-between items-center gap-3">
                             <DialogDescription>
                                 選択: {selectedIds.size} / {filteredInvitations.length} 件
@@ -404,6 +405,7 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                     </div>
                 </DialogHeader>
 
+                {/* テーブルコンテナ: 横スクロールを強制 */}
                 <div className="flex-1 overflow-auto border rounded-xl bg-white mt-2 relative">
                     {filteredInvitations.length === 0 ? (
                         <div className="text-center py-12 text-slate-400 text-sm">

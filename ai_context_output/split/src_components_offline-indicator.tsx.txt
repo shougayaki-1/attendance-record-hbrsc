@@ -7,18 +7,15 @@ export function OfflineIndicator() {
     const [isOffline, setIsOffline] = useState(false);
 
     useEffect(() => {
-        // 状態変更時のハンドラ
+        // マウント後に現在の状態を確認してセット
+        setIsOffline(!navigator.onLine);
+
         const handleOnline = () => setIsOffline(false);
         const handleOffline = () => setIsOffline(true);
 
-        // イベントリスナー登録
         window.addEventListener("online", handleOnline);
         window.addEventListener("offline", handleOffline);
 
-        // 初期状態チェック
-        setIsOffline(!navigator.onLine);
-
-        // クリーンアップ
         return () => {
             window.removeEventListener("online", handleOnline);
             window.removeEventListener("offline", handleOffline);
@@ -28,7 +25,6 @@ export function OfflineIndicator() {
     if (!isOffline) return null;
 
     return (
-        // モバイルナビ(bottom-16)と被らないように位置調整
         <div className="fixed bottom-20 left-4 right-4 md:bottom-6 md:left-auto md:right-6 z-[100] animate-in slide-in-from-bottom-4 fade-in duration-300">
             <div className="bg-slate-900/90 text-white px-4 py-3 rounded-2xl shadow-xl flex items-center gap-3 text-sm font-bold backdrop-blur-md border border-white/10">
                 <div className="bg-red-500/20 p-2 rounded-full flex-shrink-0">

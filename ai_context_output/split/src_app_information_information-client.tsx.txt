@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { format, isSameDay, parseISO } from "date-fns";
 import { ja } from "date-fns/locale";
 import { Calendar } from "@/components/ui/calendar";
@@ -21,7 +21,41 @@ export function InformationClient({ announcements, teams, currentUserId }: Props
   const [viewMode, setViewMode] = useState<"list" | "calendar">("list");
   const [selectedDate, setSelectedDate] = useState<Date | undefined>(new Date());
 
-  const filteredList = announcements.filter((info) => {
+  // --- Optimistic UI ---
+  const [optimisticList, setOptimisticList] = useState<AnnouncementWithTeam[]>([]);
+
+  useEffect(() => {
+    // リスナー登録
+    const handleAdd = (e: CustomEvent<AnnouncementWithTeam>) => {
+      setOptimisticList((prev) => [e.detail, ...prev]);
+    };
+    const handleRemove = (e: CustomEvent<string>) => {
+      setOptimisticList((prev) => prev.filter(item => item.id !== e.detail));
+    };
+
+    window.addEventListener('OPTIMISTIC_INFO_ADD' as any, handleAdd);
+    window.addEventListener('OPTIMISTIC_INFO_REMOVE' as any, handleRemove);
+
+    return () => {
+      window.removeEventListener('OPTIMISTIC_INFO_ADD' as any, handleAdd);
+      window.removeEventListener('OPTIMISTIC_INFO_REMOVE' as any, handleRemove);
+    };
+  }, []);
+
+  useEffect(() => {
+    // データ更新時にリセット
+    setOptimisticList((prev) => {
+      if (prev.length === 0) return prev;
+      return [];
+    });
+  }, [announcements]);
+
+  const mergedList = useMemo(() => {
+    return [...optimisticList, ...announcements];
+  }, [announcements, optimisticList]);
+  // --------------------
+
+  const filteredList = mergedList.filter((info) => {
     if (filterTeamId === "all") return true;
     return info.team_id === filterTeamId;
   });
@@ -65,7 +99,9 @@ export function InformationClient({ announcements, teams, currentUserId }: Props
         <div className="space-y-4">
           {filteredList.length > 0 ? (
             filteredList.map((info) => (
-              <AnnouncementCard key={info.id} announcement={info} currentUserId={currentUserId} />
+              <div key={info.id} className={info.id.startsWith("temp-") ? "opacity-70 pointer-events-none" : ""}>
+                <AnnouncementCard announcement={info} currentUserId={currentUserId} />
+              </div>
             ))
           ) : (
             <div className="p-10 text-center bg-white rounded-2xl border-2 border-dashed border-slate-200 text-slate-400">
@@ -94,7 +130,9 @@ export function InformationClient({ announcements, teams, currentUserId }: Props
             {selectedDayList.length > 0 ? (
               <div className="space-y-4">
                 {selectedDayList.map((info) => (
-                  <AnnouncementCard key={info.id} announcement={info} currentUserId={currentUserId} />
+                  <div key={info.id} className={info.id.startsWith("temp-") ? "opacity-70 pointer-events-none" : ""}>
+                    <AnnouncementCard announcement={info} currentUserId={currentUserId} />
+                  </div>
                 ))}
               </div>
             ) : (

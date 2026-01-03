@@ -1,0 +1,7 @@
+public/
+collect_code.js
+*.config.js
+.next/
+node_modules/
+src/instrumentation.ts
+src/instrumentation-client.ts

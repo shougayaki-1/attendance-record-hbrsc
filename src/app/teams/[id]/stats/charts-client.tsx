@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import {
     BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
     LineChart, Line, PieChart, Pie, Cell
@@ -9,20 +9,26 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { format } from "date-fns";
 import { getGradeLabel } from "@/lib/grade-logic";
-import { Filter, TrendingUp, Users, PieChart as PieIcon } from "lucide-react";
-import { EventForStats, Member } from "@/types/app"; // ★追加
+import { Filter, TrendingUp, Users, PieChart as PieIcon, Loader2 } from "lucide-react";
+import { EventForStats, Member } from "@/types/app";
 
 type Props = {
     category: "school" | "general";
-    events: EventForStats[]; // ★型修正
+    events: EventForStats[];
     members: Member[];
 };
 
 const COLORS = ['#2255CC', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6'];
 
 export function ChartsClient({ category, events, members }: Props) {
+    const [isMounted, setIsMounted] = useState(false); // ★追加: マウント状態
     const [filterGrade, setFilterGrade] = useState<string>("all");
     const [filterMemberId, setFilterMemberId] = useState<string>("all");
+
+    // ★追加: クライアントサイドでのみレンダリングを許可
+    useEffect(() => {
+        setIsMounted(true);
+    }, []);
 
     // 学年リストの生成
     const memberGrades = useMemo(() => {
@@ -82,18 +88,24 @@ export function ChartsClient({ category, events, members }: Props) {
         return { eventTrendData: trend, attendanceData: ranking, eventTypeData: pieData };
     }, [events, members, targetMemberIds]);
 
+    // ★修正: マウント前はローディングを表示
+    if (!isMounted) {
+        return <div className="flex h-[500px] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-slate-300" /></div>;
+    }
+
     return (
         <div className="space-y-6 pb-24">
             <Card className="border-0 shadow-soft rounded-2xl bg-white">
                 <CardContent className="p-4 flex flex-col sm:flex-row gap-4 items-center">
-                    <div className="flex items-center gap-2 text-slate-700 font-bold min-w-fit">
+                    <div className="flex items-center gap-2 text-slate-700 font-bold min-w-fit w-full sm:w-auto">
                         <Filter className="h-5 w-5 text-primary" />
                         <span>表示条件:</span>
                     </div>
-                    <div className="flex gap-2 w-full overflow-x-auto no-scrollbar">
+                    {/* flex-wrap でスマホ対応 */}
+                    <div className="flex flex-wrap gap-2 w-full">
                         {category === 'school' && (
                             <Select value={filterGrade} onValueChange={val => { setFilterGrade(val); setFilterMemberId("all"); }}>
-                                <SelectTrigger className="w-[140px] rounded-xl"><SelectValue placeholder="全学年" /></SelectTrigger>
+                                <SelectTrigger className="w-full sm:w-[140px] rounded-xl"><SelectValue placeholder="全学年" /></SelectTrigger>
                                 <SelectContent>
                                     <SelectItem value="all">全学年</SelectItem>
                                     {memberGrades.map(g => <SelectItem key={g} value={g}>{g}</SelectItem>)}
@@ -101,7 +113,7 @@ export function ChartsClient({ category, events, members }: Props) {
                             </Select>
                         )}
                         <Select value={filterMemberId} onValueChange={setFilterMemberId}>
-                            <SelectTrigger className="w-[180px] rounded-xl"><SelectValue placeholder="全員" /></SelectTrigger>
+                            <SelectTrigger className="w-full sm:w-[180px] rounded-xl"><SelectValue placeholder="全員" /></SelectTrigger>
                             <SelectContent>
                                 <SelectItem value="all">全員を表示</SelectItem>
                                 {members

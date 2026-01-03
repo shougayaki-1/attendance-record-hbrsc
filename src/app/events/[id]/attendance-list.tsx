@@ -108,9 +108,9 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
                 </TabsList>
 
                 {activeTab === "list" && (
-                    <div className="flex gap-2">
+                    <div className="flex gap-2 w-full sm:w-auto">
                         <Select value={filterStatus} onValueChange={setFilterStatus}>
-                            <SelectTrigger className="h-9 w-28 bg-white rounded-xl text-xs shadow-sm">
+                            <SelectTrigger className="h-9 w-full sm:w-28 bg-white rounded-xl text-xs shadow-sm">
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -123,7 +123,7 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
                             </SelectContent>
                         </Select>
                         <Select value={sortOrder} onValueChange={(v) => setSortOrder(v as "name" | "grade")}>
-                            <SelectTrigger className="h-9 w-28 bg-white rounded-xl text-xs shadow-sm">
+                            <SelectTrigger className="h-9 w-full sm:w-28 bg-white rounded-xl text-xs shadow-sm">
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -143,14 +143,15 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
                     userRole={userRole}
                 />
 
-                <div className="rounded-2xl border bg-white overflow-hidden shadow-sm">
-                    <Table>
+                <div className="rounded-2xl border bg-white overflow-hidden shadow-sm overflow-x-auto">
+                    {/* テーブル幅を固定せず、コンテンツに合わせて広がるようにし、親divでスクロールさせる */}
+                    <Table style={{ minWidth: "600px" }}>
                         <TableHeader className="bg-slate-50/50">
                             <TableRow>
-                                <TableHead className="pl-4 font-bold text-slate-600">名前</TableHead>
-                                <TableHead className="text-center font-bold text-slate-600">回答</TableHead>
-                                <TableHead className="hidden md:table-cell font-bold text-slate-600">備考</TableHead>
-                                {canVerify && <TableHead className="text-center font-bold text-slate-600">確認</TableHead>}
+                                <TableHead className="pl-4 font-bold text-slate-600 w-[200px]">名前</TableHead>
+                                <TableHead className="text-center font-bold text-slate-600 w-[100px]">回答</TableHead>
+                                <TableHead className="hidden md:table-cell font-bold text-slate-600 min-w-[150px]">備考</TableHead>
+                                {canVerify && <TableHead className="text-center font-bold text-slate-600 w-[80px]">確認</TableHead>}
                                 {canEdit && <TableHead className="w-10"></TableHead>}
                             </TableRow>
                         </TableHeader>

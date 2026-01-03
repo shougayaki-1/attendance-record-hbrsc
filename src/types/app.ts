@@ -23,7 +23,6 @@ export type EventWithTeam = Event & {
     attendances: Pick<Attendance, 'status' | 'note' | 'member_id'>[];
 };
 
-// ★ここに追加
 export type EventWithMyAttendance = EventWithTeam & {
     myAttendance?: {
         required: number;

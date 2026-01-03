@@ -15,6 +15,7 @@ type UserProfile = {
     name: string | null;
     avatar_url: string | null;
     email: string | null;
+    readAt?: string | null; // マッピング用に追加
 };
 
 type ReadRecord = {
@@ -33,54 +34,28 @@ const COLORS = {
     unread: "#cbd5e1", // slate-300
 };
 
-export function ReadStats({ targetUsers, readRecords, teamId }: Props) {
-    const [activeTab, setActiveTab] = useState("chart");
-
-    // 集計ロジック
-    const { readUserIds, readUsers, unreadUsers, stats } = (() => {
-        const readSet = new Set(readRecords.map(r => r.user_id));
-        const readMap = new Map(readRecords.map(r => [r.user_id, r.read_at]));
-
-        const read = targetUsers
-            .filter(u => readSet.has(u.id))
-            .map(u => ({ ...u, readAt: readMap.get(u.id) }));
-
-        const unread = targetUsers.filter(u => !readSet.has(u.id));
-
-        return {
-            readUserIds: readSet,
-            readUsers: read,
-            unreadUsers: unread,
-            stats: [
-                { name: "既読", value: read.length, color: COLORS.read },
-                { name: "未読", value: unread.length, color: COLORS.unread },
-            ]
-        };
-    })();
-
-    const readRate = targetUsers.length > 0
-        ? Math.round((readUsers.length / targetUsers.length) * 100)
-        : 0;
-
-    const UserList = ({ users, isRead }: { users: typeof readUsers | typeof unreadUsers, isRead: boolean }) => (
+// コンポーネントを外に出して定義
+function UserList({ users, isRead, teamId }: { users: UserProfile[], isRead: boolean, teamId: string }) {
+    return (
         <div className="space-y-2 max-h-[400px] overflow-y-auto pr-2">
             {users.length > 0 ? (
                 users.map((u) => (
                     <div key={u.id} className="flex items-center justify-between p-3 bg-white rounded-xl border border-slate-100 shadow-sm">
                         <div className="flex items-center gap-3">
                             <MemberDetailModal teamId={teamId} targetId={u.id} type="user">
-                                <Avatar className="h-8 w-8 border border-slate-100 cursor-pointer hover:opacity-80">
-                                    <AvatarImage src={u.avatar_url || ""} />
-                                    <AvatarFallback className="bg-slate-100 text-slate-500 text-xs font-bold">
-                                        {u.name?.[0] || "?"}
-                                    </AvatarFallback>
-                                </Avatar>
+                                <div className="cursor-pointer hover:opacity-80">
+                                    <Avatar className="h-8 w-8 border border-slate-100">
+                                        <AvatarImage src={u.avatar_url || ""} />
+                                        <AvatarFallback className="bg-slate-100 text-slate-500 text-xs font-bold">
+                                            {u.name?.[0] || "?"}
+                                        </AvatarFallback>
+                                    </Avatar>
+                                </div>
                             </MemberDetailModal>
                             <div>
                                 <MemberDetailModal teamId={teamId} targetId={u.id} type="user">
                                     <div className="font-bold text-sm text-slate-700 cursor-pointer hover:underline decoration-slate-300 underline-offset-2">{u.name || "名称未設定"}</div>
                                 </MemberDetailModal>
-                                {/* メールアドレス表示を削除 */}
                             </div>
                         </div>
                         {isRead ? (
@@ -89,7 +64,6 @@ export function ReadStats({ targetUsers, readRecords, teamId }: Props) {
                                     <CheckCircle2 className="h-3 w-3" /> 既読
                                 </Badge>
                                 <div className="text-[10px] text-slate-400 font-mono">
-                                    {/* @ts-ignore readAtはreadUsersにのみ存在 */}
                                     {u.readAt ? format(new Date(u.readAt), "M/d HH:mm") : ""}
                                 </div>
                             </div>
@@ -105,6 +79,35 @@ export function ReadStats({ targetUsers, readRecords, teamId }: Props) {
             )}
         </div>
     );
+}
+
+export function ReadStats({ targetUsers, readRecords, teamId }: Props) {
+    const [activeTab, setActiveTab] = useState("chart");
+
+    // 集計ロジック
+    const { readUsers, unreadUsers, stats } = (() => {
+        const readSet = new Set(readRecords.map(r => r.user_id));
+        const readMap = new Map(readRecords.map(r => [r.user_id, r.read_at]));
+
+        const read = targetUsers
+            .filter(u => readSet.has(u.id))
+            .map(u => ({ ...u, readAt: readMap.get(u.id) }));
+
+        const unread = targetUsers.filter(u => !readSet.has(u.id));
+
+        return {
+            readUsers: read,
+            unreadUsers: unread,
+            stats: [
+                { name: "既読", value: read.length, color: COLORS.read },
+                { name: "未読", value: unread.length, color: COLORS.unread },
+            ]
+        };
+    })();
+
+    const readRate = targetUsers.length > 0
+        ? Math.round((readUsers.length / targetUsers.length) * 100)
+        : 0;
 
     return (
         <div className="space-y-6">
@@ -167,22 +170,22 @@ export function ReadStats({ targetUsers, readRecords, teamId }: Props) {
                                     {unreadUsers.length > 0 && (
                                         <div>
                                             <h4 className="text-xs font-bold text-red-500 mb-2 px-1">未読のメンバー</h4>
-                                            <UserList users={unreadUsers} isRead={false} />
+                                            <UserList users={unreadUsers} isRead={false} teamId={teamId} />
                                         </div>
                                     )}
                                     {readUsers.length > 0 && (
                                         <div>
                                             <h4 className="text-xs font-bold text-green-600 mb-2 px-1 mt-4">既読のメンバー</h4>
-                                            <UserList users={readUsers} isRead={true} />
+                                            <UserList users={readUsers} isRead={true} teamId={teamId} />
                                         </div>
                                     )}
                                 </div>
                             </TabsContent>
                             <TabsContent value="read" className="mt-0">
-                                <UserList users={readUsers} isRead={true} />
+                                <UserList users={readUsers} isRead={true} teamId={teamId} />
                             </TabsContent>
                             <TabsContent value="unread" className="mt-0">
-                                <UserList users={unreadUsers} isRead={false} />
+                                <UserList users={unreadUsers} isRead={false} teamId={teamId} />
                             </TabsContent>
                         </Tabs>
                     </CardContent>

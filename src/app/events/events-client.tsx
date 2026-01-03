@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { Calendar } from "@/components/ui/calendar";
 import { Badge } from "@/components/ui/badge";
@@ -11,15 +11,7 @@ import { CalendarDays, List, MapPin, Clock, CheckCircle2, AlertCircle } from "lu
 import { formatJst, isSameDayJst, toJstDate } from "@/lib/date-utils";
 import { ja } from "date-fns/locale";
 import { format as fnsFormat } from "date-fns";
-import { EventWithTeam, EventWithMyAttendance } from "@/types/app"; // ★インポート修正
-
-// ★削除: ローカルの型定義を削除
-// export type EventWithMyAttendance = EventWithTeam & {
-//     myAttendance?: {
-//         required: number;
-//         completed: number;
-//     };
-// };
+import { EventWithTeam, EventWithMyAttendance } from "@/types/app";
 
 type Props = {
     events: EventWithMyAttendance[];
@@ -33,17 +25,62 @@ export function EventsClient({ events, calendarEvents = [], teams, isTeamContext
     const [viewMode, setViewMode] = useState<"list" | "calendar">("list");
     const [selectedDate, setSelectedDate] = useState<Date | undefined>(new Date());
 
-    const filteredEvents = events.filter(e => filterTeamId === "all" || e.team_id === filterTeamId);
+    // --- Optimistic UI Implementation ---
+    const [optimisticEvents, setOptimisticEvents] = useState<EventWithMyAttendance[]>([]);
 
-    const eventDays = (calendarEvents.length > 0 ? calendarEvents : events)
+    useEffect(() => {
+        // イベント追加リスナー
+        const handleAdd = (e: CustomEvent<EventWithMyAttendance>) => {
+            setOptimisticEvents((prev) => [e.detail, ...prev]);
+        };
+
+        // イベント削除（ロールバック）リスナー
+        const handleRemove = (e: CustomEvent<string>) => {
+            setOptimisticEvents((prev) => prev.filter(item => item.id !== e.detail));
+        };
+
+        window.addEventListener('OPTIMISTIC_EVENT_ADD' as any, handleAdd);
+        window.addEventListener('OPTIMISTIC_EVENT_REMOVE' as any, handleRemove);
+
+        return () => {
+            window.removeEventListener('OPTIMISTIC_EVENT_ADD' as any, handleAdd);
+            window.removeEventListener('OPTIMISTIC_EVENT_REMOVE' as any, handleRemove);
+        };
+    }, []);
+
+    // サーバーデータが更新されたら、重複するOptimisticデータを削除（または全クリア）
+    useEffect(() => {
+        // シンプルに、サーバーから新しいpropsが来たらOptimisticStateをリセットするのが安全
+        // ただし、連続作成などで消えてほしくない場合もあるため、ID重複チェックを行うのがベスト
+        setOptimisticEvents((prev) => {
+            if (prev.length === 0) return prev;
+            // サーバーのリストに含まれていないものだけ残す (基本的には router.refresh で全クリアで良い)
+            // ここでは簡易的に空にする
+            return [];
+        });
+    }, [events]);
+
+    // マージされたリスト
+    const mergedEvents = useMemo(() => {
+        // 重複排除（万が一IDが被った場合、Optimisticを優先して上書き表示させるとUXが良いが、
+        // 今回はOptimisticのIDは `temp-` なので被らない）
+        return [...optimisticEvents, ...events];
+    }, [events, optimisticEvents]);
+    // ------------------------------------
+
+    const filteredEvents = mergedEvents.filter(e => filterTeamId === "all" || e.team_id === filterTeamId);
+
+    const eventDays = (calendarEvents.length > 0 ? calendarEvents : mergedEvents)
         .filter(e => e.start_at && (filterTeamId === "all" || e.team_id === filterTeamId))
         .map(e => toJstDate(e.start_at!));
 
     const selectedDayEvents = filteredEvents.filter(e => isSameDayJst(e.start_at, selectedDate));
 
     const EventCard = ({ event }: { event: EventWithMyAttendance }) => {
+        const isOptimistic = event.id.startsWith("temp-");
+
         let statusBadge = null;
-        if (event.myAttendance && event.myAttendance.required > 0) {
+        if (!isOptimistic && event.myAttendance && event.myAttendance.required > 0) {
             const { required, completed } = event.myAttendance;
             if (completed >= required) {
                 statusBadge = (
@@ -63,8 +100,11 @@ export function EventsClient({ events, calendarEvents = [], teams, isTeamContext
         }
 
         return (
-            <Link href={`/events/${event.id}`} className="block w-full">
-                <Card className="hover:shadow-md transition active:scale-[0.99] border-slate-100 rounded-xl overflow-hidden">
+            <Link
+                href={isOptimistic ? "#" : `/events/${event.id}`}
+                className={`block w-full ${isOptimistic ? "pointer-events-none" : ""}`}
+            >
+                <Card className={`hover:shadow-md transition active:scale-[0.99] border-slate-100 rounded-xl overflow-hidden ${isOptimistic ? "opacity-70 bg-slate-50 border-dashed" : ""}`}>
                     <CardContent className="p-4 flex gap-4 items-center">
                         <div className="flex-shrink-0 flex flex-col items-center justify-center bg-primary-light rounded-lg w-14 h-14 text-primary border border-blue-100">
                             <span className="text-sm font-bold">{formatJst(event.start_at, "M/d")}</span>
@@ -72,7 +112,10 @@ export function EventsClient({ events, calendarEvents = [], teams, isTeamContext
                         </div>
                         <div className="flex-1 min-w-0">
                             <div className="flex justify-between items-start mb-1">
-                                <h3 className="font-bold text-base text-slate-800 truncate">{event.title}</h3>
+                                <h3 className="font-bold text-base text-slate-800 truncate">
+                                    {event.title}
+                                    {isOptimistic && <span className="text-[10px] text-slate-400 font-normal ml-2">(作成中...)</span>}
+                                </h3>
                                 <div className="flex items-center gap-2 ml-2 flex-shrink-0">
                                     {statusBadge}
                                     {!isTeamContext && event.teams && (
@@ -93,6 +136,7 @@ export function EventsClient({ events, calendarEvents = [], teams, isTeamContext
 
     return (
         <div className="space-y-6 pb-20">
+            {/* flex-wrap を追加してレスポンシブ対応 */}
             <div className="flex flex-wrap justify-between items-center gap-4 bg-white p-4 rounded-2xl border shadow-soft sticky top-0 z-10">
                 {!isTeamContext && (
                     <Select value={filterTeamId} onValueChange={setFilterTeamId}>

@@ -2,10 +2,10 @@ import { createClient } from "@/utils/supabase/server";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Bell, ArrowRight } from "lucide-react";
-import { AnnouncementCard } from "@/components/announcement-card";
 import { getUserContext } from "@/lib/fetchers";
 import { hasRole } from "@/lib/permissions";
 import { AnnouncementWithTeam } from "@/types/app";
+import { DashboardAnnouncementsClient } from "./dashboard-announcements-client";
 
 export async function DashboardAnnouncements() {
     const supabase = await createClient();
@@ -56,7 +56,7 @@ export async function DashboardAnnouncements() {
                 ...a,
                 teams: team ? { name: team.name, logo_url: team.logo_url } : null,
                 announcement_reads: a.announcement_reads || []
-            } as AnnouncementWithTeam; // 型キャストを追加
+            } as AnnouncementWithTeam;
         })
         .filter(a => {
             const isRead = a.announcement_reads.some((r: any) => r.user_id === user.id);
@@ -72,17 +72,11 @@ export async function DashboardAnnouncements() {
                 <h2 className="text-xl font-bold flex items-center gap-2"><Bell className="text-orange-500" /> お知らせ</h2>
                 <Button variant="link" asChild className="text-primary font-bold"><Link href="/information">すべて見る <ArrowRight size={16} /></Link></Button>
             </div>
-            <div className="space-y-3">
-                {announcements.length > 0 ? (
-                    announcements.map((info) => (
-                        <AnnouncementCard key={info.id} announcement={info} currentUserId={user.id} />
-                    ))
-                ) : (
-                    <div className="p-10 bg-white rounded-3xl border-2 border-dashed text-center text-slate-400">
-                        新しいお知らせはありません
-                    </div>
-                )}
-            </div>
+
+            <DashboardAnnouncementsClient
+                announcements={announcements}
+                currentUserId={user.id}
+            />
         </section>
     );
 }

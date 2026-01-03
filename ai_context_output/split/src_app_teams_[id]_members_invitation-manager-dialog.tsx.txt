@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useOptimistic, startTransition } from "react";
 import { cancelInvitation, regenerateAllTeamInvitations } from "@/actions/member-invite-actions";
 import { sendBatchMailViaGas } from "@/actions/gas-actions";
 import { Button } from "@/components/ui/button";
@@ -25,6 +25,7 @@ import { Mail, Trash2, Copy, Loader2, Link as LinkIcon, Check, Printer, Infinity
 import { format } from "date-fns";
 import { toast } from "sonner";
 import { generateInvitationPdf } from "@/lib/pdf-generator";
+import { useRouter } from "next/navigation";
 
 export type InvitationData = {
     id: string;
@@ -42,9 +43,15 @@ type Props = {
     invitations: InvitationData[];
 };
 
+// Optimistic Action
+type InviteOptimisticAction =
+    | { type: "delete"; id: string }
+    | { type: "regenerate" }; // 再生成時はリストをクリア
+
 export function InvitationManagerDialog({ teamId, teamName, invitations }: Props) {
+    const router = useRouter();
     const [open, setOpen] = useState(false);
-    const [isDeleting, setIsDeleting] = useState<string | null>(null);
+    const [isDeleting, setIsDeleting] = useState(false); // ID管理不要(Optimisticで消えるため)
     const [copiedId, setCopiedId] = useState<string | null>(null);
 
     const [processingId, setProcessingId] = useState<string | null>(null);
@@ -60,15 +67,31 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
     const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
     const [searchQuery, setSearchQuery] = useState("");
 
+    // --- Optimistic UI ---
+    const [optimisticInvitations, setOptimisticInvitations] = useOptimistic(
+        invitations,
+        (state, action: InviteOptimisticAction) => {
+            switch (action.type) {
+                case "delete":
+                    return state.filter(inv => inv.id !== action.id);
+                case "regenerate":
+                    return []; // 一旦空にする
+                default:
+                    return state;
+            }
+        }
+    );
+
     const filteredInvitations = useMemo(() => {
-        if (!searchQuery) return invitations;
+        if (!searchQuery) return optimisticInvitations;
         const lowerQuery = searchQuery.toLowerCase();
-        return invitations.filter(inv =>
+        return optimisticInvitations.filter(inv =>
             (inv.email && inv.email.toLowerCase().includes(lowerQuery)) ||
             (inv.code && inv.code.toLowerCase().includes(lowerQuery)) ||
             (inv.target_names && inv.target_names.toLowerCase().includes(lowerQuery))
         );
-    }, [invitations, searchQuery]);
+    }, [optimisticInvitations, searchQuery]);
+    // --------------------
 
     const selectedInvitations = useMemo(() => {
         return filteredInvitations.filter(inv => selectedIds.has(inv.id));
@@ -128,21 +151,42 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
 
     const executeDelete = async () => {
         if (!deleteTargetId) return;
-        setIsDeleting(deleteTargetId);
-        const res = await cancelInvitation(deleteTargetId, teamId);
-        setIsDeleting(null);
+
+        const targetId = deleteTargetId;
+
+        // 1. Optimistic Update
+        startTransition(() => {
+            setOptimisticInvitations({ type: "delete", id: targetId });
+        });
+
+        // 選択状態からも削除
+        const newSet = new Set(selectedIds);
+        newSet.delete(targetId);
+        setSelectedIds(newSet);
+
         setDeleteTargetId(null);
+        toast.success("招待を取り消しました");
+
+        // 2. Server Action
+        setIsDeleting(true);
+        const res = await cancelInvitation(targetId, teamId);
+        setIsDeleting(false);
+
         if (res?.error) {
             toast.error(res.error);
-        } else {
-            toast.success("招待を取り消しました");
-            const newSet = new Set(selectedIds);
-            newSet.delete(deleteTargetId);
-            setSelectedIds(newSet);
+            router.refresh(); // エラー時は復帰
         }
     };
 
     const executeRegenerate = async () => {
+        // 1. Optimistic Update
+        startTransition(() => {
+            setOptimisticInvitations({ type: "regenerate" });
+        });
+        setIsRegenerateDialogOpen(false);
+        toast.success("再生成リクエストを送信しました");
+
+        // 2. Server Action
         setIsRegenerating(true);
         try {
             const res = await regenerateAllTeamInvitations(teamId, regenerateExpiresIn);
@@ -150,12 +194,12 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                 toast.error(res.error);
             } else {
                 toast.success(`${res.count}件の招待を再生成しました`);
-                setIsRegenerateDialogOpen(false);
             }
         } catch (e) {
             toast.error("エラーが発生しました");
         } finally {
             setIsRegenerating(false);
+            router.refresh();
         }
     };
 
@@ -282,7 +326,6 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                 </Button>
             </DialogTrigger>
 
-            {/* w-[95vw] を削除し、レスポンシブな幅指定に変更 */}
             <DialogContent className="w-full max-w-[95vw] sm:max-w-6xl max-h-[90vh] flex flex-col p-4 sm:p-6 rounded-2xl">
                 <DialogHeader>
                     <div className="flex items-center justify-between">
@@ -364,7 +407,7 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                 <div className="flex-1 overflow-auto border rounded-xl bg-white mt-2 relative">
                     {filteredInvitations.length === 0 ? (
                         <div className="text-center py-12 text-slate-400 text-sm">
-                            表示する招待がありません
+                            {invitations.length === 0 ? "招待はありません" : "検索条件に一致する招待がありません"}
                         </div>
                     ) : (
                         <Table style={{ minWidth: "950px" }}>
@@ -473,12 +516,12 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                                                 <Button
                                                     variant="ghost"
                                                     size="icon"
-                                                    disabled={!!isDeleting}
+                                                    disabled={isDeleting}
                                                     onClick={() => setDeleteTargetId(inv.id)}
                                                     className="text-slate-400 hover:text-red-500 hover:bg-red-50 h-9 w-9"
                                                     title="招待を取り消す"
                                                 >
-                                                    {isDeleting === inv.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+                                                    <Trash2 className="h-4 w-4" />
                                                 </Button>
                                             </div>
                                         </TableCell>
@@ -534,7 +577,6 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                     </AlertDialogContent>
                 </AlertDialog>
 
-                {/* 型定義修正: onOpenChange に boolean を指定 */}
                 <AlertDialog open={!!deleteTargetId} onOpenChange={(open: boolean) => !open && setDeleteTargetId(null)}>
                     <AlertDialogContent>
                         <AlertDialogHeader>
@@ -548,13 +590,13 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                             </AlertDialogDescription>
                         </AlertDialogHeader>
                         <AlertDialogFooter>
-                            <AlertDialogCancel disabled={!!isDeleting}>キャンセル</AlertDialogCancel>
+                            <AlertDialogCancel disabled={isDeleting}>キャンセル</AlertDialogCancel>
                             <AlertDialogAction
                                 onClick={(e: React.MouseEvent) => {
                                     e.preventDefault();
                                     executeDelete();
                                 }}
-                                disabled={!!isDeleting}
+                                disabled={isDeleting}
                                 className="bg-red-600 hover:bg-red-700 font-bold"
                             >
                                 {isDeleting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : "削除する"}

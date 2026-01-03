@@ -48,9 +48,10 @@ export function TeamNav({ teamId, role }: Props) {
     ];
 
     return (
-        // ★修正: ネガティブマージンを削除し、w-fullで自然に配置
+        // 幅いっぱいにするため、親のパディングを考慮したネガティブマージンは廃止し、
+        // Layout側でパディングを外したため、ここでは素直に w-full で配置
         <div className="w-full border-t border-slate-100 bg-slate-50/50">
-            {/* ★修正: コンテンツの開始位置を合わせるために px-4 を追加 */}
+            {/* px-4を追加してコンテンツの開始位置を調整 */}
             <nav className="flex items-center gap-1 overflow-x-auto no-scrollbar w-full px-4 md:px-8">
                 {links.filter(l => l.show).map((link) => {
                     const Icon = link.icon;
@@ -75,4 +76,4 @@ export function TeamNav({ teamId, role }: Props) {
             </nav>
         </div>
     );
-} 
+}

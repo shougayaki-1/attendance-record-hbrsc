@@ -1,0 +1,61 @@
+"use client";
+
+import { useState, useEffect } from "react";
+import { AnnouncementCard } from "@/components/announcement-card";
+import { AnnouncementWithTeam } from "@/types/app";
+
+type Props = {
+    announcements: AnnouncementWithTeam[];
+    currentUserId: string;
+};
+
+export function DashboardAnnouncementsClient({ announcements: initialAnnouncements, currentUserId }: Props) {
+    const [optimisticAnnouncements, setOptimisticAnnouncements] = useState<AnnouncementWithTeam[]>([]);
+
+    useEffect(() => {
+        // 追加リスナー
+        const handleAdd = (e: CustomEvent<AnnouncementWithTeam>) => {
+            setOptimisticAnnouncements((prev) => [e.detail, ...prev]);
+        };
+
+        // 削除（ロールバック）リスナー
+        const handleRemove = (e: CustomEvent<string>) => {
+            setOptimisticAnnouncements((prev) => prev.filter(item => item.id !== e.detail));
+        };
+
+        window.addEventListener('OPTIMISTIC_INFO_ADD' as any, handleAdd);
+        window.addEventListener('OPTIMISTIC_INFO_REMOVE' as any, handleRemove);
+
+        return () => {
+            window.removeEventListener('OPTIMISTIC_INFO_ADD' as any, handleAdd);
+            window.removeEventListener('OPTIMISTIC_INFO_REMOVE' as any, handleRemove);
+        };
+    }, []);
+
+    useEffect(() => {
+        setOptimisticAnnouncements([]);
+    }, [initialAnnouncements]);
+
+    // 作成日時順（新しい順）
+    const displayList = [...optimisticAnnouncements, ...initialAnnouncements]
+        .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
+        .slice(0, 5);
+
+    if (displayList.length === 0) {
+        return (
+            <div className="p-10 bg-white rounded-3xl border-2 border-dashed text-center text-slate-400">
+                新しいお知らせはありません
+            </div>
+        );
+    }
+
+    return (
+        <div className="space-y-3">
+            {displayList.map((info) => (
+                <div key={info.id} className={info.id.startsWith("temp-") ? "opacity-70 pointer-events-none" : ""}>
+                    <AnnouncementCard announcement={info} currentUserId={currentUserId} />
+                </div>
+            ))}
+        </div>
+    );
+}

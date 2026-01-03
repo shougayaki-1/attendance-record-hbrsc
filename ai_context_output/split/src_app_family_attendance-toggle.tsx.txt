@@ -8,6 +8,7 @@ import { CheckCircle2, XCircle, Clock, LogOut } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { ATTENDANCE_STATUS } from "@/lib/constants";
+import { useRouter } from "next/navigation";
 
 type Props = {
     eventId: string;
@@ -17,16 +18,20 @@ type Props = {
 };
 
 export function AttendanceToggle({ eventId, memberId, initialStatus, initialNote }: Props) {
+    const router = useRouter();
     const [note, setNote] = useState(initialNote || "");
 
-    // Optimistic UI State
+    // サーバーのデータ更新を待たずにUIを維持するためのローカルState
+    const [currentStatus, setCurrentStatus] = useState(initialStatus);
+
+    // Optimistic UI State (currentStatusをベースにする)
     const [optimisticStatus, setOptimisticStatus] = useOptimistic(
-        initialStatus,
+        currentStatus,
         (state, newStatus: string) => newStatus
     );
 
     async function handleValueChange(value: string) {
-        // ★修正: valueが空文字(選択解除)の場合は未回答(UNDECIDED)として扱う
+        // valueが空文字(選択解除)の場合は未回答(UNDECIDED)として扱う
         const nextStatus = value || ATTENDANCE_STATUS.UNDECIDED;
 
         if (nextStatus === optimisticStatus) return;
@@ -39,19 +44,30 @@ export function AttendanceToggle({ eventId, memberId, initialStatus, initialNote
         try {
             // 2. サーバーアクション実行
             await updateAttendance(eventId, memberId, nextStatus, note);
-            // 成功時は何もしない（サーバーの状態と一致するため）
+
+            // 3. 成功したらローカルStateを更新して、Refresh待ちの間のチラつきを防ぐ
+            setCurrentStatus(nextStatus);
+
+            // 4. 念のためサーバーデータを再取得
+            router.refresh();
         } catch (error: any) {
-            // 3. 失敗時
+            // 失敗時は自動的にOptimisticStateがロールバックされるが、
+            // currentStatusは変更していないので元の状態に戻る
             console.error("Attendance update failed:", error);
             toast.error(error.message || "更新に失敗しました");
+
+            // エラー時は強制的に元の状態に戻すためにRefresh
+            router.refresh();
         }
     }
 
     async function handleNoteBlur() {
         if (note === initialNote) return;
         try {
+            // 備考の更新時はステータスは現在のものを使用
             await updateAttendance(eventId, memberId, optimisticStatus, note);
             toast.success("備考を保存しました");
+            router.refresh();
         } catch (error: any) {
             toast.error(error.message || "保存に失敗しました");
         }

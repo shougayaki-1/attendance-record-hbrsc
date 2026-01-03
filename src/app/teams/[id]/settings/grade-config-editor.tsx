@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { GradeConfig, GRADE_PRESETS } from "@/lib/grade-logic";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -40,19 +40,19 @@ const PRESET_OPTIONS = [
 ] as const;
 
 export function GradeConfigEditor({ initialConfig, onChange, baseAge, onChangeBaseAge, currentFY }: Props) {
-    const [items, setItems] = useState<ConfigItem[]>([]);
-    const [draggedItemIndex, setDraggedItemIndex] = useState<number | null>(null);
-    const [manualLabel, setManualLabel] = useState("");
-    const [manualOffset, setManualOffset] = useState("0");
-
-    useEffect(() => {
+    // 修正: useStateの初期化関数で計算を行い、useEffectを排除
+    const [items, setItems] = useState<ConfigItem[]>(() => {
         const sorted = [...initialConfig].sort((a, b) => a.offset - b.offset);
-        setItems(sorted.map(c => ({
+        return sorted.map(c => ({
             id: Math.random().toString(36).substring(7),
             label: c.label,
             offset: c.offset
-        })));
-    }, []);
+        }));
+    });
+
+    const [draggedItemIndex, setDraggedItemIndex] = useState<number | null>(null);
+    const [manualLabel, setManualLabel] = useState("");
+    const [manualOffset, setManualOffset] = useState("0");
 
     const updateParent = (newItems: ConfigItem[]) => {
         const config: GradeConfig[] = newItems.map((item) => ({
@@ -131,15 +131,6 @@ export function GradeConfigEditor({ initialConfig, onChange, baseAge, onChangeBa
         updateParent(newItems);
     };
 
-    const updateOffset = (id: string, value: string) => {
-        const off = parseInt(value);
-        if (isNaN(off)) return;
-        const newItems = items.map(i => i.id === id ? { ...i, offset: off } : i);
-        newItems.sort((a, b) => a.offset - b.offset);
-        setItems(newItems);
-        updateParent(newItems);
-    };
-
     const handleDragOver = (e: React.DragEvent, index: number) => {
         e.preventDefault();
         if (draggedItemIndex === null || draggedItemIndex === index) return;
@@ -183,7 +174,7 @@ export function GradeConfigEditor({ initialConfig, onChange, baseAge, onChangeBa
                         <button
                             key={option.key}
                             type="button"
-                            onClick={() => addPreset(option.key as any)}
+                            onClick={() => addPreset(option.key)}
                             className={cn(
                                 "flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-bold transition-all shadow-sm",
                                 "bg-white text-slate-600 border-slate-200",

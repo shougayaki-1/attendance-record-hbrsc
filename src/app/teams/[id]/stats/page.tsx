@@ -1,20 +1,9 @@
 import { createClient } from "@/utils/supabase/server";
-// import { ChartsClient } from "./charts-client"; // ★削除
+import { ChartsClient } from "./charts-client"; // ★修正: 通常のインポートに戻す
 import { redirect } from "next/navigation";
 import { Role, hasRole } from "@/lib/permissions";
 import { ROLES } from "@/lib/constants";
 import { EventForStats } from "@/types/app";
-import dynamic from "next/dynamic"; // ★追加
-import { Loader2 } from "lucide-react"; // ★追加
-
-// ★追加: 重いチャートコンポーネントを動的インポート (SSRなし)
-const ChartsClient = dynamic(
-    () => import("./charts-client").then(mod => mod.ChartsClient),
-    {
-        loading: () => <div className="flex h-[500px] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-slate-300" /></div>,
-        ssr: false
-    }
-);
 
 export default async function TeamStatsPage({ params }: { params: Promise<{ id: string }> }) {
     const { id: teamId } = await params;

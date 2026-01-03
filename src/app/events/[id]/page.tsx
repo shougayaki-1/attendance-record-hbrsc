@@ -139,8 +139,9 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
         <div className="max-w-3xl mx-auto space-y-8 pb-24 p-4 md:p-8 text-left">
             <Card className="border-0 shadow-soft rounded-[2rem] overflow-hidden bg-white">
                 <CardContent className="p-6 md:p-8 space-y-6">
-                    <div className="flex justify-between items-start gap-4">
-                        <div className="min-w-0">
+                    {/* flex-col md:flex-row でレスポンシブ対応 */}
+                    <div className="flex flex-col md:flex-row justify-between items-start gap-4">
+                        <div className="min-w-0 w-full">
                             <div className="flex flex-wrap items-center gap-2 mb-3">
                                 <Badge variant="outline" className="bg-primary/5 text-primary border-primary/10 font-bold">{teamData.name}</Badge>
                                 {isScheduled && <Badge variant="outline" className="text-orange-600 border-orange-200 bg-orange-50 font-bold">予約中</Badge>}
@@ -148,9 +149,9 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
                                     <Badge variant="secondary" className="text-[10px]">対象限定</Badge>
                                 )}
                             </div>
-                            <h1 className="text-2xl md:text-3xl font-extrabold text-slate-800 leading-tight">{event.title}</h1>
+                            <h1 className="text-2xl md:text-3xl font-extrabold text-slate-800 leading-tight break-words">{event.title}</h1>
                         </div>
-                        <div className="flex gap-2 shrink-0">
+                        <div className="flex gap-2 shrink-0 self-end md:self-auto">
                             <AddToCalendarButton event={event} />
                             {canManageEvent && (
                                 <EditEventDialog

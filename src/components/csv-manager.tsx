@@ -20,15 +20,13 @@ import { TEAM_CATEGORY } from "@/lib/constants";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 
-// UnifiedMember型を想定して email プロパティを使うため、Member型を拡張
-// (実際には types/app.ts で UnifiedMember が email を持っていればそのままで良いが、念のため)
 type ExportableMember = Member & {
     email?: string | null;
 };
 
 type Props = {
     teamId: string;
-    members: ExportableMember[]; // 型を変更
+    members: ExportableMember[];
     fMonth: number;
     fDay: number;
     gradeConfig: GradeConfig[];
@@ -60,13 +58,12 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
     const [inviteResult, setInviteResult] = useState<{ email: string; url: string; names: string[] }[] | null>(null);
     const [expiresIn, setExpiresIn] = useState("30");
 
-    // ★修正: エクスポート機能
     const handleExport = () => {
         const data = members.map(m => ({
             ID: m.id,
             名前: m.name,
             生年月日: m.birthday || "",
-            保護者メール: m.email || "", // ★修正: 空文字ではなくメンバーのemailを出力
+            保護者メール: m.email || "",
             権限: m.role || "general",
             操作: "",
             _連携コード: m.claim_code,
@@ -247,15 +244,6 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
         setExpiresIn("30");
     };
 
-    const getCalculatedGrade = (dob: string) => {
-        if (!dob) return "-";
-        if (teamCategory !== TEAM_CATEGORY.SCHOOL) return "-";
-
-        const gradYear = calculateGraduationYearFromDob(dob, baseGraduationAge, fMonth, fDay);
-        if (!gradYear) return "不明";
-        return getGradeLabel(gradYear, gradeConfig, fMonth, fDay);
-    };
-
     const CommandBadge = ({ cmd }: { cmd: string }) => {
         switch (cmd) {
             case 'add': return <Badge className="bg-blue-500 hover:bg-blue-600">追加</Badge>;
@@ -276,7 +264,7 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
                         </Button>
                     </DialogTrigger>
 
-                    <DialogContent className="sm:max-w-[900px] max-h-[90vh] flex flex-col">
+                    <DialogContent className="w-full max-w-[95vw] sm:max-w-[900px] max-h-[90vh] flex flex-col p-4 sm:p-6 rounded-2xl">
                         {step === "guide" && (
                             <>
                                 <DialogHeader>
@@ -304,11 +292,11 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
                                                 </li>
                                                 <li>編集したファイルをアップロードします。</li>
                                             </ol>
-                                            <div className="pt-2 flex gap-2">
-                                                <Button variant="outline" size="sm" onClick={handleExport} disabled={members.length === 0} className="font-bold text-slate-600 border-slate-300">
+                                            <div className="pt-2 flex flex-col sm:flex-row gap-2">
+                                                <Button variant="outline" size="sm" onClick={handleExport} disabled={members.length === 0} className="font-bold text-slate-600 border-slate-300 w-full sm:w-auto">
                                                     <Download className="mr-2 h-4 w-4" /> 現在のメンバーをエクスポート
                                                 </Button>
-                                                <Button variant="ghost" size="sm" onClick={handleDownloadTemplate} className="text-slate-500 text-xs">
+                                                <Button variant="ghost" size="sm" onClick={handleDownloadTemplate} className="text-slate-500 text-xs w-full sm:w-auto">
                                                     空のテンプレートをDL
                                                 </Button>
                                             </div>
@@ -343,8 +331,9 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
                                     </DialogDescription>
                                 </DialogHeader>
 
-                                <div className="flex-1 overflow-auto border rounded-lg bg-white my-2">
-                                    <Table>
+                                {/* テーブルコンテナ: 横スクロールを強制 */}
+                                <div className="flex-1 overflow-auto border rounded-lg bg-white my-2 relative">
+                                    <Table style={{ minWidth: "800px" }}>
                                         <TableHeader className="bg-slate-50 sticky top-0 z-10">
                                             <TableRow>
                                                 <TableHead className="w-[80px]">操作</TableHead>
@@ -413,9 +402,9 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
                                     </Table>
                                 </div>
 
-                                <div className="flex items-center justify-between gap-4 mt-2">
-                                    <div className="flex items-center gap-2">
-                                        <Label htmlFor="csv-expires" className="text-xs font-bold text-slate-500 flex items-center gap-1">
+                                <div className="flex flex-col sm:flex-row items-center justify-between gap-4 mt-2">
+                                    <div className="flex items-center gap-2 w-full sm:w-auto">
+                                        <Label htmlFor="csv-expires" className="text-xs font-bold text-slate-500 flex items-center gap-1 whitespace-nowrap">
                                             <Clock className="h-3 w-3" /> 招待リンク期限(Addのみ):
                                         </Label>
                                         <Select value={expiresIn} onValueChange={setExpiresIn}>

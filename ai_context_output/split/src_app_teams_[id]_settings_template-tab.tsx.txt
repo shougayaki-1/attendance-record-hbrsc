@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useOptimistic, startTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,20 +23,27 @@ type TemplateItemProps = {
     icon: LucideIcon;
     onEdit: (item: AnyTemplate) => void;
     onDelete: (id: string) => Promise<any>;
+    // ★追加: 楽観的更新ハンドラ
+    onOptimisticDelete: (id: string) => void;
 };
 
-function TemplateItem({ item, title, subtitle, icon: Icon, onEdit, onDelete }: TemplateItemProps) {
+function TemplateItem({ item, title, subtitle, icon: Icon, onEdit, onDelete, onOptimisticDelete }: TemplateItemProps) {
     const handleDelete = async () => {
         if (!confirm("削除しますか？")) return;
+
+        // 1. Optimistic UI update
+        onOptimisticDelete(item.id);
+        toast.success("削除しました");
+
+        // 2. Server Action
         const res = await onDelete(item.id);
+
+        // 3. Error Handling
         if (res?.error) toast.error(res.error);
-        else {
-            toast.success("削除しました");
-        }
     };
 
     return (
-        <div className="bg-white p-3 md:p-4 rounded-xl border shadow-sm flex items-center justify-between gap-3 mb-3 text-left transition-colors hover:border-primary/30">
+        <div className="bg-white p-3 md:p-4 rounded-xl border shadow-sm flex items-center justify-between gap-3 mb-3 text-left transition-colors hover:border-primary/30 animate-in fade-in slide-in-from-bottom-2">
             <div className="flex items-center gap-3 overflow-hidden flex-1 cursor-pointer" onClick={() => onEdit(item)}>
                 <div className="p-2.5 bg-primary/10 rounded-lg text-primary flex-shrink-0">
                     <Icon className="h-5 w-5" />
@@ -83,6 +90,12 @@ type TemplateTabProps = {
     itemSubtitleKey?: string;
 };
 
+// Optimistic Action
+type TemplateOptimisticAction =
+    | { type: "create"; item: AnyTemplate }
+    | { type: "update"; item: AnyTemplate }
+    | { type: "delete"; id: string };
+
 export function TemplateTab({
     teamId, items, icon, title, fields, onSave, onDelete, itemTitleKey, itemSubtitleKey
 }: TemplateTabProps) {
@@ -92,14 +105,35 @@ export function TemplateTab({
     const [editingItem, setEditingItem] = useState<AnyTemplate | null>(null);
     const isDesktop = useMediaQuery("(min-width: 768px)");
 
-    // フォームの状態管理
+    // --- Optimistic UI ---
+    const [optimisticItems, setOptimisticItems] = useOptimistic(
+        items,
+        (state, action: TemplateOptimisticAction) => {
+            switch (action.type) {
+                case "create":
+                    return [action.item, ...state]; // 先頭に追加
+                case "update":
+                    return state.map(item => item.id === action.item.id ? action.item : item);
+                case "delete":
+                    return state.filter(item => item.id !== action.id);
+                default:
+                    return state;
+            }
+        }
+    );
+
+    const handleOptimisticUpdate = (action: TemplateOptimisticAction) => {
+        startTransition(() => {
+            setOptimisticItems(action);
+        });
+    };
+    // --------------------
+
     const [formValues, setFormValues] = useState<Record<string, string>>({});
 
-    // ダイアログが開閉されたときや、編集対象が変わったときの初期化処理
     useEffect(() => {
         if (isOpen) {
             if (editingItem) {
-                // 編集モード：既存の値をセット
                 const initialValues: Record<string, string> = {};
                 fields.forEach(field => {
                     const val = (editingItem as any)[field.name];
@@ -109,7 +143,6 @@ export function TemplateTab({
                 });
                 setFormValues(initialValues);
             } else {
-                // 新規モード：リセット
                 setFormValues({});
             }
             setErrors({});
@@ -143,25 +176,42 @@ export function TemplateTab({
 
     const handleSave = async (formData: FormData) => {
         setErrors({});
-        // stateの値をFormDataに反映
         Object.entries(formValues).forEach(([key, val]) => {
             formData.set(key, val);
         });
 
-        // 編集モードの場合はIDを含める（これによりサーバー側でUPDATEになる）
         if (editingItem) {
             formData.set("id", editingItem.id);
         }
 
+        // 1. Optimistic Update
+        const optimisticItem: any = {
+            id: editingItem?.id || `temp-${Date.now()}`,
+            team_id: teamId,
+            created_at: new Date().toISOString(),
+            ...formValues
+        };
+        // 数値変換が必要なフィールド（例: target_weekday）の処理
+        if (optimisticItem.target_weekday) optimisticItem.target_weekday = parseInt(optimisticItem.target_weekday);
+
+        handleOptimisticUpdate(editingItem
+            ? { type: "update", item: optimisticItem }
+            : { type: "create", item: optimisticItem }
+        );
+
+        setIsOpen(false);
+        toast.success(editingItem ? "更新しました" : "作成しました");
+
+        // 2. Server Action
         const res = await onSave(formData);
 
+        // 3. Error / Success Handling
         if (res?.error || res?.fieldErrors) {
-            if (res.fieldErrors) setErrors(res.fieldErrors);
+            if (res.fieldErrors) setErrors(res.fieldErrors); // ダイアログ閉じてるので見えないが...
             if (res.error) toast.error(res.error);
+            router.refresh(); // エラー時は整合性のためリフレッシュ
         } else {
-            toast.success(editingItem ? "更新しました" : "作成しました");
-            setIsOpen(false);
-            router.refresh();
+            router.refresh(); // ID確定のためリフレッシュ
         }
     };
 
@@ -174,8 +224,6 @@ export function TemplateTab({
                 <div key={field.name} className="grid gap-2">
                     <div className="flex justify-between items-end">
                         <Label>{field.label}</Label>
-
-                        {/* 場所選択UI */}
                         {field.assistType === "location" && field.assistData && field.assistData.length > 0 && (
                             <Select onValueChange={(val) => handleAssist(field.name, val, "location")}>
                                 <SelectTrigger className="h-6 w-[140px] text-[10px]">
@@ -200,7 +248,6 @@ export function TemplateTab({
                                 value={formValues[field.name] || ""}
                                 onChange={(e) => handleInputChange(field.name, e.target.value)}
                             />
-                            {/* 定型文挿入UI */}
                             {field.assistType === "description" && field.assistData && field.assistData.length > 0 && (
                                 <div className="flex flex-wrap gap-2 mt-1">
                                     {field.assistData.map((d, i) => (
@@ -254,7 +301,6 @@ export function TemplateTab({
                             />
                         </div>
                     )}
-
                     <FormError messages={errors.name ? errors.name : errors[field.name]} />
                 </div>
             ))}
@@ -298,8 +344,8 @@ export function TemplateTab({
             )}
 
             <div className="space-y-2">
-                {items.length > 0 ? (
-                    items.map((item) => {
+                {optimisticItems.length > 0 ? (
+                    optimisticItems.map((item) => {
                         const itemAny = item as Record<string, any>;
                         const titleVal = String(itemAny[itemTitleKey] || "No Title");
                         const subtitleVal = itemSubtitleKey ? String(itemAny[itemSubtitleKey] || "") : null;
@@ -312,10 +358,8 @@ export function TemplateTab({
                                 subtitle={subtitleVal}
                                 icon={icon}
                                 onEdit={handleOpenEdit}
-                                onDelete={async (id) => {
-                                    await onDelete(id);
-                                    router.refresh();
-                                }}
+                                onDelete={onDelete}
+                                onOptimisticDelete={(id) => handleOptimisticUpdate({ type: "delete", id })}
                             />
                         );
                     })

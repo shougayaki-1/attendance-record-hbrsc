@@ -1,3 +1,5 @@
+"use client";
+
 import Link from "next/link";
 import { format } from "date-fns";
 import { ja } from "date-fns/locale";
@@ -5,21 +7,42 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { CheckCircle2, AlertCircle, ChevronRight, Bell, CalendarClock } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { AnnouncementWithTeam } from "@/types/app"; // ★追加
+import { AnnouncementWithTeam } from "@/types/app";
+import { useState } from "react";
+import { markAsRead } from "@/actions/announcement-actions";
+import { useRouter } from "next/navigation";
 
 type Props = {
-    announcement: AnnouncementWithTeam; // ★型修正
+    announcement: AnnouncementWithTeam;
     currentUserId: string;
 };
 
 export function AnnouncementCard({ announcement: info, currentUserId }: Props) {
-    const myRead = info.announcement_reads?.find((r) => r.user_id === currentUserId);
-    const isRead = !!myRead;
-    const isImportant = info.importance === "high";
+    const router = useRouter();
+    // 初期状態: サーバーからのデータで既読かどうか判定
+    const initialIsRead = info.announcement_reads?.some((r) => r.user_id === currentUserId);
 
+    // ローカルStateで即時反映を実現
+    const [isRead, setIsRead] = useState(initialIsRead);
+
+    const isImportant = info.importance === "high";
     const now = new Date();
     const scheduledDate = info.scheduled_at ? new Date(info.scheduled_at) : new Date(info.created_at || now);
     const isScheduled = scheduledDate > now;
+
+    // クリック時のハンドラ
+    const handleClick = () => {
+        if (!isRead && !isScheduled) {
+            // 1. 即座に既読にする (Optimistic UI)
+            setIsRead(true);
+
+            // 2. バックグラウンドで既読APIを叩く
+            markAsRead(info.id).then(() => {
+                // 3. 完了したらルーターをリフレッシュして、全体の未読バッジ等も更新
+                router.refresh();
+            });
+        }
+    };
 
     const borderClass = isScheduled
         ? "border-l-4 border-l-slate-300 bg-slate-50 opacity-70"
@@ -30,7 +53,11 @@ export function AnnouncementCard({ announcement: info, currentUserId }: Props) {
                 : "border-l-4 border-l-primary bg-white";
 
     return (
-        <Link href={`/information/${info.id}`} className="block group w-full">
+        <Link
+            href={`/information/${info.id}`}
+            className="block group w-full"
+            onClick={handleClick} // クリックイベントを追加
+        >
             <Card className={`border-0 shadow-soft rounded-xl transition-all hover:shadow-md active:scale-[0.99] overflow-hidden ${borderClass} w-full`}>
                 <CardContent className="p-4 flex gap-4 items-start w-full">
                     <div className={`mt-1 p-2 rounded-full flex-shrink-0 ${isScheduled ? 'bg-slate-200 text-slate-500' :

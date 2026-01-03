@@ -14,6 +14,7 @@ import { FolderOpen, Plus, Trash2, Archive, Settings, CornerDownRight, Search, L
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { CsvGroupManager } from "@/components/csv-group-manager";
+import { GroupOptimisticAction } from "./types"; // ★ここからインポート
 
 type Group = Database['public']['Tables']['groups']['Row'];
 
@@ -28,7 +29,8 @@ type Props = {
     onToggleArchived: () => void;
     onOpenCreateDialog: () => void;
     onEditGroup: (group: Group) => void;
-    className?: string; // 追加: スタイル上書き用
+    className?: string;
+    onOptimisticUpdate?: (action: GroupOptimisticAction) => void;
 };
 
 export function GroupList({
@@ -42,7 +44,8 @@ export function GroupList({
     onToggleArchived,
     onOpenCreateDialog,
     onEditGroup,
-    className
+    className,
+    onOptimisticUpdate
 }: Props) {
     const [searchQuery, setSearchQuery] = useState("");
     const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
@@ -54,16 +57,27 @@ export function GroupList({
 
     const handleDelete = async () => {
         if (!deleteTarget) return;
+
+        // Optimistic Delete
+        if (onOptimisticUpdate) {
+            onOptimisticUpdate({ type: "delete", id: deleteTarget.id });
+            if (selectedGroupId === deleteTarget.id) onSelectGroup(null);
+            setDeleteTarget(null); // 即座に閉じる
+            toast.success("グループを削除しました");
+        }
+
+        // Server Action
         setIsDeleting(true);
         const res = await deleteGroup(deleteTarget.id, teamId);
         setIsDeleting(false);
-        setDeleteTarget(null);
 
         if (res?.error) {
             toast.error(res.error);
-        } else {
+        } else if (!onOptimisticUpdate) {
+            // onOptimisticUpdateがない場合（フォールバック）
             toast.success("グループを削除しました");
             if (selectedGroupId === deleteTarget.id) onSelectGroup(null);
+            setDeleteTarget(null);
         }
     };
 

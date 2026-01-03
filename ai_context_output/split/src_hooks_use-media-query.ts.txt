@@ -1,22 +1,38 @@
+"use client";
+
 import { useState, useEffect } from "react";
 
 export function useMediaQuery(query: string) {
-  // 初期値をfalseにしておく (SSR対策)
-  const [value, setValue] = useState(false);
+  // SSR時はfalse、クライアントでも初期レンダリングはfalse
+  const [matches, setMatches] = useState(false);
 
   useEffect(() => {
-    const result = window.matchMedia(query);
+    // マウント後にメディアクエリを評価
+    const media = window.matchMedia(query);
 
-    // マウント時に一度だけ値をセット
-    setValue(result.matches);
+    // 初期値をセット
+    setMatches(media.matches);
 
-    function onChange(event: MediaQueryListEvent) {
-      setValue(event.matches);
+    const listener = (event: MediaQueryListEvent) => {
+      setMatches(event.matches);
+    };
+
+    // モダンブラウザ対応
+    if (media.addEventListener) {
+      media.addEventListener("change", listener);
+    } else {
+      // 古いブラウザ（Safari等）のフォールバック
+      media.addListener(listener);
     }
 
-    result.addEventListener("change", onChange);
-    return () => result.removeEventListener("change", onChange);
+    return () => {
+      if (media.removeEventListener) {
+        media.removeEventListener("change", listener);
+      } else {
+        media.removeListener(listener);
+      }
+    };
   }, [query]);
 
-  return value;
+  return matches;
 }

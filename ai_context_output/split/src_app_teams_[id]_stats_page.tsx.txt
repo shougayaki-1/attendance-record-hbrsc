@@ -1,9 +1,9 @@
 import { createClient } from "@/utils/supabase/server";
-import { ChartsClient } from "./charts-client";
+import { ChartsClient } from "./charts-client"; // ★修正: 通常のインポートに戻す
 import { redirect } from "next/navigation";
 import { Role, hasRole } from "@/lib/permissions";
 import { ROLES } from "@/lib/constants";
-import { EventForStats } from "@/types/app"; // ★追加
+import { EventForStats } from "@/types/app";
 
 export default async function TeamStatsPage({ params }: { params: Promise<{ id: string }> }) {
     const { id: teamId } = await params;
@@ -47,7 +47,6 @@ export default async function TeamStatsPage({ params }: { params: Promise<{ id: 
         .eq("team_id", teamId)
         .order("graduation_year", { ascending: false });
 
-    // ★修正: 明示的に型変換を行い、as any を回避
     const formattedEvents: EventForStats[] = (events || []).map((e) => ({
         id: e.id,
         title: e.title,
