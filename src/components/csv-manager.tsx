@@ -95,22 +95,23 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
             complete: (results) => {
                 const rows = results.data as any[];
 
-                // ★修正: emailSetによる重複チェックを削除しました
-
                 const mappedData: PreviewRow[] = rows.map((row, index) => {
                     const name = (row["名前"] || row["name"] || "").trim();
                     const birthday = (row["生年月日"] || row["birthday"] || "").trim().replace(/\//g, "-");
                     const email = (row["保護者メール"] || row["parentEmail"] || row["email"] || "").trim();
-                    const role = (row["権限"] || row["role"] || "general").trim();
+
+                    // ★修正: 権限を小文字化し、有効な値のみ採用（それ以外はgeneral）
+                    let role = (row["権限"] || row["role"] || "general").trim().toLowerCase();
+                    const validRoles = ["admin", "manager", "coach", "general"];
+                    if (!validRoles.includes(role)) {
+                        role = "general";
+                    }
 
                     let error = "";
                     let warning = "";
 
                     if (!name) error = "名前は必須です";
                     else if (!email) error = "メールは必須です";
-
-                    // ★修正: ここでのメール重複エラー判定を削除しました
-                    // バックエンド側で同じメールアドレスはまとめて処理されます
 
                     const existMember = members.find(m => m.name === name);
                     if (existMember) {
@@ -122,7 +123,7 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
                         name,
                         birthday,
                         parentEmail: email,
-                        role: role || "general",
+                        role,
                         error,
                         warning
                     };
