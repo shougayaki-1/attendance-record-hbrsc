@@ -7,6 +7,9 @@ import { announcementSchema } from "@/lib/schemas";
 import { sendNotificationToTeam } from "@/lib/push-notification";
 import { requireManagerRole } from "@/lib/auth-check";
 import { Database } from "@/types/supabase";
+// ★追加インポート
+import { getTargetEmails, isGasEmailEnabled } from "@/lib/mail-utils";
+import { sendNotificationMail } from "@/actions/gas-actions";
 
 export type ActionResponse = {
     success?: boolean;
@@ -33,12 +36,16 @@ export async function createAnnouncement(formData: FormData): Promise<ActionResp
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { error: "Unauthorized" };
 
+    // formDataの取得時にターゲット情報を明示的に取得
     const rawData = {
         teamId: formData.get("teamId"),
         title: formData.get("title"),
         content: formData.get("content"),
         importance: formData.get("importance"),
         scheduledAt: formData.get("scheduledAt"),
+        // 数値変換と配列取得
+        targetGradYears: formData.getAll("targetGradYears").map(v => parseInt(v as string)),
+        targetGroupIds: formData.getAll("targetGroupIds") as string[]
     };
 
     const validatedFields = announcementSchema.safeParse(rawData);
@@ -55,13 +62,18 @@ export async function createAnnouncement(formData: FormData): Promise<ActionResp
     if (!(await requireManagerRole(supabase, data.teamId, user.id))) return { error: "権限がありません" };
 
     const supabaseAdmin = createAdminClient();
+
+    // DBへの保存
     const { data: inserted, error } = await supabaseAdmin.from("announcements").insert({
         team_id: data.teamId,
         title: data.title,
         content: data.content,
         importance: data.importance,
         scheduled_at: data.scheduledAt || null,
-        created_by: user.id
+        created_by: user.id,
+        // バリデーション済みのデータからターゲット情報を保存
+        target_grad_years: data.targetGradYears && data.targetGradYears.length > 0 ? data.targetGradYears : null,
+        target_group_ids: data.targetGroupIds && data.targetGroupIds.length > 0 ? data.targetGroupIds : null
     }).select().single();
 
     if (error) {
@@ -74,11 +86,45 @@ export async function createAnnouncement(formData: FormData): Promise<ActionResp
             const { data: team } = await supabase.from("teams").select("name").eq("id", data.teamId).single();
             const teamName = team?.name || "チーム";
 
+            // 1. Push Notification
             await sendNotificationToTeam(data.teamId, {
                 title: `【${teamName}】お知らせ`,
                 body: data.title,
-                url: `/information/${inserted.id}`
+                url: `/information/${inserted.id}`,
+                // 保存されたターゲット情報を使用
+                targetGradYears: inserted.target_grad_years,
+                targetGroupIds: inserted.target_group_ids,
             });
+
+            // 2. Email Notification (GAS)
+            if (await isGasEmailEnabled(data.teamId)) {
+                try {
+                    const emails = await getTargetEmails(data.teamId, {
+                        targetGradYears: inserted.target_grad_years,
+                        targetGroupIds: inserted.target_group_ids
+                    });
+
+                    if (emails.length > 0) {
+                        const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'https://attendance-app.com';
+                        const mailBody =
+                            `${teamName} から新しいお知らせです。
+
+■ ${data.title}
+
+${data.content}
+
+--------------------------------
+詳細はこちら:
+${baseUrl}/information/${inserted.id}`;
+
+                        // Send asynchronously
+                        sendNotificationMail(emails, `【${teamName}】お知らせ`, mailBody)
+                            .catch(e => console.error("Mail Send Error:", e));
+                    }
+                } catch (e) {
+                    console.error("Failed to process email notifications:", e);
+                }
+            }
         }
     } catch (e) {
         console.error("Notification Error:", e);
@@ -169,7 +215,6 @@ export async function markAsRead(announcementId: string) {
     const supabaseAdmin = createAdminClient();
     await supabaseAdmin.from("announcement_reads").upsert({ announcement_id: announcementId, user_id: user.id }, { onConflict: 'announcement_id, user_id', ignoreDuplicates: true });
 
-    // ★追加: 詳細ページのキャッシュも更新
     revalidatePath(`/information/${announcementId}`);
     revalidatePath("/", "layout");
     revalidatePath("/information");

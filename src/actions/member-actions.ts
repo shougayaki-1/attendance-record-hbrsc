@@ -4,10 +4,11 @@ import { createClient } from "@/utils/supabase/server";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { revalidatePath } from "next/cache";
 import { ROLES } from "@/lib/constants";
-import { calculateGraduationYear, calculateGraduationYearFromDob, getCurrentFiscalYear } from "@/lib/grade-logic";
+import { calculateGraduationYearFromDob, getCurrentFiscalYear } from "@/lib/grade-logic";
 import { memberSchema, groupSchema } from "@/lib/schemas";
 import { requireAdminRole } from "@/lib/auth-check";
 import { Database } from "@/types/supabase";
+import { z } from "zod";
 
 export type ActionResponse = {
     success?: boolean;
@@ -25,7 +26,7 @@ function createAdminClient() {
     );
 }
 
-// ... (upsertGroup, deleteGroup は変更なし) ...
+// グループ作成・更新
 export async function upsertGroup(formData: FormData): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -49,7 +50,6 @@ export async function upsertGroup(formData: FormData): Promise<ActionResponse> {
     }
     const data = validated.data;
 
-    // 簡易権限チェック
     const { count } = await supabase.from("team_admins").select("*", { count: 'exact', head: true }).eq("team_id", data.teamId).eq("user_id", user.id).in("role", ["owner", "admin"]);
     const { count: ownerCount } = await supabase.from("teams").select("*", { count: 'exact', head: true }).eq("id", data.teamId).eq("owner_id", user.id);
 
@@ -75,6 +75,7 @@ export async function upsertGroup(formData: FormData): Promise<ActionResponse> {
     return { success: true };
 }
 
+// グループ削除
 export async function deleteGroup(id: string, teamId: string): Promise<ActionResponse> {
     const supabase = await createClient();
     const { error } = await supabase.from("groups").delete().eq("id", id);
@@ -83,11 +84,7 @@ export async function deleteGroup(id: string, teamId: string): Promise<ActionRes
     return { success: true };
 }
 
-// ----------------------------------------------------------------------
-// ★ グループ自動同期ロジック (Admin権限で実行)
-// ----------------------------------------------------------------------
-
-// デフォルトグループの存在確認・作成
+// --- グループ自動同期ロジック ---
 export async function ensureDefaultGroups(teamId: string) {
     const supabase = createAdminClient();
     const { data: groups } = await supabase.from("groups").select("name").eq("team_id", teamId);
@@ -102,11 +99,9 @@ export async function ensureDefaultGroups(teamId: string) {
     }
 }
 
-// 単一メンバーのグループ同期
 export async function syncMemberGroups(teamId: string, memberId: string) {
     const supabase = createAdminClient();
 
-    // 1. データ取得 (メンバー、全グループ、現在の所属、チーム設定)
     const [memberRes, groupsRes, currentGroupsRes, teamRes] = await Promise.all([
         supabase.from("members").select("role, graduation_year, birthday").eq("id", memberId).single(),
         supabase.from("groups").select("*").eq("team_id", teamId),
@@ -120,9 +115,8 @@ export async function syncMemberGroups(teamId: string, memberId: string) {
     const allGroups = groupsRes.data;
     const currentGroupIds = new Set(currentGroupsRes.data?.map((g) => g.group_id) || []);
 
-    // 2. 自動管理対象グループを特定（これらは強制的に付け替えるため、既存リストから一度除外する）
-    const autoRoleGroups = new Set<string>(); // 「選手」「スタッフ」
-    const autoGradeGroups = new Set<string>(); // 学年設定あり
+    const autoRoleGroups = new Set<string>();
+    const autoGradeGroups = new Set<string>();
 
     let playerGroupId = "";
     let staffGroupId = "";
@@ -141,7 +135,6 @@ export async function syncMemberGroups(teamId: string, memberId: string) {
         }
     });
 
-    // 3. 次の所属リストを作成（まずは手動設定分 = 自動管理対象以外 を維持）
     const nextGroupIds = new Set<string>();
     currentGroupIds.forEach(id => {
         if (!autoRoleGroups.has(id) && !autoGradeGroups.has(id)) {
@@ -149,7 +142,6 @@ export async function syncMemberGroups(teamId: string, memberId: string) {
         }
     });
 
-    // 4. Roleに基づく自動追加
     const role = member.role || "general";
     if (role === "general") {
         if (playerGroupId) nextGroupIds.add(playerGroupId);
@@ -157,7 +149,6 @@ export async function syncMemberGroups(teamId: string, memberId: string) {
         if (staffGroupId) nextGroupIds.add(staffGroupId);
     }
 
-    // 5. 学年に基づく自動追加
     if (member.graduation_year) {
         const fMonth = teamRes.data.fiscal_year_start_month || 4;
         const fDay = teamRes.data.fiscal_year_start_day || 1;
@@ -171,7 +162,6 @@ export async function syncMemberGroups(teamId: string, memberId: string) {
         });
     }
 
-    // 6. 親子関係の解決 (親グループを再帰的に追加)
     const resolveParents = (groupId: string) => {
         const group = allGroups.find((g) => g.id === groupId);
         if (group && group.parent_group_id) {
@@ -183,8 +173,6 @@ export async function syncMemberGroups(teamId: string, memberId: string) {
     };
     Array.from(nextGroupIds).forEach(id => resolveParents(id));
 
-    // 7. DB更新 (差分があれば更新)
-    // シンプルに全削除して再挿入する
     await supabase.from("group_members").delete().eq("member_id", memberId);
 
     if (nextGroupIds.size > 0) {
@@ -196,7 +184,6 @@ export async function syncMemberGroups(teamId: string, memberId: string) {
     }
 }
 
-// チーム全員のグループ同期（修復用）
 export async function syncAllTeamMembersGroups(teamId: string): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -206,11 +193,9 @@ export async function syncAllTeamMembersGroups(teamId: string): Promise<ActionRe
     try {
         await ensureDefaultGroups(teamId);
 
-        // 全メンバーIDを取得
         const { data: members } = await supabase.from("members").select("id").eq("team_id", teamId);
         if (!members) return { success: true, count: 0 };
 
-        // 順次同期実行
         for (const m of members) {
             await syncMemberGroups(teamId, m.id);
         }
@@ -223,7 +208,6 @@ export async function syncAllTeamMembersGroups(teamId: string): Promise<ActionRe
     }
 }
 
-// 内部利用: 手動選択されたグループを保存する
 async function saveManualGroups(supabase: any, memberId: string, groupIds: string[]) {
     await supabase.from("group_members").delete().eq("member_id", memberId);
     if (groupIds.length > 0) {
@@ -232,8 +216,7 @@ async function saveManualGroups(supabase: any, memberId: string, groupIds: strin
     }
 }
 
-// ----------------------------------------------------------------------
-
+// --- メンバー追加 ---
 export async function addMemberSimple(formData: FormData): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -245,6 +228,8 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
     const rawName = formData.get("name");
     const rawBirthday = formData.get("birthday") as string;
     const rawRole = formData.get("role") as string;
+    const email = formData.get("email") as string;
+    const expiresIn = formData.get("expiresIn") as string || "30";
 
     let calculatedBirthMonth = 4;
     if (rawBirthday) {
@@ -261,6 +246,16 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
         birthday: rawBirthday || undefined,
         role: rawRole,
     };
+
+    if (email) {
+        const emailResult = z.string().email().safeParse(email);
+        if (!emailResult.success) {
+            return {
+                error: "メールアドレスの形式が正しくありません",
+                fieldErrors: { email: ["有効なメールアドレスを入力してください"] }
+            };
+        }
+    }
 
     const validatedFields = memberSchema.safeParse(validationTarget);
 
@@ -287,7 +282,7 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
     }
 
     let retryCount = 0;
-    let insertedId = null;
+    let insertedId: string | null = null;
     const finalBirthMonth: number = data.birthMonth ?? calculatedBirthMonth;
 
     while (retryCount < 3 && !insertedId) {
@@ -315,14 +310,71 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
 
     if (!insertedId) return { error: "コード生成エラー" };
 
-    // 1. 手動選択グループを保存 (通常権限)
     if (manualGroupIds.length > 0) {
         await saveManualGroups(supabase, insertedId, manualGroupIds);
     }
-    // 2. デフォルトグループ確保 (Admin)
     await ensureDefaultGroups(teamId);
-    // 3. 同期処理 (Admin)
     await syncMemberGroups(teamId, insertedId);
+
+    // 招待メールの作成処理 (既存確認＆マージ)
+    if (email && insertedId) {
+        try {
+            let expiresAt: Date;
+            if (expiresIn === "forever") {
+                expiresAt = new Date();
+                expiresAt.setFullYear(expiresAt.getFullYear() + 100);
+            } else {
+                const days = parseInt(expiresIn);
+                expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+            }
+
+            // 既存の有効な招待を確認
+            const { data: existingInvite } = await supabase
+                .from("member_invitations")
+                .select("*")
+                .eq("team_id", teamId)
+                .eq("email", email)
+                .is("used_at", null)
+                .gt("expires_at", new Date().toISOString())
+                .maybeSingle();
+
+            if (existingInvite) {
+                // 既存の招待にメンバーを追加（マージ）
+                const mergedTargets = Array.from(new Set([...existingInvite.target_member_ids, insertedId]));
+                
+                // 権限の比較 (より強い方を採用)
+                const roles = ['general', 'coach', 'manager', 'admin'];
+                const currentRole = data.role || 'general';
+                const existingRoleIdx = roles.indexOf(existingInvite.role || 'general');
+                const newRoleIdx = roles.indexOf(currentRole);
+                const finalRole = newRoleIdx > existingRoleIdx ? currentRole : existingInvite.role;
+
+                await supabase.from("member_invitations").update({
+                    target_member_ids: mergedTargets,
+                    role: finalRole,
+                    expires_at: expiresAt.toISOString() // 期限も更新
+                }).eq("id", existingInvite.id);
+
+            } else {
+                // 新規作成
+                const token = crypto.randomUUID();
+                const code = Math.random().toString(36).substring(2, 8).toUpperCase();
+
+                await supabase.from("member_invitations").insert({
+                    token,
+                    team_id: teamId,
+                    target_member_ids: [insertedId],
+                    role: data.role || "general",
+                    created_by: user.id,
+                    expires_at: expiresAt.toISOString(),
+                    email: email,
+                    code: code
+                });
+            }
+        } catch (e) {
+            console.error("Invite Exception:", e);
+        }
+    }
 
     revalidatePath(`/teams/${teamId}/members`);
     return { success: true };
@@ -414,18 +466,14 @@ export async function updateMember(formData: FormData): Promise<ActionResponse> 
 
     if (error) return { error: "更新に失敗しました" };
 
-    // 1. 手動選択グループを保存 (通常権限)
     await saveManualGroups(supabase, id, manualGroupIds);
-    // 2. デフォルトグループ確保 (Admin)
     await ensureDefaultGroups(teamId);
-    // 3. 同期処理 (Admin)
     await syncMemberGroups(teamId, id);
 
     revalidatePath(`/teams/${teamId}/members`);
     return { success: true };
 }
 
-// ... (deleteMember, unarchiveMember, updateUserRole, getArchivableMembers, bulkArchiveMembers, getMemberFamilyDetails は変更なし) ...
 export async function deleteMember(memberId: string, teamId: string): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -439,6 +487,27 @@ export async function deleteMember(memberId: string, teamId: string): Promise<Ac
             const path = match ? match[1] : null;
             if (path) await supabase.storage.from("images").remove([path]);
         } catch (e) { console.error(e); }
+    }
+
+    // 招待データからの削除処理
+    const { data: invitations } = await supabase
+        .from("member_invitations")
+        .select("id, target_member_ids")
+        .contains("target_member_ids", [memberId]);
+
+    if (invitations) {
+        for (const invite of invitations) {
+            // 対象配列から削除するメンバーIDを除外
+            const newTargets = invite.target_member_ids.filter(id => id !== memberId);
+            
+            if (newTargets.length === 0) {
+                // 招待対象がいなくなった場合は、招待レコード自体を削除
+                await supabase.from("member_invitations").delete().eq("id", invite.id);
+            } else {
+                // まだ他のメンバーがいる場合は、配列を更新
+                await supabase.from("member_invitations").update({ target_member_ids: newTargets }).eq("id", invite.id);
+            }
+        }
     }
 
     await supabase.from("group_members").delete().eq("member_id", memberId);

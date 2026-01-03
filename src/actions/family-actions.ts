@@ -16,7 +16,7 @@ export type ActionResponse = {
     message?: string;
 };
 
-// ★修正: 誕生月(birthMonth)を追加
+// 誕生月(birthMonth)を追加
 const claimSchema = z.object({
     code: z.string().length(6, "コードは6桁です").regex(/^[A-Za-z0-9]+$/),
     birthMonth: z.coerce.number().min(1, "誕生月を選択してください").max(12),
@@ -91,7 +91,7 @@ export async function claimMemberAction(formData: FormData): Promise<ActionRespo
     try {
         await ensureFamilyExists(supabase, user.id);
 
-        // ★修正: RPCにbirth_monthも渡す
+        // RPCにbirth_monthも渡す
         const { error } = await supabase.rpc("claim_member", {
             p_claim_code: validated.data.code,
             p_birth_month: validated.data.birthMonth,
@@ -118,7 +118,6 @@ export async function claimMemberAction(formData: FormData): Promise<ActionRespo
     }
 }
 
-
 // 型ガード
 type AttendanceStatus = Database['public']['Enums']['attendance_status'];
 
@@ -127,18 +126,13 @@ function isValidStatus(status: string): status is AttendanceStatus {
 }
 
 export async function updateAttendance(eventId: string, memberId: string, status: string, note?: string): Promise<void> {
-    console.log(`>>> updateAttendance: event=${eventId}, member=${memberId}, status=${status}`);
-
-    // 1. 認証と権限チェックは通常のクライアントで行う
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) {
-        console.error("Unauthorized: No user");
         throw new Error("Unauthorized");
     }
 
     if (!isValidStatus(status)) {
-        console.error("Invalid status:", status);
         throw new Error("無効なステータスです");
     }
 
@@ -149,7 +143,6 @@ export async function updateAttendance(eventId: string, memberId: string, status
         .single();
 
     if (!member) {
-        console.error("Member not found:", memberId);
         throw new Error("メンバーが見つかりません");
     }
 
@@ -174,12 +167,10 @@ export async function updateAttendance(eventId: string, memberId: string, status
     }
 
     if (!hasPermission) {
-        console.error("Permission denied for user:", user.id);
         throw new Error("権限がありません");
     }
 
-    // 2. 実際の書き込みはAdminクライアントで行う (RLS回避のため)
-    console.log(">>> Permission granted. Updating with Admin Client...");
+    // 実際の書き込みはAdminクライアントで行う
     const supabaseAdmin = createAdminClient();
 
     const updateData: any = {
@@ -194,18 +185,14 @@ export async function updateAttendance(eventId: string, memberId: string, status
         updateData.note = note;
     }
 
-    // Upsert実行
-    const { error, data } = await supabaseAdmin
+    const { error } = await supabaseAdmin
         .from("attendances")
         .upsert(updateData, { onConflict: 'event_id, member_id' })
         .select();
 
     if (error) {
-        console.error("Attendance Update Error:", error);
         throw new Error("更新に失敗しました: " + error.message);
     }
-
-    console.log(">>> Update Success:", data);
 
     revalidatePath("/");
     revalidatePath(`/events/${eventId}`);
@@ -304,6 +291,7 @@ export async function createFamilyAction() {
     revalidatePath("/");
 }
 
+// 連携解除アクション
 export async function unlinkMemberAction(memberId: string) {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -314,7 +302,14 @@ export async function unlinkMemberAction(memberId: string) {
 
     if (!m || !fu || m.family_id !== fu.family_id) return { error: "権限がありません" };
 
-    await supabase.from("members").update({ family_id: null }).eq("id", memberId);
+    // 新しい連携コードを生成
+    const newCode = Math.random().toString(36).substring(2, 8).toUpperCase();
+
+    // family_idを解除し、新しいコードを付与
+    await supabase.from("members").update({
+        family_id: null,
+        claim_code: newCode
+    }).eq("id", memberId);
 
     revalidatePath("/family/settings");
 }

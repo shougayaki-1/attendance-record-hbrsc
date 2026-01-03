@@ -27,7 +27,7 @@ type Group = Database['public']['Tables']['groups']['Row'];
 
 type Props = {
     teamId: string;
-    teamName: string; // ★追加
+    teamName: string;
     initialGroups: Group[];
     initialMembers: UnifiedMember[];
     gradeConfig: GradeConfig[];
@@ -40,7 +40,7 @@ type Props = {
 
 export function MembersGroupsClient({
     teamId,
-    teamName, // ★追加
+    teamName,
     initialGroups,
     initialMembers,
     gradeConfig,
@@ -256,7 +256,8 @@ export function MembersGroupsClient({
 
                         {/* アクションボタン群: flex-wrapを追加して折り返し許可 */}
                         <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100 sm:border-0 sm:pt-0">
-                            <InvitationManagerDialog teamId={teamId} invitations={invitations} />
+                            {/* ★修正: teamNameを渡す */}
+                            <InvitationManagerDialog teamId={teamId} teamName={teamName} invitations={invitations} />
 
                             <CsvManager
                                 teamId={teamId}
@@ -278,7 +279,7 @@ export function MembersGroupsClient({
                     <MemberList
                         members={filteredMembers}
                         groups={initialGroups}
-                        teamName={teamName} // ★追加: チーム名を渡す
+                        teamName={teamName}
                         teamCategory={teamCategory}
                         gradeConfig={gradeConfig}
                         fMonth={fMonth}

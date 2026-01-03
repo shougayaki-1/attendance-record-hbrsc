@@ -20,12 +20,18 @@ const getBaseUrl = () => {
 const BASE_URL = getBaseUrl();
 
 // --- Googleログイン ---
-export async function loginWithGoogle() {
+// ★修正: FormDataを受け取り、nextパラメータを処理するように変更
+export async function loginWithGoogle(formData: FormData) {
     const supabase = await createClient();
+
+    // フォームから next パラメータを取得（なければデフォルト '/'）
+    const next = formData.get("next") as string || "/";
+
     const { data, error } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: {
-            redirectTo: `${BASE_URL}/auth/callback`,
+            // コールバックURLに next パラメータを含める
+            redirectTo: `${BASE_URL}/auth/callback?next=${encodeURIComponent(next)}`,
             queryParams: { access_type: 'offline', prompt: 'consent' },
         },
     });
@@ -167,22 +173,14 @@ export async function updateProfile(formData: FormData): Promise<ActionResponse>
     // 古いアバターの削除用
     const { data: currentProfile } = await supabase.from("profiles").select("avatar_url").eq("id", user.id).single();
 
-    // ★修正: upsert を使用して、レコードがなければ作成、あれば更新する
-    // プロフィールが存在しない場合でも、id と email (user.email) は必須
     const updates = {
         id: user.id,
-        email: user.email, // emailも念のため更新対象に
+        email: user.email,
         name: validated.data.name,
         avatar_url: avatarUrl || null,
-        updated_at: new Date().toISOString() // DBにカラムがある場合。なければ無視されるかエラーになるので注意。schema確認推奨。
-        // profilesテーブルの定義上、created_atはあるがupdated_atはない場合が多い。
-        // migrationを見ると updated_at は定義されていないようなので、削除します。
     };
 
-    // updated_at を除外したオブジェクトを作成
-    const { updated_at, ...profileData } = updates;
-
-    const { error } = await supabase.from("profiles").upsert(profileData).eq("id", user.id);
+    const { error } = await supabase.from("profiles").upsert(updates).eq("id", user.id);
 
     if (error) {
         console.error("Profile update error:", error);

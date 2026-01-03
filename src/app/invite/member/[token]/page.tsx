@@ -1,4 +1,5 @@
 import { createClient } from "@/utils/supabase/server";
+import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { redirect } from "next/navigation";
 import { acceptMemberInvite } from "@/actions/member-invite-actions";
 import { Button } from "@/components/ui/button";
@@ -6,16 +7,26 @@ import { Card, CardHeader, CardTitle, CardContent, CardDescription, CardFooter }
 import { UserPlus, CheckCircle2, AlertCircle } from "lucide-react";
 import Link from "next/link";
 import { Metadata } from "next";
+import { Database } from "@/types/supabase";
 
 type Props = {
     params: Promise<{ token: string }>;
 };
 
+// Adminクライアント作成ヘルパー
+function createAdminClient() {
+    return createSupabaseClient<Database>(
+        process.env.NEXT_PUBLIC_SUPABASE_URL!,
+        process.env.SUPABASE_SERVICE_ROLE_KEY!,
+        { auth: { persistSession: false } }
+    );
+}
+
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
     const { token } = await params;
-    const supabase = await createClient();
+    const supabaseAdmin = createAdminClient();
 
-    const { data: invite } = await supabase
+    const { data: invite } = await supabaseAdmin
         .from("member_invitations")
         .select("teams(name)")
         .eq("token", token)
@@ -31,14 +42,17 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function MemberInvitePage({ params }: Props) {
     const { token } = await params;
-    const supabase = await createClient();
+    const supabase = await createClient(); // 認証状態の確認用
     const { data: { user } } = await supabase.auth.getUser();
 
     if (!user) {
         redirect(`/login?next=/invite/member/${token}`);
     }
 
-    const { data: invite } = await supabase
+    const supabaseAdmin = createAdminClient(); // データ取得用
+
+    // ★修正: Adminクライアントで招待情報を取得 (RLS回避)
+    const { data: invite } = await supabaseAdmin
         .from("member_invitations")
         .select("*, teams(name)")
         .eq("token", token)
@@ -59,10 +73,14 @@ export default async function MemberInvitePage({ params }: Props) {
         );
     }
 
-    const { data: targets } = await supabase.from("members").select("name").in("id", invite.target_member_ids);
+    // 対象メンバー名の取得もAdminクライアントで
+    const { data: targets } = await supabaseAdmin
+        .from("members")
+        .select("name")
+        .in("id", invite.target_member_ids);
+
     const memberNames = targets?.map(m => m.name).join("、") || "スタッフとしての参加";
 
-    // ★修正: null の場合は 'general' として扱う
     const roleLabel = (invite.role || 'general').toUpperCase();
 
     return (
