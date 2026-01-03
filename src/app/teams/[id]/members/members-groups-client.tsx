@@ -8,10 +8,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { UserPlus, RefreshCw, FolderOpen, Filter } from "lucide-react"; // FolderOpenを追加
+import { UserPlus, RefreshCw, FolderOpen, Filter } from "lucide-react";
 import { CsvManager } from "@/components/csv-manager";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet"; // Sheetを追加
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { getGradeLabel, GradeConfig } from "@/lib/grade-logic";
 import { Database } from "@/types/supabase";
 import { toast } from "sonner";
@@ -59,9 +59,8 @@ export function MembersGroupsClient({
     const [editMember, setEditMember] = useState<UnifiedMember | null>(null);
     const [isGroupDialogOpen, setIsGroupDialogOpen] = useState(false);
     const [editingGroup, setEditingGroup] = useState<Group | null>(null);
-    const [isGroupSheetOpen, setIsGroupSheetOpen] = useState(false); // グループシート用
+    const [isGroupSheetOpen, setIsGroupSheetOpen] = useState(false);
 
-    // グループごとの人数集計 (現役メンバーのみ)
     const groupCounts = useMemo(() => {
         const counts: Record<string, number> = {};
         initialGroups.forEach(g => counts[g.id] = 0);
@@ -141,13 +140,12 @@ export function MembersGroupsClient({
         ? initialGroups.find(g => g.id === selectedGroupId)?.name
         : "全員";
 
-    // 共通のGroupListプロップス
     const groupListProps = {
         groups: initialGroups,
         selectedGroupId: selectedGroupId,
         onSelectGroup: (id: string | null) => {
             setSelectedGroupId(id);
-            setIsGroupSheetOpen(false); // 選択時にシートを閉じる
+            setIsGroupSheetOpen(false);
         },
         teamId: teamId,
         totalActiveMembers: activeMembersCount,
@@ -167,15 +165,12 @@ export function MembersGroupsClient({
     };
 
     return (
-        // dvh (Dynamic Viewport Height) を使用してスマホのアドレスバーによるはみ出しを防ぐ
         <div className="h-[calc(100dvh-180px)] md:h-[calc(100vh-280px)] min-h-[500px] flex flex-col lg:flex-row gap-4 md:gap-6 text-left">
 
-            {/* PC用: 左サイドバー */}
             <div className="hidden lg:flex w-72 flex-shrink-0 flex-col gap-2 h-full">
                 <GroupList {...groupListProps} />
             </div>
 
-            {/* モバイル用: グループ選択シート */}
             <Sheet open={isGroupSheetOpen} onOpenChange={setIsGroupSheetOpen}>
                 <SheetContent side="left" className="p-0 w-[85vw] sm:w-[400px]">
                     <SheetHeader className="sr-only"><SheetTitle>グループ選択</SheetTitle></SheetHeader>
@@ -183,9 +178,9 @@ export function MembersGroupsClient({
                 </SheetContent>
             </Sheet>
 
-            <Card className="flex-1 flex flex-col border-0 shadow-soft rounded-3xl overflow-hidden bg-white h-full">
-                <div className="p-4 border-b bg-white space-y-4 flex-shrink-0 z-10">
-                    <div className="flex flex-col gap-3">
+            <Card className="flex-1 flex flex-col border-0 shadow-soft rounded-3xl overflow-hidden bg-white h-full max-w-full">
+                <div className="p-4 border-b bg-white space-y-4 flex-shrink-0 z-10 w-full">
+                    <div className="flex flex-col gap-3 w-full">
 
                         <div className="flex flex-wrap items-center justify-between gap-3">
                             <Tabs value={currentTab} onValueChange={(v) => setCurrentTab(v as any)} className="w-full sm:w-auto">
@@ -219,7 +214,6 @@ export function MembersGroupsClient({
                         {/* モバイル用: グループ選択ボタン & 検索バー */}
                         <div className="flex flex-col sm:flex-row gap-2 w-full">
 
-                            {/* グループ選択ボタン (モバイルのみ表示) */}
                             <Button
                                 variant="outline"
                                 onClick={() => setIsGroupSheetOpen(true)}
@@ -232,17 +226,18 @@ export function MembersGroupsClient({
                                 <Filter size={14} className="text-slate-400" />
                             </Button>
 
-                            <div className="flex gap-2 flex-1">
+                            {/* flex-wrapを追加してはみ出し防止 */}
+                            <div className="flex flex-wrap gap-2 flex-1 w-full">
                                 <Input
                                     placeholder="名前で検索..."
-                                    className="rounded-xl h-10 flex-1 min-w-[100px]"
+                                    className="rounded-xl h-10 flex-1 min-w-[120px]"
                                     value={searchQuery}
                                     onChange={(e) => setSearchQuery(e.target.value)}
                                 />
 
                                 {!showArchived && teamCategory === TEAM_CATEGORY.SCHOOL && currentTab !== "staff" && (
                                     <Select value={filterGrade} onValueChange={setFilterGrade}>
-                                        <SelectTrigger className="w-[100px] rounded-xl h-10 border-slate-200">
+                                        <SelectTrigger className="w-[100px] rounded-xl h-10 border-slate-200 shrink-0">
                                             <SelectValue placeholder="学年" />
                                         </SelectTrigger>
                                         <SelectContent>
@@ -257,8 +252,8 @@ export function MembersGroupsClient({
                             </div>
                         </div>
 
-                        {/* アクションボタン群 */}
-                        <div className="flex items-center justify-end gap-2 pt-1 border-t border-slate-100 sm:border-0 sm:pt-0">
+                        {/* アクションボタン群: flex-wrapを追加して折り返し許可 */}
+                        <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100 sm:border-0 sm:pt-0">
                             <InvitationManagerDialog teamId={teamId} invitations={invitations} />
 
                             <CsvManager

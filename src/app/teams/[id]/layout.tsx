@@ -41,11 +41,10 @@ export default async function TeamLayout({
     }
 
     return (
-        <div className="flex flex-col min-h-screen w-full overflow-x-hidden">
-            {/* ヘッダー部分 */}
+        // ★修正: min-h-screen を削除し、単なるコンテナにする
+        <div className="flex flex-col w-full overflow-x-hidden">
             <div className="bg-white border-b border-slate-100 w-full">
-                {/* チーム情報エリア: ここにパディングを適用 */}
-                <div className="pt-4 px-4 md:pt-6 md:px-8 pb-0 max-w-full">
+                <div className="pt-4 px-4 md:pt-6 md:px-8 pb-0 w-full">
                     <div className="flex items-center gap-3 md:gap-4 mb-4 md:mb-6">
                         <Avatar className="h-12 w-12 md:h-16 md:w-16 border-2 border-slate-100 shadow-sm flex-shrink-0">
                             <AvatarImage src={team.logo_url || ""} className="object-cover" />
@@ -54,7 +53,6 @@ export default async function TeamLayout({
                             </AvatarFallback>
                         </Avatar>
 
-                        {/* min-w-0 が truncate を効かせるために重要 */}
                         <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-2 mb-0.5 md:mb-1">
                                 <h1 className="text-lg md:text-2xl font-extrabold text-slate-800 truncate leading-tight">
@@ -71,11 +69,9 @@ export default async function TeamLayout({
                     </div>
                 </div>
 
-                {/* ナビゲーションタブ: パディングなしで配置（内部で制御） */}
                 <TeamNav teamId={id} role={role} />
             </div>
 
-            {/* コンテンツ部分 */}
             <div className="flex-1 p-3 md:p-8 bg-[#F8F9FA] w-full max-w-full overflow-x-hidden">
                 {children}
             </div>
