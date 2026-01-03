@@ -113,8 +113,7 @@ export function GeneralSettings({ team, userRole, staffCandidates }: Props) {
                                     <div className="flex items-center gap-2 text-primary">
                                         <CalendarClock className="h-5 w-5" /><Label className="text-base font-bold">年度更新の基準日</Label>
                                     </div>
-                                    {/* flex-wrap でスマホ時に折り返せるようにするが、ここは日付なので横並び維持のほうが自然な場合も多い。
-                                        ただし幅が狭すぎる場合は縦積み */}
+                                    {/* flex-wrap でスマホ時に折り返せるようにする */}
                                     <div className="flex flex-col sm:flex-row gap-4">
                                         <div className="flex-1 space-y-1">
                                             <Label className="text-[10px]">月</Label>

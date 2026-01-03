@@ -1167,6 +1167,7 @@ export async function joinFamily(token: string) {
 
     const supabaseAdmin = createAdminClient();
 
+    // 1. 招待情報の確認
     const { data: invite } = await supabaseAdmin
         .from("family_invitations")
         .select("*")
@@ -1177,15 +1178,75 @@ export async function joinFamily(token: string) {
 
     if (!invite) return { success: false, message: "無効な招待リンクです" };
 
-    const { error } = await supabaseAdmin
-        .from("family_users")
-        .insert({ family_id: invite.family_id, user_id: user.id });
+    const targetFamilyId = invite.family_id;
 
-    if (error) {
-        console.error("Join Family Error:", error);
-        return { success: false, message: "既に参加しているか、エラーが発生しました" };
+    // 2. ユーザーが現在所属している【全ての】家族グループを取得
+    // (single()ではなく全件取得することで、重複所属のバグ状態も解消します)
+    const { data: currentMemberships } = await supabaseAdmin
+        .from("family_users")
+        .select("family_id")
+        .eq("user_id", user.id);
+
+    const memberships = currentMemberships || [];
+    const alreadyJoined = memberships.some(m => m.family_id === targetFamilyId);
+
+    // 3. ターゲット以外の家族グループからのデータ移行と脱退処理
+    const otherFamilyIds = memberships
+        .map(m => m.family_id)
+        .filter(fid => fid !== targetFamilyId);
+
+    // 古い家族ごとにマージ処理を実行
+    for (const sourceFamilyId of otherFamilyIds) {
+        // A. 子供(Members)を新しい家族へ移動
+        await supabaseAdmin
+            .from("members")
+            .update({ family_id: targetFamilyId })
+            .eq("family_id", sourceFamilyId);
+
+        // B. その家族にいるユーザー(自分含む配偶者など)を移動
+        const { data: sourceUsers } = await supabaseAdmin
+            .from("family_users")
+            .select("user_id")
+            .eq("family_id", sourceFamilyId);
+
+        if (sourceUsers && sourceUsers.length > 0) {
+            // 移動先のレコードを作成 (既にいる人は無視)
+            const newLinks = sourceUsers.map(u => ({
+                family_id: targetFamilyId,
+                user_id: u.user_id
+            }));
+            await supabaseAdmin
+                .from("family_users")
+                .upsert(newLinks, { onConflict: 'family_id, user_id', ignoreDuplicates: true });
+
+            // 元の家族からの紐付けを削除
+            await supabaseAdmin
+                .from("family_users")
+                .delete()
+                .eq("family_id", sourceFamilyId);
+        }
+
+        // C. 空になった古い家族グループを削除
+        // (メンバーもユーザーも移動させたので安全に削除可能)
+        await supabaseAdmin
+            .from("families")
+            .delete()
+            .eq("id", sourceFamilyId);
     }
 
+    // 4. ターゲット家族への参加 (まだ参加していない場合のみ)
+    if (!alreadyJoined) {
+        const { error } = await supabaseAdmin
+            .from("family_users")
+            .insert({ family_id: targetFamilyId, user_id: user.id });
+
+        if (error) {
+            console.error("Join Family Error:", error);
+            return { success: false, message: "参加処理中にエラーが発生しました" };
+        }
+    }
+
+    // 5. 招待を使用済みにする
     await supabaseAdmin
         .from("family_invitations")
         .update({ used_at: new Date().toISOString() })
@@ -1268,6 +1329,112 @@ export async function unlinkMemberAction(memberId: string) {
     if (error) {
         console.error("Unlink Error:", error);
         return { error: "解除に失敗しました" };
+    }
+
+    revalidatePath("/family/settings");
+    return { success: true };
+}
+
+// --- 家族からの脱退 ---
+export async function leaveFamilyAction() {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return { error: "Unauthorized" };
+
+    const supabaseAdmin = createAdminClient();
+
+    // 1. 現在の家族情報を取得
+    const { data: familyUser } = await supabaseAdmin
+        .from("family_users")
+        .select("family_id, families(owner_id)")
+        .eq("user_id", user.id)
+        .single();
+
+    if (!familyUser) return { error: "家族グループに所属していません" };
+
+    const family = familyUser.families as any;
+
+    // オーナーは脱退できない（削除か譲渡が必要）
+    if (family.owner_id === user.id) {
+        return { error: "家族の代表者は脱退できません。グループを削除するか、他のメンバーに作り直してもらってください。" };
+    }
+
+    // 2. 脱退処理
+    const { error: deleteError } = await supabaseAdmin
+        .from("family_users")
+        .delete()
+        .eq("family_id", familyUser.family_id)
+        .eq("user_id", user.id);
+
+    if (deleteError) return { error: "脱退に失敗しました" };
+
+    // 3. 新しい家族グループを作成して割り当て (難民化防止)
+    await ensureFamilyExists(supabase, user.id);
+
+    revalidatePath("/");
+    return { success: true };
+}
+
+// --- メンバーの強制削除 (オーナーのみ) ---
+export async function removeFamilyMemberAction(targetUserId: string) {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return { error: "Unauthorized" };
+
+    const supabaseAdmin = createAdminClient();
+
+    // 1. 権限チェック (自分がオーナーであること)
+    const { data: myFamilyUser } = await supabaseAdmin
+        .from("family_users")
+        .select("family_id, families(owner_id)")
+        .eq("user_id", user.id)
+        .single();
+
+    // ★修正: myFamilyUser の null チェックを追加
+    if (!myFamilyUser) return { error: "家族情報が見つかりません" };
+
+    const myFamily = myFamilyUser.families as any;
+    if (!myFamily || myFamily.owner_id !== user.id) {
+        return { error: "権限がありません" };
+    }
+
+    // 2. 対象が同じ家族にいるか確認
+    const { data: targetUser } = await supabaseAdmin
+        .from("family_users")
+        .select("family_id")
+        .eq("user_id", targetUserId)
+        .eq("family_id", myFamilyUser.family_id)
+        .single();
+
+    if (!targetUser) return { error: "対象のメンバーが見つかりません" };
+    if (targetUserId === user.id) return { error: "自分自身を削除することはできません" };
+
+    // 3. 削除実行
+    const { error: deleteError } = await supabaseAdmin
+        .from("family_users")
+        .delete()
+        .eq("family_id", myFamilyUser.family_id)
+        .eq("user_id", targetUserId);
+
+    if (deleteError) return { error: "削除に失敗しました" };
+
+    // 4. 削除されたユーザー用に新しい家族を作成 (難民化防止)
+    // ensureFamilyExistsはsessionユーザーを見るため使えない。手動で作成する。
+    try {
+        const { data: newFamily } = await supabaseAdmin
+            .from("families")
+            .insert({ name: "My Family", owner_id: targetUserId })
+            .select()
+            .single();
+
+        if (newFamily) {
+            await supabaseAdmin
+                .from("family_users")
+                .insert({ family_id: newFamily.id, user_id: targetUserId });
+        }
+    } catch (e) {
+        console.error("Rescue family creation failed:", e);
+        // ここでのエラーは呼び出し元には返さない（削除自体は成功しているため）
     }
 
     revalidatePath("/family/settings");
@@ -4107,7 +4274,6 @@ export function DashboardEventsClient({ events: initialEvents, currentUserId, fa
     }, [initialEvents]);
 
     // マージとソート（開始日時順）
-    // ダッシュボードは「直近の予定」なので、日時でソートし直すのが自然
     const displayEvents = [...optimisticEvents, ...initialEvents]
         .sort((a, b) => new Date(a.start_at).getTime() - new Date(b.start_at).getTime())
         .slice(0, 5); // 上位5件に制限
@@ -4140,24 +4306,31 @@ export function DashboardEventsClient({ events: initialEvents, currentUserId, fa
                             href={isOptimistic ? "#" : `/events/${event.id}`}
                             className={`block p-5 hover:bg-slate-50 transition-colors ${isOptimistic ? "pointer-events-none" : ""}`}
                         >
-                            <div className="flex gap-4 items-center">
-                                <div className="w-14 h-14 bg-primary-light rounded-2xl flex flex-col items-center justify-center text-primary flex-shrink-0 border border-blue-100">
+                            <div className="flex gap-4 items-start">
+                                <div className="w-14 h-14 bg-primary-light rounded-2xl flex flex-col items-center justify-center text-primary flex-shrink-0 border border-blue-100 mt-0.5">
                                     <span className="text-sm font-bold">{formatJst(event.start_at, "M/d")}</span>
                                     <span className="text-[10px] font-bold opacity-70">{formatJst(event.start_at, "E")}</span>
                                 </div>
                                 <div className="flex-1 min-w-0">
-                                    <div className="flex items-center justify-between mb-1">
-                                        <h3 className="font-bold text-slate-800 truncate">
+                                    {/* タイトルとバッジのレイアウト変更 */}
+                                    <div className="flex flex-col gap-1.5 mb-2">
+                                        <h3 className="font-bold text-slate-800 leading-snug break-words">
                                             {event.title}
                                             {isOptimistic && <span className="text-[9px] text-slate-400 ml-2 font-normal">(作成中)</span>}
                                         </h3>
-                                        <Badge variant="outline" className="text-[9px] font-bold">{event.teams?.name}</Badge>
+                                        {event.teams?.name && (
+                                            <div className="flex flex-wrap">
+                                                <Badge variant="outline" className="text-[9px] font-bold h-auto py-0.5 bg-white text-slate-500 whitespace-normal">
+                                                    {event.teams.name}
+                                                </Badge>
+                                            </div>
+                                        )}
                                     </div>
                                     <div className="text-xs text-slate-400"><Clock size={12} className="inline mr-1" />{formatJst(event.start_at, "HH:mm")}</div>
                                 </div>
                             </div>
                         </Link>
-                        {/* Optimisticなアイテムに対しては出欠ボタンを表示しない（IDが確定していないため） */}
+                        {/* Optimisticなアイテムに対しては出欠ボタンを表示しない */}
                         {!isOptimistic && targetChildren.map((child: any) => {
                             const att = event.attendances?.find((a: any) => a.member_id === child.id);
                             const status = att?.status || "undecided";
@@ -4963,9 +5136,9 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
                 </TabsList>
 
                 {activeTab === "list" && (
-                    <div className="flex gap-2">
+                    <div className="flex gap-2 w-full sm:w-auto">
                         <Select value={filterStatus} onValueChange={setFilterStatus}>
-                            <SelectTrigger className="h-9 w-28 bg-white rounded-xl text-xs shadow-sm">
+                            <SelectTrigger className="h-9 w-full sm:w-28 bg-white rounded-xl text-xs shadow-sm">
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -4978,7 +5151,7 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
                             </SelectContent>
                         </Select>
                         <Select value={sortOrder} onValueChange={(v) => setSortOrder(v as "name" | "grade")}>
-                            <SelectTrigger className="h-9 w-28 bg-white rounded-xl text-xs shadow-sm">
+                            <SelectTrigger className="h-9 w-full sm:w-28 bg-white rounded-xl text-xs shadow-sm">
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -4998,14 +5171,15 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
                     userRole={userRole}
                 />
 
-                <div className="rounded-2xl border bg-white overflow-hidden shadow-sm">
-                    <Table>
+                <div className="rounded-2xl border bg-white overflow-hidden shadow-sm overflow-x-auto">
+                    {/* テーブル幅を固定せず、コンテンツに合わせて広がるようにし、親divでスクロールさせる */}
+                    <Table style={{ minWidth: "600px" }}>
                         <TableHeader className="bg-slate-50/50">
                             <TableRow>
-                                <TableHead className="pl-4 font-bold text-slate-600">名前</TableHead>
-                                <TableHead className="text-center font-bold text-slate-600">回答</TableHead>
-                                <TableHead className="hidden md:table-cell font-bold text-slate-600">備考</TableHead>
-                                {canVerify && <TableHead className="text-center font-bold text-slate-600">確認</TableHead>}
+                                <TableHead className="pl-4 font-bold text-slate-600 w-[200px]">名前</TableHead>
+                                <TableHead className="text-center font-bold text-slate-600 w-[100px]">回答</TableHead>
+                                <TableHead className="hidden md:table-cell font-bold text-slate-600 min-w-[150px]">備考</TableHead>
+                                {canVerify && <TableHead className="text-center font-bold text-slate-600 w-[80px]">確認</TableHead>}
                                 {canEdit && <TableHead className="w-10"></TableHead>}
                             </TableRow>
                         </TableHeader>
@@ -6016,8 +6190,9 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
         <div className="max-w-3xl mx-auto space-y-8 pb-24 p-4 md:p-8 text-left">
             <Card className="border-0 shadow-soft rounded-[2rem] overflow-hidden bg-white">
                 <CardContent className="p-6 md:p-8 space-y-6">
-                    <div className="flex justify-between items-start gap-4">
-                        <div className="min-w-0">
+                    {/* flex-col md:flex-row でレスポンシブ対応 */}
+                    <div className="flex flex-col md:flex-row justify-between items-start gap-4">
+                        <div className="min-w-0 w-full">
                             <div className="flex flex-wrap items-center gap-2 mb-3">
                                 <Badge variant="outline" className="bg-primary/5 text-primary border-primary/10 font-bold">{teamData.name}</Badge>
                                 {isScheduled && <Badge variant="outline" className="text-orange-600 border-orange-200 bg-orange-50 font-bold">予約中</Badge>}
@@ -6025,9 +6200,9 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
                                     <Badge variant="secondary" className="text-[10px]">対象限定</Badge>
                                 )}
                             </div>
-                            <h1 className="text-2xl md:text-3xl font-extrabold text-slate-800 leading-tight">{event.title}</h1>
+                            <h1 className="text-2xl md:text-3xl font-extrabold text-slate-800 leading-tight break-words">{event.title}</h1>
                         </div>
-                        <div className="flex gap-2 shrink-0">
+                        <div className="flex gap-2 shrink-0 self-end md:self-auto">
                             <AddToCalendarButton event={event} />
                             {canManageEvent && (
                                 <EditEventDialog
@@ -6392,12 +6567,9 @@ export function EventsClient({ events, calendarEvents = [], teams, isTeamContext
     const [optimisticEvents, setOptimisticEvents] = useState<EventWithMyAttendance[]>([]);
 
     useEffect(() => {
-        // イベント追加リスナー
         const handleAdd = (e: CustomEvent<EventWithMyAttendance>) => {
             setOptimisticEvents((prev) => [e.detail, ...prev]);
         };
-
-        // イベント削除（ロールバック）リスナー
         const handleRemove = (e: CustomEvent<string>) => {
             setOptimisticEvents((prev) => prev.filter(item => item.id !== e.detail));
         };
@@ -6411,25 +6583,16 @@ export function EventsClient({ events, calendarEvents = [], teams, isTeamContext
         };
     }, []);
 
-    // サーバーデータが更新されたら、重複するOptimisticデータを削除（または全クリア）
     useEffect(() => {
-        // シンプルに、サーバーから新しいpropsが来たらOptimisticStateをリセットするのが安全
-        // ただし、連続作成などで消えてほしくない場合もあるため、ID重複チェックを行うのがベスト
         setOptimisticEvents((prev) => {
             if (prev.length === 0) return prev;
-            // サーバーのリストに含まれていないものだけ残す (基本的には router.refresh で全クリアで良い)
-            // ここでは簡易的に空にする
             return [];
         });
     }, [events]);
 
-    // マージされたリスト
     const mergedEvents = useMemo(() => {
-        // 重複排除（万が一IDが被った場合、Optimisticを優先して上書き表示させるとUXが良いが、
-        // 今回はOptimisticのIDは `temp-` なので被らない）
         return [...optimisticEvents, ...events];
     }, [events, optimisticEvents]);
-    // ------------------------------------
 
     const filteredEvents = mergedEvents.filter(e => filterTeamId === "all" || e.team_id === filterTeamId);
 
@@ -6447,14 +6610,14 @@ export function EventsClient({ events, calendarEvents = [], teams, isTeamContext
             const { required, completed } = event.myAttendance;
             if (completed >= required) {
                 statusBadge = (
-                    <Badge className="bg-green-100 text-green-700 hover:bg-green-100 border-green-200 gap-1 pl-1 pr-2 h-5 text-[10px]">
+                    <Badge className="bg-green-100 text-green-700 hover:bg-green-100 border-green-200 gap-1 pl-1 pr-2 h-5 text-[10px] shrink-0">
                         <CheckCircle2 className="h-3 w-3" />
                         回答済
                     </Badge>
                 );
             } else {
                 statusBadge = (
-                    <Badge variant="outline" className="bg-white text-red-600 border-red-500 hover:bg-red-50 gap-1 pl-1 pr-2 h-5 text-[10px] font-bold">
+                    <Badge variant="outline" className="bg-white text-red-600 border-red-500 hover:bg-red-50 gap-1 pl-1 pr-2 h-5 text-[10px] font-bold shrink-0">
                         <AlertCircle className="h-3 w-3" />
                         未回答 ({completed}/{required})
                     </Badge>
@@ -6468,25 +6631,33 @@ export function EventsClient({ events, calendarEvents = [], teams, isTeamContext
                 className={`block w-full ${isOptimistic ? "pointer-events-none" : ""}`}
             >
                 <Card className={`hover:shadow-md transition active:scale-[0.99] border-slate-100 rounded-xl overflow-hidden ${isOptimistic ? "opacity-70 bg-slate-50 border-dashed" : ""}`}>
-                    <CardContent className="p-4 flex gap-4 items-center">
-                        <div className="flex-shrink-0 flex flex-col items-center justify-center bg-primary-light rounded-lg w-14 h-14 text-primary border border-blue-100">
+                    <CardContent className="p-4 flex gap-4 items-start"> {/* items-center -> items-start に変更して上揃え */}
+                        <div className="flex-shrink-0 flex flex-col items-center justify-center bg-primary-light rounded-lg w-14 h-14 text-primary border border-blue-100 mt-0.5">
                             <span className="text-sm font-bold">{formatJst(event.start_at, "M/d")}</span>
                             <span className="text-xs">{formatJst(event.start_at, "E")}</span>
                         </div>
-                        <div className="flex-1 min-w-0">
-                            <div className="flex justify-between items-start mb-1">
-                                <h3 className="font-bold text-base text-slate-800 truncate">
+
+                        <div className="flex-1 min-w-0 flex flex-col gap-2">
+                            {/* タイトル部分: 独立した行にして truncate を削除、複数行表示を許可 */}
+                            <div>
+                                <h3 className="font-bold text-base text-slate-800 leading-snug break-words">
                                     {event.title}
                                     {isOptimistic && <span className="text-[10px] text-slate-400 font-normal ml-2">(作成中...)</span>}
                                 </h3>
-                                <div className="flex items-center gap-2 ml-2 flex-shrink-0">
-                                    {statusBadge}
-                                    {!isTeamContext && event.teams && (
-                                        <Badge variant="outline" className="text-[10px] whitespace-nowrap">{event.teams.name}</Badge>
-                                    )}
-                                </div>
                             </div>
-                            <div className="text-xs text-slate-500 flex flex-col gap-1">
+
+                            {/* バッジ部分: タイトルの下に配置し、折り返しを許可 */}
+                            <div className="flex flex-wrap items-center gap-2">
+                                {statusBadge}
+                                {!isTeamContext && event.teams && (
+                                    <Badge variant="outline" className="text-[10px] whitespace-normal text-left h-auto py-0.5 max-w-full bg-white text-slate-600 border-slate-200">
+                                        {event.teams.name}
+                                    </Badge>
+                                )}
+                            </div>
+
+                            {/* 日時・場所情報 */}
+                            <div className="text-xs text-slate-500 flex flex-col gap-1 mt-1">
                                 <span className="flex items-center gap-1"><Clock className="h-3 w-3" />{formatJst(event.start_at, "HH:mm")}</span>
                                 {event.location && <span className="flex items-center gap-1 truncate"><MapPin className="h-3 w-3" />{event.location}</span>}
                             </div>
@@ -6700,15 +6871,16 @@ export default async function EventsPage({
         attendances: e.attendances || [],
         myAttendance: { required, completed }
       };
-    }).filter(isVisibleEvent); // ★フィルタリング適用
+    }).filter(isVisibleEvent);
 
-    calendarEvents = rawCalendarEvents.filter(isVisibleEvent); // ★カレンダーマーカーも同様にフィルタリング
+    calendarEvents = rawCalendarEvents.filter(isVisibleEvent);
   }
 
   return (
     <div className="max-w-5xl mx-auto space-y-6 pb-20 p-4 md:p-8">
       <div className="bg-white p-6 rounded-2xl shadow-soft border-0">
-        <h1 className="text-2xl font-poppins font-extrabold text-slate-800">All Calendar</h1>
+        {/* 修正: All Calendar -> 全ての予定 */}
+        <h1 className="text-2xl font-poppins font-extrabold text-slate-800">全ての予定</h1>
         <p className="text-slate-500 text-sm mt-1">今後のスケジュール</p>
       </div>
 
@@ -6878,7 +7050,7 @@ export function AttendanceToggle({ eventId, memberId, initialStatus, initialNote
 
 "use client";
 
-import { useState, useEffect, Suspense } from "react";
+import { useState, Suspense } from "react";
 import { claimMemberAction } from "@/actions/family-actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -6892,6 +7064,7 @@ import { UserPlus, Loader2, KeyRound, Calendar } from "lucide-react";
 import { FormError } from "@/components/ui/form-error";
 import { cn } from "@/lib/utils";
 import { useSearchParams } from "next/navigation";
+import { QrScannerDialog } from "@/components/qr-scanner-dialog";
 
 function ClaimFormContent({ onSuccess }: { onSuccess: () => void }) {
     const searchParams = useSearchParams();
@@ -6902,9 +7075,17 @@ function ClaimFormContent({ onSuccess }: { onSuccess: () => void }) {
     const defaultCode = searchParams.get("code") || "";
     const defaultMonth = searchParams.get("month") || "";
 
+    // Stateで管理
+    const [code, setCode] = useState(defaultCode);
+
     const handleAction = async (formData: FormData) => {
         setIsSubmitting(true);
         setErrors({});
+
+        // フォームデータの上書き（Stateの値を優先）
+        if (code) {
+            formData.set("code", code);
+        }
 
         try {
             const res = await claimMemberAction(formData);
@@ -6929,15 +7110,25 @@ function ClaimFormContent({ onSuccess }: { onSuccess: () => void }) {
                 <Label htmlFor="code" className="text-left font-bold text-slate-700 flex items-center gap-2">
                     <KeyRound className="h-4 w-4" /> 連携コード
                 </Label>
-                <Input
-                    id="code"
-                    name="code"
-                    placeholder="A1B2C3"
-                    className={cn("font-mono uppercase text-2xl tracking-widest rounded-xl h-14 text-center font-bold", errors.code && "border-red-300")}
-                    maxLength={6}
-                    defaultValue={defaultCode}
-                    required
-                />
+
+                <div className="flex gap-2">
+                    <Input
+                        id="code"
+                        name="code"
+                        placeholder="コードを入力"
+                        className={cn(
+                            "font-mono uppercase text-xl sm:text-2xl tracking-widest rounded-xl h-14 text-center font-bold",
+                            "placeholder:text-slate-300 placeholder:text-base placeholder:tracking-normal placeholder:font-normal",
+                            errors.code && "border-red-300"
+                        )}
+                        maxLength={6}
+                        value={code}
+                        onChange={(e) => setCode(e.target.value.toUpperCase())}
+                        required
+                    />
+                    <QrScannerDialog onScan={setCode} />
+                </div>
+
                 <FormError messages={errors.code} />
                 <p className="text-xs text-slate-400 text-center">
                     ※大文字・小文字は区別されません
@@ -6975,9 +7166,6 @@ function ClaimFormContent({ onSuccess }: { onSuccess: () => void }) {
 
 export function ClaimMemberDialog({ children }: { children?: React.ReactNode }) {
     const [open, setOpen] = useState(false);
-
-    // URLパラメータがある場合、自動で開くロジックを入れることも可能だが、
-    // ここではユーザーがボタンを押したときに初期値が入っている状態にする
 
     return (
         <Dialog open={open} onOpenChange={setOpen}>
@@ -7382,12 +7570,97 @@ export function InviteButton({ familyId }: { familyId: string }) {
 }
 
 
+--- START OF FILE src/app/family/settings/leave-family-button.tsx ---
+
+"use client";
+
+import { useState } from "react";
+import { leaveFamilyAction } from "@/actions/family-actions";
+import { Button } from "@/components/ui/button";
+import { LogOut, Loader2, AlertTriangle } from "lucide-react";
+import { toast } from "sonner";
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+    AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
+import { useRouter } from "next/navigation";
+
+export function LeaveFamilyButton() {
+    const [isPending, setIsPending] = useState(false);
+    const router = useRouter();
+
+    const handleLeave = async () => {
+        setIsPending(true);
+        try {
+            const res = await leaveFamilyAction();
+            if (res?.error) {
+                toast.error(res.error);
+            } else {
+                toast.success("家族グループから脱退しました");
+                router.refresh();
+            }
+        } catch (e) {
+            toast.error("エラーが発生しました");
+        } finally {
+            setIsPending(false);
+        }
+    };
+
+    return (
+        <AlertDialog>
+            <AlertDialogTrigger asChild>
+                <Button variant="outline" className="w-full text-red-600 border-red-200 hover:bg-red-50 font-bold rounded-xl">
+                    <LogOut className="mr-2 h-4 w-4" /> この家族から脱退する
+                </Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent className="rounded-2xl max-w-sm">
+                <AlertDialogHeader>
+                    <div className="flex items-center gap-2 text-red-600 mb-2">
+                        <div className="bg-red-100 p-2 rounded-full">
+                            <AlertTriangle className="h-5 w-5" />
+                        </div>
+                        <AlertDialogTitle>本当に脱退しますか？</AlertDialogTitle>
+                    </div>
+                    <AlertDialogDescription className="text-slate-600">
+                        現在の家族グループから抜け、新しい個人の家族グループを作成します。<br /><br />
+                        共有されていた子供の予定などは見えなくなります。
+                    </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                    <AlertDialogCancel className="rounded-xl border-0 hover:bg-slate-100" disabled={isPending}>
+                        キャンセル
+                    </AlertDialogCancel>
+                    <AlertDialogAction
+                        onClick={(e) => {
+                            e.preventDefault();
+                            handleLeave();
+                        }}
+                        disabled={isPending}
+                        className="bg-red-600 hover:bg-red-700 text-white rounded-xl font-bold shadow-md"
+                    >
+                        {isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                        脱退する
+                    </AlertDialogAction>
+                </AlertDialogFooter>
+            </AlertDialogContent>
+        </AlertDialog>
+    );
+}
+
+
 --- START OF FILE src/app/family/settings/page.tsx ---
 
 import { createClient } from "@/utils/supabase/server";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { redirect } from "next/navigation";
-import { Card, CardHeader, CardTitle, CardContent, CardDescription } from "@/components/ui/card";
+import { Card, CardHeader, CardTitle, CardContent, CardDescription, CardFooter } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
@@ -7397,7 +7670,9 @@ import { ClaimMemberDialog } from "@/app/family/claim-dialog";
 import { Users, Smile, Home, Trash2, Crown } from "lucide-react";
 import { DeleteAccountSection } from "./delete-account-section";
 import { FamilyNameForm } from "./family-name-form";
-import { UnlinkButton } from "./unlink-button"; // ★追加
+import { UnlinkButton } from "./unlink-button";
+import { LeaveFamilyButton } from "./leave-family-button";
+import { RemoveMemberButton } from "./remove-member-button";
 import { Database } from "@/types/supabase";
 
 export default async function FamilySettingsPage() {
@@ -7417,7 +7692,8 @@ export default async function FamilySettingsPage() {
         return (
             <div className="max-w-2xl mx-auto space-y-8 pb-20 p-4 md:p-8">
                 <div className="bg-white p-6 rounded-2xl shadow-soft border-0">
-                    <h1 className="text-2xl font-poppins font-extrabold text-slate-800">Family Settings</h1>
+                    {/* 修正: Family Settings -> 家族グループ設定 */}
+                    <h1 className="text-2xl font-poppins font-extrabold text-slate-800">家族グループ設定</h1>
                     <p className="text-slate-500 text-sm mt-1">家族グループの設定と管理</p>
                 </div>
                 <Card className="shadow-soft border-0 rounded-2xl text-center py-10">
@@ -7469,7 +7745,8 @@ export default async function FamilySettingsPage() {
     return (
         <div className="max-w-2xl mx-auto space-y-8 pb-20 p-4 md:p-8 text-left">
             <div className="bg-white p-6 rounded-2xl shadow-soft border-0">
-                <h1 className="text-2xl font-poppins font-extrabold text-slate-800">Settings</h1>
+                {/* 修正: Settings -> 家族グループ設定 */}
+                <h1 className="text-2xl font-poppins font-extrabold text-slate-800">家族グループ設定</h1>
                 <p className="text-slate-500 text-sm mt-1">家族グループの設定と管理</p>
             </div>
 
@@ -7515,6 +7792,10 @@ export default async function FamilySettingsPage() {
                                         <div className="text-xs text-slate-400">{member.email}</div>
                                     </div>
                                 </div>
+                                {/* オーナーのみ、かつ自分以外なら削除ボタンを表示 */}
+                                {isOwner && member.id !== user.id && (
+                                    <RemoveMemberButton userId={member.id} userName={member.name || "メンバー"} />
+                                )}
                             </div>
                         ))}
                     </div>
@@ -7524,6 +7805,13 @@ export default async function FamilySettingsPage() {
                         <InviteButton familyId={family.id} />
                     </div>
                 </CardContent>
+
+                {/* オーナー以外なら脱退ボタンを表示 */}
+                {!isOwner && (
+                    <CardFooter className="bg-slate-50/50 rounded-b-2xl p-4 flex justify-center">
+                        <LeaveFamilyButton />
+                    </CardFooter>
+                )}
             </Card>
 
             {/* 3. 子供の連携 */}
@@ -7546,7 +7834,6 @@ export default async function FamilySettingsPage() {
                                             {child.teams?.name}
                                         </Badge>
                                     </div>
-                                    {/* ★修正: UnlinkButtonを使用 */}
                                     <UnlinkButton memberId={child.id} memberName={child.name} />
                                 </div>
                             ))}
@@ -7589,6 +7876,87 @@ export default async function FamilySettingsPage() {
 
             <DeleteAccountSection />
         </div>
+    );
+}
+
+
+--- START OF FILE src/app/family/settings/remove-member-button.tsx ---
+
+"use client";
+
+import { useState } from "react";
+import { removeFamilyMemberAction } from "@/actions/family-actions";
+import { Button } from "@/components/ui/button";
+import { UserMinus, Loader2 } from "lucide-react";
+import { toast } from "sonner";
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+    AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
+
+type Props = {
+    userId: string;
+    userName: string;
+};
+
+export function RemoveMemberButton({ userId, userName }: Props) {
+    const [isPending, setIsPending] = useState(false);
+    const [open, setOpen] = useState(false);
+
+    const handleRemove = async () => {
+        setIsPending(true);
+        try {
+            const res = await removeFamilyMemberAction(userId);
+            if (res?.error) {
+                toast.error(res.error);
+            } else {
+                toast.success(`${userName} さんを削除しました`);
+                setOpen(false);
+            }
+        } catch (e) {
+            toast.error("エラーが発生しました");
+        } finally {
+            setIsPending(false);
+        }
+    };
+
+    return (
+        <AlertDialog open={open} onOpenChange={setOpen}>
+            <AlertDialogTrigger asChild>
+                <Button variant="ghost" size="icon" className="h-8 w-8 text-slate-300 hover:text-red-500 hover:bg-red-50">
+                    <UserMinus className="h-4 w-4" />
+                </Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent className="rounded-2xl max-w-sm">
+                <AlertDialogHeader>
+                    <AlertDialogTitle>メンバーを削除しますか？</AlertDialogTitle>
+                    <AlertDialogDescription>
+                        「{userName}」さんをこの家族グループから削除します。<br />
+                        相手は家族グループのデータにアクセスできなくなります。
+                    </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                    <AlertDialogCancel className="rounded-xl" disabled={isPending}>キャンセル</AlertDialogCancel>
+                    <AlertDialogAction
+                        onClick={(e) => {
+                            e.preventDefault();
+                            handleRemove();
+                        }}
+                        disabled={isPending}
+                        className="bg-red-600 hover:bg-red-700 rounded-xl"
+                    >
+                        {isPending ? <Loader2 className="animate-spin h-4 w-4" /> : "削除する"}
+                    </AlertDialogAction>
+                </AlertDialogFooter>
+            </AlertDialogContent>
+        </AlertDialog>
     );
 }
 
@@ -8212,13 +8580,14 @@ export default async function InformationDetailPage({
 
             <Card className="border-0 shadow-soft rounded-2xl overflow-hidden bg-white">
                 <CardHeader className="border-b bg-slate-50/50 pb-4 px-6 pt-6">
+                    {/* flex-wrap でスマホ対応 */}
                     <div className="flex flex-wrap items-center gap-2 mb-3">
                         <Badge variant="outline" className="bg-white border-slate-200">{teamData.name}</Badge>
                         <span className="text-sm text-slate-500">{format(scheduledDate, "yyyy年M月d日(E) HH:mm", { locale: ja })}</span>
                         {isScheduled && <Badge variant="outline" className="text-orange-600 border-orange-200 bg-orange-50 gap-1"><CalendarClock className="h-3 w-3" /> 予約中</Badge>}
                         {info.importance === "high" && <Badge variant="destructive" className="gap-1 bg-red-500 hover:bg-red-600 border-none"><AlertCircle className="h-3 w-3" /> 重要</Badge>}
                     </div>
-                    <CardTitle className="text-xl sm:text-2xl font-bold text-slate-900 leading-snug">{info.title}</CardTitle>
+                    <CardTitle className="text-xl sm:text-2xl font-bold text-slate-900 leading-snug break-words">{info.title}</CardTitle>
                 </CardHeader>
 
                 <CardContent className="p-6 sm:p-8 min-h-[200px]">
@@ -8594,7 +8963,6 @@ import { createClient } from "@/utils/supabase/server";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { DashboardListSkeleton } from "@/components/skeletons";
-// 統一したフォルダからインポート
 import { AnnouncementsListContainer } from "@/app/_components/announcements-list-container";
 
 export default async function InformationListPage({
@@ -8613,7 +8981,8 @@ export default async function InformationListPage({
     return (
         <div className="max-w-4xl mx-auto space-y-6 pb-20 p-4 md:p-8">
             <div className="bg-white p-6 rounded-2xl shadow-soft border-0">
-                <h1 className="text-2xl font-poppins font-extrabold text-slate-800">Inbox</h1>
+                {/* 修正: Inbox -> お知らせ */}
+                <h1 className="text-2xl font-poppins font-extrabold text-slate-800">お知らせ</h1>
                 <p className="text-slate-500 text-sm mt-1">チームからのお知らせ一覧</p>
             </div>
 
@@ -8625,18 +8994,82 @@ export default async function InformationListPage({
 }
 
 
+--- START OF FILE src/app/invite/family/[token]/join-button.tsx ---
+
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { joinFamily } from "@/actions/family-actions";
+import { Button } from "@/components/ui/button";
+import { CheckCircle2, Loader2 } from "lucide-react";
+import { toast } from "sonner";
+
+export function JoinFamilyButton({ token }: { token: string }) {
+    const [isLoading, setIsLoading] = useState(false);
+    const router = useRouter();
+
+    const handleJoin = async () => {
+        setIsLoading(true);
+        // 即座にフィードバックを表示
+        const toastId = toast.loading("家族グループに参加中...", {
+            description: "データの統合を行っています。少々お待ちください。"
+        });
+
+        try {
+            const res = await joinFamily(token);
+
+            if (res.success) {
+                toast.success("参加しました！", { id: toastId });
+                // 成功したらホームへ遷移
+                router.push("/");
+                router.refresh();
+            } else {
+                toast.error(res.message || "参加に失敗しました", { id: toastId });
+                setIsLoading(false);
+            }
+        } catch (e) {
+            console.error(e);
+            toast.error("通信エラーが発生しました", { id: toastId });
+            setIsLoading(false);
+        }
+    };
+
+    return (
+        <Button
+            onClick={handleJoin}
+            disabled={isLoading}
+            className="w-full h-14 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-lg shadow-lg transition-transform active:scale-[0.98]"
+        >
+            {isLoading ? (
+                <>
+                    <Loader2 className="mr-2 h-6 w-6 animate-spin" />
+                    処理中...
+                </>
+            ) : (
+                <>
+                    <CheckCircle2 className="mr-2 h-6 w-6" />
+                    参加する
+                </>
+            )}
+        </Button>
+    );
+}
+
+
 --- START OF FILE src/app/invite/family/[token]/page.tsx ---
 
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
-import { joinFamily } from "@/actions/family-actions";
+// import { joinFamily } from "@/actions/family-actions"; // 削除 (ボタン側で使うため)
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardTitle, CardDescription, CardFooter } from "@/components/ui/card";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
-import { Home, CheckCircle2, AlertCircle } from "lucide-react";
+import { Home, AlertCircle } from "lucide-react";
 import Link from "next/link";
-import { redirect } from "next/navigation";
+// import { redirect } from "next/navigation"; // 削除
 import { Metadata } from "next";
 import { Database } from "@/types/supabase";
+import { JoinFamilyButton } from "./join-button"; // ★追加
 
 type Props = {
     params: Promise<{ token: string }>;
@@ -8738,18 +9171,12 @@ export default async function InvitePage({ params }: Props) {
 
                     <div className="text-center text-sm text-slate-600 leading-relaxed">
                         <p>参加すると、この家族グループ内の子供の予定や出欠状況を共有・管理できるようになります。</p>
+                        <p className="mt-2 text-xs text-slate-400">※既存のデータは自動的に統合されます。</p>
                     </div>
 
-                    <form action={async () => {
-                        "use server";
-                        const result = await joinFamily(token);
-                        if (result.success) redirect("/");
-                        else redirect(`/invite/family/${token}?error=${encodeURIComponent(result.message || "")}`);
-                    }}>
-                        <Button className="w-full h-14 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-lg shadow-lg transition-transform active:scale-[0.98]">
-                            <CheckCircle2 className="mr-2 h-6 w-6" /> 参加する
-                        </Button>
-                    </form>
+                    {/* クライアントコンポーネントを使用 */}
+                    <JoinFamilyButton token={token} />
+
                 </CardContent>
 
                 <CardFooter className="justify-center pb-8 pt-0">
@@ -8952,6 +9379,8 @@ import { Toaster } from "@/components/ui/sonner";
 import { OfflineIndicator } from "@/components/offline-indicator";
 import Script from "next/script";
 import { GoogleAnalytics } from '@next/third-parties/google';
+import { IosPwaLinkHandler } from "@/components/ios-pwa-link-handler"; // ★追加
+
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 const poppins = Poppins({
@@ -8976,7 +9405,6 @@ export const metadata: Metadata = {
   icons: {
     apple: "/icon-192x192.png",
   },
-  // Google Search Console 所有権確認
   verification: {
     google: "ここにGoogleSearchConsoleの確認コードを入れる",
   },
@@ -8995,7 +9423,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   const gaId = process.env.NEXT_PUBLIC_GA_ID;
 
   return (
-    // ★修正: suppressHydrationWarning を追加
     <html lang="ja" suppressHydrationWarning>
       <body className={`${inter.variable} ${poppins.variable} ${notoSansJP.variable} font-sans bg-background text-foreground antialiased`}>
         <AppLayout>
@@ -9004,16 +9431,52 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 
         <Toaster />
         <OfflineIndicator />
+        <IosPwaLinkHandler /> {/* ★ここに追加 (画面には何も表示されません) */}
 
+
+        {/* Service Worker 強制更新・登録スクリプト */}
         <Script id="register-sw" strategy="afterInteractive">
           {`
             if ('serviceWorker' in navigator) {
-              window.addEventListener('load', function() {
-                navigator.serviceWorker.register('/sw.js').then(function(registration) {
-                  console.log('ServiceWorker registration successful');
-                }, function(err) {
-                  console.log('ServiceWorker registration failed: ', err);
-                });
+              window.addEventListener('load', async function() {
+                try {
+                  const registrations = await navigator.serviceWorker.getRegistrations();
+                  
+                  // 1. 既存のSWをチェック
+                  for (let registration of registrations) {
+                    // custom-sw.js 以外（next-pwaが生成したsw.jsなど）は登録解除
+                    if (registration.active && !registration.active.scriptURL.includes('custom-sw.js')) {
+                      await registration.unregister();
+                      console.log('Unregistered conflicting SW:', registration.scope);
+                    }
+                  }
+
+                  // 2. キャッシュバスター付きで custom-sw.js を登録
+                  // これによりブラウザは必ず新しいファイルをフェッチします
+                  const swUrl = '/custom-sw.js?v=' + new Date().getTime();
+                  
+                  const registration = await navigator.serviceWorker.register(swUrl, {
+                    scope: '/'
+                  });
+                  
+                  // 更新が見つかったら即座に適用
+                  registration.onupdatefound = () => {
+                    const installingWorker = registration.installing;
+                    if (installingWorker) {
+                      installingWorker.onstatechange = () => {
+                        if (installingWorker.state === 'installed' && navigator.serviceWorker.controller) {
+                          // 新しいコンテンツが利用可能
+                          console.log('New content is available; please refresh.');
+                        }
+                      };
+                    }
+                  };
+
+                  console.log('Custom SW registered with scope:', registration.scope);
+                  
+                } catch (err) {
+                  console.error('SW registration failed:', err);
+                }
               });
             }
           `}
@@ -9042,7 +9505,8 @@ export default function Loading() {
                 </div>
                 <div className="mt-6 text-center">
                     <p className="font-display font-bold text-lg text-slate-800 tracking-tight">Attendance</p>
-                    <p className="text-[10px] text-slate-400 font-medium mt-1 tracking-widest uppercase">Loading...</p>
+                    {/* 修正: LOADING... -> ロード中... */}
+                    <p className="text-[10px] text-slate-400 font-medium mt-1 tracking-widest uppercase">ロード中...</p>
                 </div>
             </div>
         </div>
@@ -9294,7 +9758,9 @@ export default function manifest(): MetadataRoute.Manifest {
     short_name: 'Attendance',
     description: 'Team attendance management application',
     start_url: '/',
+    scope: '/', // ★追加: これによりアプリ全体がPWAの範囲内であると明示します
     display: 'standalone',
+    orientation: 'portrait', // ★追加: 基本的に縦画面で固定
     background_color: '#F8F9FA',
     theme_color: '#2255CC',
     icons: [
@@ -9595,15 +10061,16 @@ export function CreateTeamWizard() {
 import { useState } from "react";
 import { acceptMemberInviteByCode } from "@/actions/member-invite-actions";
 import { claimMemberAction, type ActionResponse as ClaimActionResponse } from "@/actions/family-actions";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardFooter, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Loader2, KeyRound, Calendar } from "lucide-react";
+import { Loader2, KeyRound, Calendar, Info } from "lucide-react";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
+import { QrScannerDialog } from "@/components/qr-scanner-dialog"; // ★追加
 
 type Props = {
     initialCode?: string;
@@ -9621,43 +10088,39 @@ export function JoinTeamForm({ initialCode = "", initialMonth = "" }: Props) {
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [birthMonth, setBirthMonth] = useState(initialMonth);
+    // ★追加: コードの状態管理 (スキャナーから更新するため)
+    const [code, setCode] = useState(initialCode);
 
     const handleSubmit = async (formData: FormData) => {
         setIsSubmitting(true);
         setError(null);
 
-        const code = formData.get("code") as string;
+        // formDataから直接取るのではなく、stateのcodeを使う
+        // (inputのname属性もあるのでformDataには入るが、state管理の方が確実)
+        const codeValue = formData.get("code") as string;
         const month = formData.get("birthMonth") as string;
 
-        if (!code) {
+        if (!codeValue) {
             setIsSubmitting(false);
             return;
         }
 
         try {
-            // 変数 res に適切なユニオン型を指定
             let res: ClaimActionResponse | InviteActionResponse;
 
-            // 分岐ロジック
             if (month) {
-                // 誕生月がある -> メンバー連携 (Claim)
                 res = await claimMemberAction(formData);
             } else {
-                // 誕生月がない -> 招待コード承認 (Invite)
-                res = await acceptMemberInviteByCode(code);
+                res = await acceptMemberInviteByCode(codeValue);
             }
 
-            // 成功判定
             if (!res.success) {
                 let msg = "エラーが発生しました";
-
-                // 型ガード ('in' 演算子) を使ってプロパティの存在を確認
                 if ('error' in res && res.error) {
-                    msg = res.error; // ClaimActionResponseのエラー
+                    msg = res.error;
                 } else if ('message' in res && res.message) {
-                    msg = res.message; // InviteActionResponseのエラー
+                    msg = res.message;
                 }
-
                 setError(msg);
                 toast.error(msg);
             } else {
@@ -9673,75 +10136,104 @@ export function JoinTeamForm({ initialCode = "", initialMonth = "" }: Props) {
     };
 
     return (
-        <Card className="border-0 shadow-xl rounded-3xl overflow-hidden">
-            <div className="bg-green-50 p-6 text-center border-b border-green-100">
-                <CardTitle className="text-xl text-green-700">チームに参加・連携</CardTitle>
-                <CardDescription className="mt-2 text-slate-600">
-                    チーム管理者から配布された<br />「連携コード」を入力してください。
-                </CardDescription>
+        <div className="space-y-6">
+            <Card className="border-0 shadow-xl rounded-3xl overflow-hidden">
+                <div className="bg-green-50 p-6 text-center border-b border-green-100">
+                    <CardTitle className="text-xl text-green-700">チームに参加・連携</CardTitle>
+                    <CardDescription className="mt-2 text-slate-600">
+                        チーム管理者から配布された<br />「連携コード」を入力してください。
+                    </CardDescription>
+                </div>
+
+                <form action={handleSubmit}>
+                    <CardContent className="p-8 space-y-6">
+                        <div className="space-y-2">
+                            <Label htmlFor="code" className="text-left font-bold text-slate-700 flex items-center gap-2">
+                                <KeyRound className="h-4 w-4" /> 連携コード
+                            </Label>
+
+                            {/* ★修正: 入力欄とスキャナーボタンを横並びにする */}
+                            <div className="flex gap-2">
+                                <Input
+                                    id="code"
+                                    name="code"
+                                    placeholder="コードを入力"
+                                    value={code} // Stateで管理
+                                    onChange={(e) => setCode(e.target.value.toUpperCase())}
+                                    className={cn(
+                                        "font-mono uppercase text-xl sm:text-3xl tracking-widest rounded-xl h-14 sm:h-16 text-center font-bold",
+                                        "placeholder:text-slate-300 placeholder:text-base placeholder:tracking-normal placeholder:font-normal",
+                                        error && "border-red-300 bg-red-50"
+                                    )}
+                                    maxLength={6}
+                                    required
+                                    autoFocus={!initialCode}
+                                />
+                                <QrScannerDialog onScan={setCode} />
+                            </div>
+
+                            <p className="text-xs text-slate-400 text-center">
+                                ※大文字・小文字は区別されません
+                            </p>
+                        </div>
+
+                        <div className="space-y-2">
+                            <Label htmlFor="birthMonth" className="text-left font-bold text-slate-700 flex items-center gap-2">
+                                <Calendar className="h-4 w-4" /> お子様の誕生月 (メンバー連携のみ)
+                            </Label>
+                            <Select name="birthMonth" value={birthMonth} onValueChange={setBirthMonth}>
+                                <SelectTrigger className="rounded-xl h-12 bg-white">
+                                    <SelectValue placeholder="選択してください（招待の場合は不要）" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
+                                        <SelectItem key={m} value={m.toString()}>
+                                            {m}月生まれ
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                            <p className="text-[10px] text-slate-400">
+                                ※ お子様のアカウントと連携する場合は必須です。<br />
+                                ※ スタッフとしての招待コードの場合は選択不要です。
+                            </p>
+                        </div>
+
+                        {error && (
+                            <p className="text-sm font-bold text-red-500 animate-pulse text-center bg-red-50 p-2 rounded-lg">
+                                {error}
+                            </p>
+                        )}
+                    </CardContent>
+
+                    <CardFooter className="p-6 pt-0">
+                        <Button type="submit" disabled={isSubmitting} className="w-full h-14 rounded-2xl bg-green-600 hover:bg-green-700 font-bold text-lg shadow-lg transition-transform active:scale-[0.98]">
+                            {isSubmitting ? <Loader2 className="animate-spin mr-2 h-6 w-6" /> : null}
+                            連携する
+                        </Button>
+                    </CardFooter>
+                </form>
+            </Card>
+
+            <div className="bg-blue-50/50 border-2 border-blue-100 rounded-3xl p-6 text-left space-y-3">
+                <div className="flex items-center gap-2 text-blue-700 font-bold">
+                    <Info className="h-5 w-5" />
+                    <span>ご家族がすでに利用中の場合</span>
+                </div>
+                <p className="text-sm text-slate-600 leading-relaxed">
+                    すでに配偶者などご家族の方がアプリを利用している場合は、ここでの入力は不要です。
+                </p>
+                <div className="bg-white p-4 rounded-xl border border-blue-100 text-xs text-slate-500 space-y-2">
+                    <p className="font-bold text-slate-700">手順:</p>
+                    <ol className="list-decimal pl-4 space-y-1">
+                        <li>ご家族の方にアプリを開いてもらう</li>
+                        <li>メニューの<strong>「家族設定」</strong>を開く</li>
+                        <li><strong>「新しいメンバーを招待」</strong>から招待リンクを送ってもらう</li>
+                        <li>届いたリンクを開いて参加する</li>
+                    </ol>
+                </div>
             </div>
-
-            <form action={handleSubmit}>
-                <CardContent className="p-8 space-y-6">
-                    <div className="space-y-2">
-                        <Label htmlFor="code" className="text-left font-bold text-slate-700 flex items-center gap-2">
-                            <KeyRound className="h-4 w-4" /> 連携コード
-                        </Label>
-                        <Input
-                            id="code"
-                            name="code"
-                            placeholder="A1B2C3"
-                            defaultValue={initialCode}
-                            className={cn(
-                                "font-mono uppercase text-3xl tracking-widest rounded-xl h-16 text-center font-bold",
-                                error && "border-red-300 bg-red-50"
-                            )}
-                            maxLength={6}
-                            required
-                            autoFocus={!initialCode}
-                        />
-                        <p className="text-xs text-slate-400 text-center">
-                            ※大文字・小文字は区別されません
-                        </p>
-                    </div>
-
-                    <div className="space-y-2">
-                        <Label htmlFor="birthMonth" className="text-left font-bold text-slate-700 flex items-center gap-2">
-                            <Calendar className="h-4 w-4" /> お子様の誕生月 (メンバー連携のみ)
-                        </Label>
-                        <Select name="birthMonth" value={birthMonth} onValueChange={setBirthMonth}>
-                            <SelectTrigger className="rounded-xl h-12 bg-white">
-                                <SelectValue placeholder="選択してください（招待の場合は不要）" />
-                            </SelectTrigger>
-                            <SelectContent>
-                                {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
-                                    <SelectItem key={m} value={m.toString()}>
-                                        {m}月生まれ
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
-                        <p className="text-[10px] text-slate-400">
-                            ※ お子様のアカウントと連携する場合は必須です。<br />
-                            ※ スタッフとしての招待コードの場合は選択不要です。
-                        </p>
-                    </div>
-
-                    {error && (
-                        <p className="text-sm font-bold text-red-500 animate-pulse text-center bg-red-50 p-2 rounded-lg">
-                            {error}
-                        </p>
-                    )}
-                </CardContent>
-
-                <CardFooter className="p-6 pt-0">
-                    <Button type="submit" disabled={isSubmitting} className="w-full h-14 rounded-2xl bg-green-600 hover:bg-green-700 font-bold text-lg shadow-lg transition-transform active:scale-[0.98]">
-                        {isSubmitting ? <Loader2 className="animate-spin mr-2 h-6 w-6" /> : null}
-                        連携する
-                    </Button>
-                </CardFooter>
-            </form>
-        </Card>
+        </div>
     );
 }
 
@@ -9751,9 +10243,8 @@ export function JoinTeamForm({ initialCode = "", initialMonth = "" }: Props) {
 "use client";
 
 import { useState, useEffect, Suspense } from "react";
-import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Users, ShieldCheck, Mail, CheckCircle2, Loader2 } from "lucide-react";
+import { Mail, CheckCircle2, Loader2, ArrowLeft } from "lucide-react";
 import { CreateTeamWizard } from "./create-team-wizard";
 import { JoinTeamForm } from "./join-team-form";
 import { getMyInvitations } from "@/actions/user-actions";
@@ -9771,9 +10262,9 @@ function OnboardingContent() {
     const codeParam = searchParams.get("code");
     const monthParam = searchParams.get("month");
 
-    // 初期モードの設定: URLパラメータで指定があればそれを優先
-    const [mode, setMode] = useState<"select" | "create" | "join">(
-        modeParam === "join" ? "join" : "select"
+    // 初期モードの設定: URLパラメータで create が指定されていなければ join (連携入力)
+    const [mode, setMode] = useState<"create" | "join">(
+        modeParam === "create" ? "create" : "join"
     );
 
     const [invitations, setInvitations] = useState<any[]>([]);
@@ -9815,97 +10306,73 @@ function OnboardingContent() {
         }
     };
 
-    // モード選択画面
-    if (mode === "select") {
+    // 招待状リストコンポーネント
+    const InvitationList = () => {
+        if (loadingInvites || invitations.length === 0) return null;
         return (
-            <div className="max-w-4xl w-full space-y-8 text-center animate-in fade-in zoom-in duration-300">
-
-                <h1 className="text-2xl md:text-3xl font-extrabold text-slate-800">ようこそ！<br className="md:hidden" />まずは利用目的を教えてください</h1>
-
-                {!loadingInvites && invitations.length > 0 && (
-                    <div className="max-w-lg mx-auto bg-white border-2 border-green-500 rounded-3xl p-6 shadow-xl animate-bounce-in">
-                        <div className="flex items-center gap-3 text-green-700 font-bold mb-4 justify-center">
-                            <Mail className="h-6 w-6" />
-                            <span>あなた宛の招待が届いています！</span>
-                        </div>
-                        <div className="space-y-3">
-                            {invitations.map(invite => (
-                                <div key={invite.id} className="bg-green-50 p-4 rounded-xl flex justify-between items-center text-left">
-                                    <div>
-                                        <div className="font-bold text-slate-800 text-lg">{(invite.teams as any)?.name}</div>
-                                        <div className="text-xs text-slate-500">
-                                            {invite.role === 'general' ? '選手として参加' : 'スタッフとして参加'}
-                                        </div>
-                                    </div>
-                                    <Button
-                                        onClick={() => handleAccept(invite.token, invite.id)}
-                                        disabled={!!processingId}
-                                        className="bg-green-600 hover:bg-green-700 font-bold rounded-xl shadow-md"
-                                    >
-                                        {processingId === invite.id ? <Loader2 className="animate-spin h-5 w-5" /> : <span className="flex items-center gap-2"><CheckCircle2 className="h-5 w-5" /> 参加</span>}
-                                    </Button>
-                                </div>
-                            ))}
-                        </div>
-                    </div>
-                )}
-
-                <div className="grid md:grid-cols-2 gap-6 mt-8">
-                    {/* 左側：管理者向け */}
-                    <Card
-                        className="p-8 cursor-pointer hover:border-primary hover:shadow-lg transition-all group text-left relative overflow-hidden rounded-3xl border-2 border-transparent"
-                        onClick={() => setMode("create")}
-                    >
-                        <div className="absolute top-0 right-0 p-4 opacity-5 group-hover:opacity-10 transition-opacity">
-                            <ShieldCheck size={150} />
-                        </div>
-                        <div className="bg-blue-100 w-16 h-16 rounded-2xl flex items-center justify-center text-blue-600 mb-6 group-hover:scale-110 transition-transform">
-                            <ShieldCheck size={32} />
-                        </div>
-                        <h2 className="text-xl font-bold text-slate-800 mb-2">チームを作って管理する</h2>
-                        <p className="text-slate-500 text-sm leading-relaxed mb-6 font-medium">
-                            監督・コーチ・代表者の方はこちら。<br />
-                            出欠確認、お知らせ配信、名簿管理を行えます。
-                        </p>
-                        <Button className="w-full font-bold h-12 rounded-xl text-base shadow-md">チームを作成する</Button>
-                    </Card>
-
-                    {/* 右側：保護者向け */}
-                    <Card
-                        className="p-8 cursor-pointer hover:border-green-500 hover:shadow-lg transition-all group text-left relative overflow-hidden rounded-3xl border-2 border-transparent"
-                        onClick={() => setMode("join")}
-                    >
-                        <div className="absolute top-0 right-0 p-4 opacity-5 group-hover:opacity-10 transition-opacity">
-                            <Users size={150} />
-                        </div>
-                        <div className="bg-green-100 w-16 h-16 rounded-2xl flex items-center justify-center text-green-600 mb-6 group-hover:scale-110 transition-transform">
-                            <Users size={32} />
-                        </div>
-                        <h2 className="text-xl font-bold text-slate-800 mb-2">チームに参加・連携する</h2>
-                        <p className="text-slate-500 text-sm leading-relaxed mb-6 font-medium">
-                            保護者・選手の方はこちら。<br />
-                            チームから配布された「連携コード」を入力します。
-                        </p>
-                        <Button variant="outline" className="w-full font-bold h-12 rounded-xl text-base border-green-200 text-green-700 hover:bg-green-50 hover:text-green-800">
-                            {invitations.length > 0 ? "他のコードを入力する" : "コードを入力する"}
-                        </Button>
-                    </Card>
+            <div className="w-full bg-white border-2 border-green-500 rounded-3xl p-6 shadow-xl animate-bounce-in mb-6">
+                <div className="flex items-center gap-3 text-green-700 font-bold mb-4 justify-center">
+                    <Mail className="h-6 w-6" />
+                    <span>あなた宛の招待が届いています！</span>
                 </div>
+                <div className="space-y-3">
+                    {invitations.map(invite => (
+                        <div key={invite.id} className="bg-green-50 p-4 rounded-xl flex justify-between items-center text-left">
+                            <div>
+                                <div className="font-bold text-slate-800 text-lg">{(invite.teams as any)?.name}</div>
+                                <div className="text-xs text-slate-500">
+                                    {invite.role === 'general' ? '選手として参加' : 'スタッフとして参加'}
+                                </div>
+                            </div>
+                            <Button
+                                onClick={() => handleAccept(invite.token, invite.id)}
+                                disabled={!!processingId}
+                                className="bg-green-600 hover:bg-green-700 font-bold rounded-xl shadow-md"
+                            >
+                                {processingId === invite.id ? <Loader2 className="animate-spin h-5 w-5" /> : <span className="flex items-center gap-2"><CheckCircle2 className="h-5 w-5" /> 参加</span>}
+                            </Button>
+                        </div>
+                    ))}
+                </div>
+            </div>
+        );
+    };
+
+    // チーム作成モード
+    if (mode === "create") {
+        return (
+            <div className="max-w-lg w-full animate-in slide-in-from-right-4 fade-in duration-300">
+                <Button variant="ghost" onClick={() => setMode("join")} className="mb-4 text-slate-400 hover:text-slate-600 hover:bg-transparent pl-0">
+                    <ArrowLeft className="mr-2 h-4 w-4" /> チーム参加・連携に戻る
+                </Button>
+                <CreateTeamWizard />
             </div>
         );
     }
 
+    // チーム参加モード (デフォルト)
     return (
-        <div className="max-w-lg w-full animate-in slide-in-from-right-4 fade-in duration-300">
-            <Button variant="ghost" onClick={() => setMode("select")} className="mb-4 text-slate-400 hover:text-slate-600 hover:bg-transparent pl-0">
-                ← 戻る
-            </Button>
-            {mode === "create" ? <CreateTeamWizard /> : (
-                <JoinTeamForm
-                    initialCode={codeParam || ""}
-                    initialMonth={monthParam || ""}
-                />
-            )}
+        <div className="max-w-lg w-full animate-in fade-in zoom-in duration-300">
+            {/* 招待があれば最上部に表示 */}
+            <InvitationList />
+
+            {/* 参加・連携フォーム（下に家族利用の案内含む） */}
+            <JoinTeamForm
+                initialCode={codeParam || ""}
+                initialMonth={monthParam || ""}
+            />
+
+            {/* チーム作成への切り替え（控えめに） */}
+            <div className="text-center mt-8 pb-8 space-y-2">
+                <p className="text-xs text-slate-400 font-bold">監督・コーチ・代表者の方はこちら</p>
+                <Button
+                    variant="ghost"
+                    onClick={() => setMode("create")}
+                    className="text-slate-500 hover:text-primary underline decoration-slate-300 hover:decoration-primary underline-offset-4"
+                >
+                    または、チームを新しく作成する
+                </Button>
+            </div>
         </div>
     );
 }
@@ -9928,7 +10395,6 @@ import { createClient } from "@/utils/supabase/server";
 import { LandingPage } from "@/components/landing-page";
 import { ClaimMemberDialog } from "@/app/family/claim-dialog";
 import { Suspense } from "react";
-// 正しいダッシュボード用コンポーネントをインポート
 import { DashboardEvents } from "@/app/_components/dashboard-events";
 import { DashboardAnnouncements } from "@/app/_components/dashboard-announcements";
 import { DashboardListSkeleton } from "@/components/skeletons";
@@ -9945,7 +10411,8 @@ export default async function Page() {
   return (
     <div className="max-w-6xl mx-auto space-y-8 pb-24 p-4 md:p-8">
       <div className="flex justify-between items-center">
-        <h1 className="text-3xl font-extrabold text-slate-800">Overview</h1>
+        {/* 修正: Overview -> ホーム */}
+        <h1 className="text-3xl font-extrabold text-slate-800">ホーム</h1>
         <ClaimMemberDialog />
       </div>
 
@@ -10302,10 +10769,13 @@ export default function ProfilePage() {
                 <CardContent className="space-y-4">
                     <div className="space-y-2">
                         <Label className="text-xs font-bold text-slate-500">自分専用の購読用URL</Label>
-                        <div className="flex gap-2">
-                            <Input readOnly value={calendarToken ? `${typeof window !== "undefined" ? window.location.origin : ""}/api/calendar/${calendarToken}` : "生成中..."} className="bg-white rounded-xl h-11 font-mono text-[10px]" />
-                            <Button size="icon" variant="outline" onClick={handleRegenerateToken} disabled={isRegenerating} className="rounded-xl shrink-0 h-11 w-11 border-slate-200" title="URLを再発行"><RefreshCw className={cn("h-4 w-4", isRegenerating && "animate-spin")} /></Button>
-                            <Button size="icon" onClick={handleCopyCalendarUrl} disabled={!calendarToken} className="rounded-xl shrink-0 h-11 w-11">{isCopied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}</Button>
+                        {/* flex-wrapとmin-w-0を追加してはみ出し防止 */}
+                        <div className="flex flex-wrap gap-2 w-full">
+                            <Input readOnly value={calendarToken ? `${typeof window !== "undefined" ? window.location.origin : ""}/api/calendar/${calendarToken}` : "生成中..."} className="bg-white rounded-xl h-11 font-mono text-[10px] flex-1 min-w-[150px]" />
+                            <div className="flex gap-2">
+                                <Button size="icon" variant="outline" onClick={handleRegenerateToken} disabled={isRegenerating} className="rounded-xl shrink-0 h-11 w-11 border-slate-200" title="URLを再発行"><RefreshCw className={cn("h-4 w-4", isRegenerating && "animate-spin")} /></Button>
+                                <Button size="icon" onClick={handleCopyCalendarUrl} disabled={!calendarToken} className="rounded-xl shrink-0 h-11 w-11">{isCopied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}</Button>
+                            </div>
                         </div>
                     </div>
                     <div className="bg-white p-3 rounded-xl border border-blue-100 text-[10px] text-blue-600 leading-relaxed">
@@ -10426,9 +10896,11 @@ export default function robots(): MetadataRoute.Robots {
 
 "use client";
 
-import * as Sentry from "@sentry/nextjs";
 import Head from "next/head";
 import { useEffect, useState } from "react";
+
+// Sentry関連のインポートは必要に応じてコメントアウトまたは有効化
+// import * as Sentry from "@sentry/nextjs";
 
 class SentryExampleFrontendError extends Error {
   constructor(message: string | undefined) {
@@ -10438,27 +10910,30 @@ class SentryExampleFrontendError extends Error {
 }
 
 export default function Page() {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const [hasSentError, setHasSentError] = useState(false);
-  const [isConnected, setIsConnected] = useState(true);
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const [isConnected, setIsConnected] = useState(false);
 
   useEffect(() => {
-    // ★修正: Sentry.logger.info -> console.log
     console.log("Sentry example page loaded");
     setIsConnected(true);
   }, []);
 
   return (
-    <div>
+    <div className="p-8">
       <Head>
-        <title>sentry-example-page</title>
+        <title>Sentry Example Page</title>
       </Head>
-      <main>
-        <h1>sentry-example-page</h1>
+      <main className="space-y-4">
+        <h1 className="text-2xl font-bold">Sentry Example Page</h1>
         <button
           type="button"
+          className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700"
           onClick={async () => {
-            // ★修正: Sentry.logger.info -> console.log
             console.log("User clicked the button, throwing a sample error");
+            /* 
+            // Sentryテスト用のコード（必要ならコメントアウト解除）
             await Sentry.startSpan(
               {
                 name: "Example Frontend/Backend Span",
@@ -10471,6 +10946,7 @@ export default function Page() {
                 }
               },
             );
+            */
             throw new SentryExampleFrontendError(
               "This error is raised on the frontend of the example page.",
             );
@@ -10837,7 +11313,6 @@ export default async function TeamLayout({
     }
 
     return (
-        // ★修正: min-h-screen を削除し、単なるコンテナにする
         <div className="flex flex-col w-full overflow-x-hidden">
             <div className="bg-white border-b border-slate-100 w-full">
                 <div className="pt-4 px-4 md:pt-6 md:px-8 pb-0 w-full">
@@ -10868,6 +11343,7 @@ export default async function TeamLayout({
                 <TeamNav teamId={id} role={role} />
             </div>
 
+            {/* パディング調整: ヘッダーとナビが幅いっぱいに広がるように、コンテンツのラッパーでパディングを管理 */}
             <div className="flex-1 p-3 md:p-8 bg-[#F8F9FA] w-full max-w-full overflow-x-hidden">
                 {children}
             </div>
@@ -12330,9 +12806,10 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                 </Button>
             </DialogTrigger>
 
+            {/* 幅制限とスクロール設定を修正 */}
             <DialogContent className="w-full max-w-[95vw] sm:max-w-6xl max-h-[90vh] flex flex-col p-4 sm:p-6 rounded-2xl">
                 <DialogHeader>
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <DialogTitle className="flex items-center gap-2 text-xl">
                             <Mail className="h-6 w-6 text-primary" />
                             招待中のメンバー
@@ -12342,7 +12819,7 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                             <Button
                                 variant="ghost"
                                 size="sm"
-                                className="text-amber-600 hover:text-amber-700 hover:bg-amber-50 h-8 text-xs font-bold"
+                                className="text-amber-600 hover:text-amber-700 hover:bg-amber-50 h-8 text-xs font-bold self-end sm:self-auto"
                                 onClick={() => setIsRegenerateDialogOpen(true)}
                                 disabled={isRegenerating}
                             >
@@ -12358,13 +12835,13 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                             <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
                             <Input
                                 placeholder="名前、メール、コードで検索..."
-                                className="pl-9 h-10 rounded-xl bg-slate-50 border-slate-200"
+                                className="pl-9 h-10 rounded-xl bg-slate-50 border-slate-200 w-full"
                                 value={searchQuery}
                                 onChange={(e) => setSearchQuery(e.target.value)}
                             />
                         </div>
 
-                        {/* 一括操作ボタン */}
+                        {/* 一括操作ボタン - flex-wrap でスマホ対応 */}
                         <div className="flex flex-col sm:flex-row justify-between items-center gap-3">
                             <DialogDescription>
                                 選択: {selectedIds.size} / {filteredInvitations.length} 件
@@ -12408,6 +12885,7 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                     </div>
                 </DialogHeader>
 
+                {/* テーブルコンテナ: 横スクロールを強制 */}
                 <div className="flex-1 overflow-auto border rounded-xl bg-white mt-2 relative">
                     {filteredInvitations.length === 0 ? (
                         <div className="text-center py-12 text-slate-400 text-sm">
@@ -14352,8 +14830,7 @@ export function GeneralSettings({ team, userRole, staffCandidates }: Props) {
                                     <div className="flex items-center gap-2 text-primary">
                                         <CalendarClock className="h-5 w-5" /><Label className="text-base font-bold">年度更新の基準日</Label>
                                     </div>
-                                    {/* flex-wrap でスマホ時に折り返せるようにするが、ここは日付なので横並び維持のほうが自然な場合も多い。
-                                        ただし幅が狭すぎる場合は縦積み */}
+                                    {/* flex-wrap でスマホ時に折り返せるようにする */}
                                     <div className="flex flex-col sm:flex-row gap-4">
                                         <div className="flex-1 space-y-1">
                                             <Label className="text-[10px]">月</Label>
@@ -15476,14 +15953,15 @@ export function ChartsClient({ category, events, members }: Props) {
         <div className="space-y-6 pb-24">
             <Card className="border-0 shadow-soft rounded-2xl bg-white">
                 <CardContent className="p-4 flex flex-col sm:flex-row gap-4 items-center">
-                    <div className="flex items-center gap-2 text-slate-700 font-bold min-w-fit">
+                    <div className="flex items-center gap-2 text-slate-700 font-bold min-w-fit w-full sm:w-auto">
                         <Filter className="h-5 w-5 text-primary" />
                         <span>表示条件:</span>
                     </div>
-                    <div className="flex gap-2 w-full overflow-x-auto no-scrollbar">
+                    {/* flex-wrap でスマホ対応 */}
+                    <div className="flex flex-wrap gap-2 w-full">
                         {category === 'school' && (
                             <Select value={filterGrade} onValueChange={val => { setFilterGrade(val); setFilterMemberId("all"); }}>
-                                <SelectTrigger className="w-[140px] rounded-xl"><SelectValue placeholder="全学年" /></SelectTrigger>
+                                <SelectTrigger className="w-full sm:w-[140px] rounded-xl"><SelectValue placeholder="全学年" /></SelectTrigger>
                                 <SelectContent>
                                     <SelectItem value="all">全学年</SelectItem>
                                     {memberGrades.map(g => <SelectItem key={g} value={g}>{g}</SelectItem>)}
@@ -15491,7 +15969,7 @@ export function ChartsClient({ category, events, members }: Props) {
                             </Select>
                         )}
                         <Select value={filterMemberId} onValueChange={setFilterMemberId}>
-                            <SelectTrigger className="w-[180px] rounded-xl"><SelectValue placeholder="全員" /></SelectTrigger>
+                            <SelectTrigger className="w-full sm:w-[180px] rounded-xl"><SelectValue placeholder="全員" /></SelectTrigger>
                             <SelectContent>
                                 <SelectItem value="all">全員を表示</SelectItem>
                                 {members
@@ -17474,15 +17952,13 @@ import { TEAM_CATEGORY } from "@/lib/constants";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 
-// UnifiedMember型を想定して email プロパティを使うため、Member型を拡張
-// (実際には types/app.ts で UnifiedMember が email を持っていればそのままで良いが、念のため)
 type ExportableMember = Member & {
     email?: string | null;
 };
 
 type Props = {
     teamId: string;
-    members: ExportableMember[]; // 型を変更
+    members: ExportableMember[];
     fMonth: number;
     fDay: number;
     gradeConfig: GradeConfig[];
@@ -17514,13 +17990,12 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
     const [inviteResult, setInviteResult] = useState<{ email: string; url: string; names: string[] }[] | null>(null);
     const [expiresIn, setExpiresIn] = useState("30");
 
-    // ★修正: エクスポート機能
     const handleExport = () => {
         const data = members.map(m => ({
             ID: m.id,
             名前: m.name,
             生年月日: m.birthday || "",
-            保護者メール: m.email || "", // ★修正: 空文字ではなくメンバーのemailを出力
+            保護者メール: m.email || "",
             権限: m.role || "general",
             操作: "",
             _連携コード: m.claim_code,
@@ -17701,15 +18176,6 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
         setExpiresIn("30");
     };
 
-    const getCalculatedGrade = (dob: string) => {
-        if (!dob) return "-";
-        if (teamCategory !== TEAM_CATEGORY.SCHOOL) return "-";
-
-        const gradYear = calculateGraduationYearFromDob(dob, baseGraduationAge, fMonth, fDay);
-        if (!gradYear) return "不明";
-        return getGradeLabel(gradYear, gradeConfig, fMonth, fDay);
-    };
-
     const CommandBadge = ({ cmd }: { cmd: string }) => {
         switch (cmd) {
             case 'add': return <Badge className="bg-blue-500 hover:bg-blue-600">追加</Badge>;
@@ -17730,7 +18196,7 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
                         </Button>
                     </DialogTrigger>
 
-                    <DialogContent className="sm:max-w-[900px] max-h-[90vh] flex flex-col">
+                    <DialogContent className="w-full max-w-[95vw] sm:max-w-[900px] max-h-[90vh] flex flex-col p-4 sm:p-6 rounded-2xl">
                         {step === "guide" && (
                             <>
                                 <DialogHeader>
@@ -17758,11 +18224,11 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
                                                 </li>
                                                 <li>編集したファイルをアップロードします。</li>
                                             </ol>
-                                            <div className="pt-2 flex gap-2">
-                                                <Button variant="outline" size="sm" onClick={handleExport} disabled={members.length === 0} className="font-bold text-slate-600 border-slate-300">
+                                            <div className="pt-2 flex flex-col sm:flex-row gap-2">
+                                                <Button variant="outline" size="sm" onClick={handleExport} disabled={members.length === 0} className="font-bold text-slate-600 border-slate-300 w-full sm:w-auto">
                                                     <Download className="mr-2 h-4 w-4" /> 現在のメンバーをエクスポート
                                                 </Button>
-                                                <Button variant="ghost" size="sm" onClick={handleDownloadTemplate} className="text-slate-500 text-xs">
+                                                <Button variant="ghost" size="sm" onClick={handleDownloadTemplate} className="text-slate-500 text-xs w-full sm:w-auto">
                                                     空のテンプレートをDL
                                                 </Button>
                                             </div>
@@ -17797,8 +18263,9 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
                                     </DialogDescription>
                                 </DialogHeader>
 
-                                <div className="flex-1 overflow-auto border rounded-lg bg-white my-2">
-                                    <Table>
+                                {/* テーブルコンテナ: 横スクロールを強制 */}
+                                <div className="flex-1 overflow-auto border rounded-lg bg-white my-2 relative">
+                                    <Table style={{ minWidth: "800px" }}>
                                         <TableHeader className="bg-slate-50 sticky top-0 z-10">
                                             <TableRow>
                                                 <TableHead className="w-[80px]">操作</TableHead>
@@ -17867,9 +18334,9 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
                                     </Table>
                                 </div>
 
-                                <div className="flex items-center justify-between gap-4 mt-2">
-                                    <div className="flex items-center gap-2">
-                                        <Label htmlFor="csv-expires" className="text-xs font-bold text-slate-500 flex items-center gap-1">
+                                <div className="flex flex-col sm:flex-row items-center justify-between gap-4 mt-2">
+                                    <div className="flex items-center gap-2 w-full sm:w-auto">
+                                        <Label htmlFor="csv-expires" className="text-xs font-bold text-slate-500 flex items-center gap-1 whitespace-nowrap">
                                             <Clock className="h-3 w-3" /> 招待リンク期限(Addのみ):
                                         </Label>
                                         <Select value={expiresIn} onValueChange={setExpiresIn}>
@@ -18157,6 +18624,62 @@ export function GroupTreeSelect({ groups, selectedIds, onChange, name }: Props) 
             ))}
         </div>
     );
+}
+
+
+--- START OF FILE src/components/ios-pwa-link-handler.tsx ---
+
+"use client";
+
+import { useEffect } from "react";
+import { useRouter } from "next/navigation";
+
+export function IosPwaLinkHandler() {
+    const router = useRouter();
+
+    useEffect(() => {
+        // ブラウザ環境かつiOSかつPWAモード(standalone)かどうか判定
+        if (typeof window === "undefined") return;
+
+        const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) && !(window as any).MSStream;
+        const isStandalone = window.matchMedia('(display-mode: standalone)').matches || (window.navigator as any).standalone;
+
+        // iOSのPWAモードでなければ何もしない
+        if (!isIos || !isStandalone) return;
+
+        const handleClick = (e: MouseEvent) => {
+            // クリックされた要素がリンク(aタグ)か、その子要素かを確認
+            const target = (e.target as HTMLElement).closest('a');
+
+            // リンクでない、またはhrefがない場合は無視
+            if (!target || !target.href) return;
+
+            // 以下の場合はNext.jsの制御外（ブラウザに任せる）
+            // 1. target="_blank" (別タブ)
+            // 2. 外部サイトへのリンク (httpから始まらない、またはドメインが異なる)
+            // 3. ダウンロードリンク
+            if (
+                target.target === '_blank' ||
+                !target.href.startsWith(window.location.origin) ||
+                target.hasAttribute('download')
+            ) {
+                return;
+            }
+
+            // ここまで来たらアプリ内遷移とみなす
+            e.preventDefault(); // ブラウザのデフォルト挙動（Safariを開く）をキャンセル
+            router.push(target.href); // Next.jsのルーターで遷移
+        };
+
+        // イベントリスナーを登録 (capture: true で他のイベントより先に捕捉)
+        document.addEventListener('click', handleClick, { capture: true });
+
+        return () => {
+            document.removeEventListener('click', handleClick, { capture: true });
+        };
+    }, [router]);
+
+    return null; // UIは描画しない
 }
 
 
@@ -18924,9 +19447,9 @@ export function OptimizedAvatar({ src, fallback, className, alt = "Avatar" }: Pr
 import { useEffect, useState } from "react";
 import { createClient } from "@/utils/supabase/client";
 import { Button } from "@/components/ui/button";
-import { Bell, BellOff, Loader2 } from "lucide-react";
+import { Bell, Loader2, BellOff } from "lucide-react";
 import { toast } from "sonner";
-import { cn } from "@/lib/utils"; // cnユーティリティを使用
+import { cn } from "@/lib/utils";
 
 type Props = {
     hideIfSubscribed?: boolean;
@@ -18936,10 +19459,16 @@ type Props = {
 export function PushNotificationManager({ hideIfSubscribed = false, className }: Props) {
     const [isSubscribed, setIsSubscribed] = useState(false);
     const [loading, setLoading] = useState(true);
+    const [isSupported, setIsSupported] = useState(false);
     const supabase = createClient();
 
     useEffect(() => {
-        if ("serviceWorker" in navigator && "PushManager" in window) {
+        // ブラウザが機能を持っているかチェック
+        const hasServiceWorker = "serviceWorker" in navigator;
+        const hasNotification = "Notification" in window;
+
+        if (hasServiceWorker && hasNotification) {
+            setIsSupported(true);
             checkSubscription();
         } else {
             setLoading(false);
@@ -18948,7 +19477,14 @@ export function PushNotificationManager({ hideIfSubscribed = false, className }:
 
     async function checkSubscription() {
         try {
-            const registration = await navigator.serviceWorker.ready;
+            // Service Worker (custom-sw.js) の登録状況を確認
+            let registration = await navigator.serviceWorker.getRegistration();
+
+            // 登録がない、または別のファイルが登録されている場合は再登録
+            if (!registration || !registration.active || registration.active.scriptURL.indexOf('custom-sw.js') === -1) {
+                registration = await navigator.serviceWorker.register('/custom-sw.js');
+            }
+
             const subscription = await registration.pushManager.getSubscription();
             setIsSubscribed(!!subscription);
         } catch (e) {
@@ -18964,10 +19500,16 @@ export function PushNotificationManager({ hideIfSubscribed = false, className }:
             const permission = await Notification.requestPermission();
             if (permission !== "granted") {
                 toast.error("通知がブロックされました。ブラウザの設定を確認してください。");
+                setLoading(false);
                 return;
             }
 
-            const registration = await navigator.serviceWorker.ready;
+            // 購読時にも Service Worker を確実に取得
+            let registration = await navigator.serviceWorker.getRegistration();
+            if (!registration || !registration.active || registration.active.scriptURL.indexOf('custom-sw.js') === -1) {
+                registration = await navigator.serviceWorker.register('/custom-sw.js');
+            }
+
             const subscription = await registration.pushManager.subscribe({
                 userVisibleOnly: true,
                 applicationServerKey: process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY
@@ -18995,28 +19537,134 @@ export function PushNotificationManager({ hideIfSubscribed = false, className }:
         }
     }
 
-    // ロード中は何もしない
-    if (loading) return null;
+    // ロード中の表示
+    if (loading) {
+        return (
+            <div className={cn("p-4 bg-primary/5 rounded-2xl border border-primary/10 flex items-center justify-center", className)}>
+                <Loader2 className="h-5 w-5 animate-spin text-primary" />
+            </div>
+        );
+    }
+
+    // 非対応ブラウザの場合はメッセージを表示
+    if (!isSupported) {
+        return (
+            <div className={cn("p-4 bg-slate-50 rounded-2xl border border-slate-100 flex items-center gap-3", className)}>
+                <BellOff className="h-5 w-5 text-slate-400" />
+                <div className="space-y-0.5">
+                    <p className="text-sm font-bold text-slate-500">通知未対応</p>
+                    <p className="text-[10px] text-slate-400">この端末またはブラウザでは利用できません。</p>
+                </div>
+            </div>
+        );
+    }
 
     // 設定で「購読済みなら隠す」が有効で、実際に購読済みの場合は何も描画しない
     if (hideIfSubscribed && isSubscribed) return null;
 
     return (
-        <div className={cn("p-4 bg-primary/5 rounded-2xl border border-primary/10 flex items-center justify-between gap-4", className)}>
+        <div className={cn("p-4 bg-primary/5 rounded-2xl border border-primary/10 flex items-center justify-between gap-4 flex-wrap", className)}>
             <div className="space-y-1">
                 <p className="text-sm font-bold text-slate-800">プッシュ通知</p>
                 <p className="text-[10px] text-slate-500">お知らせや出欠の連絡をリアルタイムで受け取ります。</p>
             </div>
             {isSubscribed ? (
-                <div className="flex items-center gap-2 text-green-600 text-xs font-bold bg-white px-3 py-2 rounded-xl shadow-sm border border-green-100">
+                <div className="flex items-center gap-2 text-green-600 text-xs font-bold bg-white px-3 py-2 rounded-xl shadow-sm border border-green-100 flex-shrink-0">
                     <Bell className="h-4 w-4" /> 有効
                 </div>
             ) : (
-                <Button onClick={subscribe} size="sm" className="rounded-xl font-bold h-9 bg-primary hover:bg-primary/90 shadow-sm">
+                <Button onClick={subscribe} size="sm" className="rounded-xl font-bold h-9 bg-primary hover:bg-primary/90 shadow-sm flex-shrink-0">
                     有効にする
                 </Button>
             )}
         </div>
+    );
+}
+
+
+--- START OF FILE src/components/qr-scanner-dialog.tsx ---
+
+"use client";
+
+import { useState } from "react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { QrCode, X } from "lucide-react";
+import { Scanner } from "@yudiel/react-qr-scanner";
+import { toast } from "sonner";
+
+type Props = {
+    onScan: (code: string) => void;
+};
+
+export function QrScannerDialog({ onScan }: Props) {
+    const [open, setOpen] = useState(false);
+
+    const handleScan = (detectedCodes: { rawValue: string }[]) => {
+        if (detectedCodes.length > 0) {
+            const rawValue = detectedCodes[0].rawValue;
+
+            let code = rawValue;
+
+            try {
+                const url = new URL(rawValue);
+                const codeParam = url.searchParams.get("code");
+                if (codeParam) {
+                    code = codeParam;
+                }
+            } catch {
+                code = rawValue.trim();
+            }
+
+            onScan(code);
+            setOpen(false);
+            toast.success("QRコードを読み取りました");
+        }
+    };
+
+    return (
+        <Dialog open={open} onOpenChange={setOpen}>
+            <DialogTrigger asChild>
+                <Button variant="outline" size="icon" className="shrink-0" title="QRコードをスキャン">
+                    <QrCode className="h-5 w-5" />
+                </Button>
+            </DialogTrigger>
+            <DialogContent className="sm:max-w-md p-0 overflow-hidden bg-black text-white border-slate-800">
+                <DialogHeader className="p-4 bg-slate-900/50 absolute top-0 left-0 right-0 z-10">
+                    <div className="flex justify-between items-center">
+                        <DialogTitle className="text-sm font-bold text-white flex items-center gap-2">
+                            <QrCode className="h-4 w-4" /> QRコードをスキャン
+                        </DialogTitle>
+                        <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-8 w-8 text-white hover:bg-white/20 rounded-full"
+                            onClick={() => setOpen(false)}
+                        >
+                            <X className="h-5 w-5" />
+                        </Button>
+                    </div>
+                </DialogHeader>
+
+                <div className="aspect-square relative w-full bg-black">
+                    {/* Scannerコンポーネント: audio プロパティを削除 */}
+                    <Scanner
+                        onScan={handleScan}
+                        onError={(error) => console.error(error)}
+                        components={{
+                            finder: true, // 枠線表示のみ指定
+                        }}
+                        styles={{
+                            container: { width: "100%", height: "100%" }
+                        }}
+                    />
+                </div>
+
+                <div className="p-4 text-center text-xs text-slate-400 bg-slate-900">
+                    カメラへのアクセスを許可してください
+                </div>
+            </DialogContent>
+        </Dialog>
     );
 }
 
@@ -19395,9 +20043,10 @@ export function TeamNav({ teamId, role }: Props) {
     ];
 
     return (
-        // ★修正: ネガティブマージンを削除し、w-fullで自然に配置
+        // 幅いっぱいにするため、親のパディングを考慮したネガティブマージンは廃止し、
+        // Layout側でパディングを外したため、ここでは素直に w-full で配置
         <div className="w-full border-t border-slate-100 bg-slate-50/50">
-            {/* ★修正: コンテンツの開始位置を合わせるために px-4 を追加 */}
+            {/* px-4を追加してコンテンツの開始位置を調整 */}
             <nav className="flex items-center gap-1 overflow-x-auto no-scrollbar w-full px-4 md:px-8">
                 {links.filter(l => l.show).map((link) => {
                     const Icon = link.icon;
@@ -19422,7 +20071,7 @@ export function TeamNav({ teamId, role }: Props) {
             </nav>
         </div>
     );
-} 
+}
 
 
 --- START OF FILE src/components/theme-provider.tsx ---

@@ -29,12 +29,9 @@ export function EventsClient({ events, calendarEvents = [], teams, isTeamContext
     const [optimisticEvents, setOptimisticEvents] = useState<EventWithMyAttendance[]>([]);
 
     useEffect(() => {
-        // イベント追加リスナー
         const handleAdd = (e: CustomEvent<EventWithMyAttendance>) => {
             setOptimisticEvents((prev) => [e.detail, ...prev]);
         };
-
-        // イベント削除（ロールバック）リスナー
         const handleRemove = (e: CustomEvent<string>) => {
             setOptimisticEvents((prev) => prev.filter(item => item.id !== e.detail));
         };
@@ -48,25 +45,16 @@ export function EventsClient({ events, calendarEvents = [], teams, isTeamContext
         };
     }, []);
 
-    // サーバーデータが更新されたら、重複するOptimisticデータを削除（または全クリア）
     useEffect(() => {
-        // シンプルに、サーバーから新しいpropsが来たらOptimisticStateをリセットするのが安全
-        // ただし、連続作成などで消えてほしくない場合もあるため、ID重複チェックを行うのがベスト
         setOptimisticEvents((prev) => {
             if (prev.length === 0) return prev;
-            // サーバーのリストに含まれていないものだけ残す (基本的には router.refresh で全クリアで良い)
-            // ここでは簡易的に空にする
             return [];
         });
     }, [events]);
 
-    // マージされたリスト
     const mergedEvents = useMemo(() => {
-        // 重複排除（万が一IDが被った場合、Optimisticを優先して上書き表示させるとUXが良いが、
-        // 今回はOptimisticのIDは `temp-` なので被らない）
         return [...optimisticEvents, ...events];
     }, [events, optimisticEvents]);
-    // ------------------------------------
 
     const filteredEvents = mergedEvents.filter(e => filterTeamId === "all" || e.team_id === filterTeamId);
 
@@ -84,14 +72,14 @@ export function EventsClient({ events, calendarEvents = [], teams, isTeamContext
             const { required, completed } = event.myAttendance;
             if (completed >= required) {
                 statusBadge = (
-                    <Badge className="bg-green-100 text-green-700 hover:bg-green-100 border-green-200 gap-1 pl-1 pr-2 h-5 text-[10px]">
+                    <Badge className="bg-green-100 text-green-700 hover:bg-green-100 border-green-200 gap-1 pl-1 pr-2 h-5 text-[10px] shrink-0">
                         <CheckCircle2 className="h-3 w-3" />
                         回答済
                     </Badge>
                 );
             } else {
                 statusBadge = (
-                    <Badge variant="outline" className="bg-white text-red-600 border-red-500 hover:bg-red-50 gap-1 pl-1 pr-2 h-5 text-[10px] font-bold">
+                    <Badge variant="outline" className="bg-white text-red-600 border-red-500 hover:bg-red-50 gap-1 pl-1 pr-2 h-5 text-[10px] font-bold shrink-0">
                         <AlertCircle className="h-3 w-3" />
                         未回答 ({completed}/{required})
                     </Badge>
@@ -105,25 +93,33 @@ export function EventsClient({ events, calendarEvents = [], teams, isTeamContext
                 className={`block w-full ${isOptimistic ? "pointer-events-none" : ""}`}
             >
                 <Card className={`hover:shadow-md transition active:scale-[0.99] border-slate-100 rounded-xl overflow-hidden ${isOptimistic ? "opacity-70 bg-slate-50 border-dashed" : ""}`}>
-                    <CardContent className="p-4 flex gap-4 items-center">
-                        <div className="flex-shrink-0 flex flex-col items-center justify-center bg-primary-light rounded-lg w-14 h-14 text-primary border border-blue-100">
+                    <CardContent className="p-4 flex gap-4 items-start"> {/* items-center -> items-start に変更して上揃え */}
+                        <div className="flex-shrink-0 flex flex-col items-center justify-center bg-primary-light rounded-lg w-14 h-14 text-primary border border-blue-100 mt-0.5">
                             <span className="text-sm font-bold">{formatJst(event.start_at, "M/d")}</span>
                             <span className="text-xs">{formatJst(event.start_at, "E")}</span>
                         </div>
-                        <div className="flex-1 min-w-0">
-                            <div className="flex justify-between items-start mb-1">
-                                <h3 className="font-bold text-base text-slate-800 truncate">
+
+                        <div className="flex-1 min-w-0 flex flex-col gap-2">
+                            {/* タイトル部分: 独立した行にして truncate を削除、複数行表示を許可 */}
+                            <div>
+                                <h3 className="font-bold text-base text-slate-800 leading-snug break-words">
                                     {event.title}
                                     {isOptimistic && <span className="text-[10px] text-slate-400 font-normal ml-2">(作成中...)</span>}
                                 </h3>
-                                <div className="flex items-center gap-2 ml-2 flex-shrink-0">
-                                    {statusBadge}
-                                    {!isTeamContext && event.teams && (
-                                        <Badge variant="outline" className="text-[10px] whitespace-nowrap">{event.teams.name}</Badge>
-                                    )}
-                                </div>
                             </div>
-                            <div className="text-xs text-slate-500 flex flex-col gap-1">
+
+                            {/* バッジ部分: タイトルの下に配置し、折り返しを許可 */}
+                            <div className="flex flex-wrap items-center gap-2">
+                                {statusBadge}
+                                {!isTeamContext && event.teams && (
+                                    <Badge variant="outline" className="text-[10px] whitespace-normal text-left h-auto py-0.5 max-w-full bg-white text-slate-600 border-slate-200">
+                                        {event.teams.name}
+                                    </Badge>
+                                )}
+                            </div>
+
+                            {/* 日時・場所情報 */}
+                            <div className="text-xs text-slate-500 flex flex-col gap-1 mt-1">
                                 <span className="flex items-center gap-1"><Clock className="h-3 w-3" />{formatJst(event.start_at, "HH:mm")}</span>
                                 {event.location && <span className="flex items-center gap-1 truncate"><MapPin className="h-3 w-3" />{event.location}</span>}
                             </div>

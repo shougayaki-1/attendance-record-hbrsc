@@ -6,6 +6,8 @@ import { Toaster } from "@/components/ui/sonner";
 import { OfflineIndicator } from "@/components/offline-indicator";
 import Script from "next/script";
 import { GoogleAnalytics } from '@next/third-parties/google';
+import { IosPwaLinkHandler } from "@/components/ios-pwa-link-handler"; // ★追加
+
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 const poppins = Poppins({
@@ -30,7 +32,6 @@ export const metadata: Metadata = {
   icons: {
     apple: "/icon-192x192.png",
   },
-  // Google Search Console 所有権確認
   verification: {
     google: "ここにGoogleSearchConsoleの確認コードを入れる",
   },
@@ -49,7 +50,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   const gaId = process.env.NEXT_PUBLIC_GA_ID;
 
   return (
-    // ★修正: suppressHydrationWarning を追加
     <html lang="ja" suppressHydrationWarning>
       <body className={`${inter.variable} ${poppins.variable} ${notoSansJP.variable} font-sans bg-background text-foreground antialiased`}>
         <AppLayout>
@@ -58,16 +58,52 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 
         <Toaster />
         <OfflineIndicator />
+        <IosPwaLinkHandler /> {/* ★ここに追加 (画面には何も表示されません) */}
 
+
+        {/* Service Worker 強制更新・登録スクリプト */}
         <Script id="register-sw" strategy="afterInteractive">
           {`
             if ('serviceWorker' in navigator) {
-              window.addEventListener('load', function() {
-                navigator.serviceWorker.register('/sw.js').then(function(registration) {
-                  console.log('ServiceWorker registration successful');
-                }, function(err) {
-                  console.log('ServiceWorker registration failed: ', err);
-                });
+              window.addEventListener('load', async function() {
+                try {
+                  const registrations = await navigator.serviceWorker.getRegistrations();
+                  
+                  // 1. 既存のSWをチェック
+                  for (let registration of registrations) {
+                    // custom-sw.js 以外（next-pwaが生成したsw.jsなど）は登録解除
+                    if (registration.active && !registration.active.scriptURL.includes('custom-sw.js')) {
+                      await registration.unregister();
+                      console.log('Unregistered conflicting SW:', registration.scope);
+                    }
+                  }
+
+                  // 2. キャッシュバスター付きで custom-sw.js を登録
+                  // これによりブラウザは必ず新しいファイルをフェッチします
+                  const swUrl = '/custom-sw.js?v=' + new Date().getTime();
+                  
+                  const registration = await navigator.serviceWorker.register(swUrl, {
+                    scope: '/'
+                  });
+                  
+                  // 更新が見つかったら即座に適用
+                  registration.onupdatefound = () => {
+                    const installingWorker = registration.installing;
+                    if (installingWorker) {
+                      installingWorker.onstatechange = () => {
+                        if (installingWorker.state === 'installed' && navigator.serviceWorker.controller) {
+                          // 新しいコンテンツが利用可能
+                          console.log('New content is available; please refresh.');
+                        }
+                      };
+                    }
+                  };
+
+                  console.log('Custom SW registered with scope:', registration.scope);
+                  
+                } catch (err) {
+                  console.error('SW registration failed:', err);
+                }
               });
             }
           `}

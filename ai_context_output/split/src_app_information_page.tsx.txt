@@ -2,7 +2,6 @@ import { createClient } from "@/utils/supabase/server";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { DashboardListSkeleton } from "@/components/skeletons";
-// 統一したフォルダからインポート
 import { AnnouncementsListContainer } from "@/app/_components/announcements-list-container";
 
 export default async function InformationListPage({
@@ -21,7 +20,8 @@ export default async function InformationListPage({
     return (
         <div className="max-w-4xl mx-auto space-y-6 pb-20 p-4 md:p-8">
             <div className="bg-white p-6 rounded-2xl shadow-soft border-0">
-                <h1 className="text-2xl font-poppins font-extrabold text-slate-800">Inbox</h1>
+                {/* 修正: Inbox -> お知らせ */}
+                <h1 className="text-2xl font-poppins font-extrabold text-slate-800">お知らせ</h1>
                 <p className="text-slate-500 text-sm mt-1">チームからのお知らせ一覧</p>
             </div>
 

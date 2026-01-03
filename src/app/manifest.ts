@@ -4,11 +4,11 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: 'Attendance Record',
     short_name: 'Attendance',
-    description: 'Team attendance management application',
+    description: 'チームの出欠管理をもっと簡単に',
     start_url: '/',
-    scope: '/', // ★追加: これによりアプリ全体がPWAの範囲内であると明示します
+    scope: '/',
     display: 'standalone',
-    orientation: 'portrait', // ★追加: 基本的に縦画面で固定
+    orientation: 'portrait',
     background_color: '#F8F9FA',
     theme_color: '#2255CC',
     icons: [

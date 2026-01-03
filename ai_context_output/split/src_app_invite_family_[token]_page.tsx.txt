@@ -1,13 +1,14 @@
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
-import { joinFamily } from "@/actions/family-actions";
+// import { joinFamily } from "@/actions/family-actions"; // 削除 (ボタン側で使うため)
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardTitle, CardDescription, CardFooter } from "@/components/ui/card";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
-import { Home, CheckCircle2, AlertCircle } from "lucide-react";
+import { Home, AlertCircle } from "lucide-react";
 import Link from "next/link";
-import { redirect } from "next/navigation";
+// import { redirect } from "next/navigation"; // 削除
 import { Metadata } from "next";
 import { Database } from "@/types/supabase";
+import { JoinFamilyButton } from "./join-button"; // ★追加
 
 type Props = {
     params: Promise<{ token: string }>;
@@ -109,18 +110,12 @@ export default async function InvitePage({ params }: Props) {
 
                     <div className="text-center text-sm text-slate-600 leading-relaxed">
                         <p>参加すると、この家族グループ内の子供の予定や出欠状況を共有・管理できるようになります。</p>
+                        <p className="mt-2 text-xs text-slate-400">※既存のデータは自動的に統合されます。</p>
                     </div>
 
-                    <form action={async () => {
-                        "use server";
-                        const result = await joinFamily(token);
-                        if (result.success) redirect("/");
-                        else redirect(`/invite/family/${token}?error=${encodeURIComponent(result.message || "")}`);
-                    }}>
-                        <Button className="w-full h-14 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-lg shadow-lg transition-transform active:scale-[0.98]">
-                            <CheckCircle2 className="mr-2 h-6 w-6" /> 参加する
-                        </Button>
-                    </form>
+                    {/* クライアントコンポーネントを使用 */}
+                    <JoinFamilyButton token={token} />
+
                 </CardContent>
 
                 <CardFooter className="justify-center pb-8 pt-0">

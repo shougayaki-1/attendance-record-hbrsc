@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, Suspense } from "react";
+import { useState, Suspense } from "react";
 import { claimMemberAction } from "@/actions/family-actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,6 +14,7 @@ import { UserPlus, Loader2, KeyRound, Calendar } from "lucide-react";
 import { FormError } from "@/components/ui/form-error";
 import { cn } from "@/lib/utils";
 import { useSearchParams } from "next/navigation";
+import { QrScannerDialog } from "@/components/qr-scanner-dialog";
 
 function ClaimFormContent({ onSuccess }: { onSuccess: () => void }) {
     const searchParams = useSearchParams();
@@ -24,9 +25,17 @@ function ClaimFormContent({ onSuccess }: { onSuccess: () => void }) {
     const defaultCode = searchParams.get("code") || "";
     const defaultMonth = searchParams.get("month") || "";
 
+    // Stateで管理
+    const [code, setCode] = useState(defaultCode);
+
     const handleAction = async (formData: FormData) => {
         setIsSubmitting(true);
         setErrors({});
+
+        // フォームデータの上書き（Stateの値を優先）
+        if (code) {
+            formData.set("code", code);
+        }
 
         try {
             const res = await claimMemberAction(formData);
@@ -51,15 +60,25 @@ function ClaimFormContent({ onSuccess }: { onSuccess: () => void }) {
                 <Label htmlFor="code" className="text-left font-bold text-slate-700 flex items-center gap-2">
                     <KeyRound className="h-4 w-4" /> 連携コード
                 </Label>
-                <Input
-                    id="code"
-                    name="code"
-                    placeholder="A1B2C3"
-                    className={cn("font-mono uppercase text-2xl tracking-widest rounded-xl h-14 text-center font-bold", errors.code && "border-red-300")}
-                    maxLength={6}
-                    defaultValue={defaultCode}
-                    required
-                />
+
+                <div className="flex gap-2">
+                    <Input
+                        id="code"
+                        name="code"
+                        placeholder="コードを入力"
+                        className={cn(
+                            "font-mono uppercase text-xl sm:text-2xl tracking-widest rounded-xl h-14 text-center font-bold",
+                            "placeholder:text-slate-300 placeholder:text-base placeholder:tracking-normal placeholder:font-normal",
+                            errors.code && "border-red-300"
+                        )}
+                        maxLength={6}
+                        value={code}
+                        onChange={(e) => setCode(e.target.value.toUpperCase())}
+                        required
+                    />
+                    <QrScannerDialog onScan={setCode} />
+                </div>
+
                 <FormError messages={errors.code} />
                 <p className="text-xs text-slate-400 text-center">
                     ※大文字・小文字は区別されません
@@ -97,9 +116,6 @@ function ClaimFormContent({ onSuccess }: { onSuccess: () => void }) {
 
 export function ClaimMemberDialog({ children }: { children?: React.ReactNode }) {
     const [open, setOpen] = useState(false);
-
-    // URLパラメータがある場合、自動で開くロジックを入れることも可能だが、
-    // ここではユーザーがボタンを押したときに初期値が入っている状態にする
 
     return (
         <Dialog open={open} onOpenChange={setOpen}>

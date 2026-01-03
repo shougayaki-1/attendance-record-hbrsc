@@ -146,13 +146,14 @@ export default async function InformationDetailPage({
 
             <Card className="border-0 shadow-soft rounded-2xl overflow-hidden bg-white">
                 <CardHeader className="border-b bg-slate-50/50 pb-4 px-6 pt-6">
+                    {/* flex-wrap でスマホ対応 */}
                     <div className="flex flex-wrap items-center gap-2 mb-3">
                         <Badge variant="outline" className="bg-white border-slate-200">{teamData.name}</Badge>
                         <span className="text-sm text-slate-500">{format(scheduledDate, "yyyy年M月d日(E) HH:mm", { locale: ja })}</span>
                         {isScheduled && <Badge variant="outline" className="text-orange-600 border-orange-200 bg-orange-50 gap-1"><CalendarClock className="h-3 w-3" /> 予約中</Badge>}
                         {info.importance === "high" && <Badge variant="destructive" className="gap-1 bg-red-500 hover:bg-red-600 border-none"><AlertCircle className="h-3 w-3" /> 重要</Badge>}
                     </div>
-                    <CardTitle className="text-xl sm:text-2xl font-bold text-slate-900 leading-snug">{info.title}</CardTitle>
+                    <CardTitle className="text-xl sm:text-2xl font-bold text-slate-900 leading-snug break-words">{info.title}</CardTitle>
                 </CardHeader>
 
                 <CardContent className="p-6 sm:p-8 min-h-[200px]">
