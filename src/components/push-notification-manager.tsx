@@ -23,9 +23,6 @@ export function PushNotificationManager({ hideIfSubscribed = false, className }:
         const hasServiceWorker = "serviceWorker" in navigator;
         const hasNotification = "Notification" in window;
 
-        // ★修正: PushManagerのチェックは削除（SWとNotificationがあればトライ可能とする）
-        // iOSの一部環境などでPushManagerがwindow直下に露出していない可能性を考慮
-
         if (hasServiceWorker && hasNotification) {
             setIsSupported(true);
             checkSubscription();
@@ -36,7 +33,14 @@ export function PushNotificationManager({ hideIfSubscribed = false, className }:
 
     async function checkSubscription() {
         try {
-            const registration = await navigator.serviceWorker.ready;
+            // Service Worker (custom-sw.js) の登録状況を確認
+            let registration = await navigator.serviceWorker.getRegistration();
+
+            // 登録がない、または別のファイルが登録されている場合は再登録
+            if (!registration || !registration.active || registration.active.scriptURL.indexOf('custom-sw.js') === -1) {
+                registration = await navigator.serviceWorker.register('/custom-sw.js');
+            }
+
             const subscription = await registration.pushManager.getSubscription();
             setIsSubscribed(!!subscription);
         } catch (e) {
@@ -56,9 +60,12 @@ export function PushNotificationManager({ hideIfSubscribed = false, className }:
                 return;
             }
 
-            const registration = await navigator.serviceWorker.ready;
+            // 購読時にも Service Worker を確実に取得
+            let registration = await navigator.serviceWorker.getRegistration();
+            if (!registration || !registration.active || registration.active.scriptURL.indexOf('custom-sw.js') === -1) {
+                registration = await navigator.serviceWorker.register('/custom-sw.js');
+            }
 
-            // PushManagerがない場合はここでエラーになるがcatchで拾える
             const subscription = await registration.pushManager.subscribe({
                 userVisibleOnly: true,
                 applicationServerKey: process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY
@@ -86,7 +93,7 @@ export function PushNotificationManager({ hideIfSubscribed = false, className }:
         }
     }
 
-    // ★追加: ロード中の表示
+    // ロード中の表示
     if (loading) {
         return (
             <div className={cn("p-4 bg-primary/5 rounded-2xl border border-primary/10 flex items-center justify-center", className)}>
@@ -95,7 +102,7 @@ export function PushNotificationManager({ hideIfSubscribed = false, className }:
         );
     }
 
-    // ★修正: 非対応ブラウザの場合はメッセージを表示（nullを返さない）
+    // 非対応ブラウザの場合はメッセージを表示
     if (!isSupported) {
         return (
             <div className={cn("p-4 bg-slate-50 rounded-2xl border border-slate-100 flex items-center gap-3", className)}>
