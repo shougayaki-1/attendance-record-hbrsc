@@ -17,7 +17,7 @@ import { Member } from "@/types/app";
 import { cn } from "@/lib/utils";
 import { calculateGraduationYearFromDob, getGradeLabel, GradeConfig } from "@/lib/grade-logic";
 import { TEAM_CATEGORY } from "@/lib/constants";
-import { Label } from "@/components/ui/label"; // Label追加
+import { Label } from "@/components/ui/label";
 
 type Props = {
     teamId: string;
@@ -50,7 +50,7 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
 
     const [previewData, setPreviewData] = useState<PreviewRow[]>([]);
     const [inviteResult, setInviteResult] = useState<{ email: string; url: string; names: string[] }[] | null>(null);
-    const [expiresIn, setExpiresIn] = useState("30"); // ★追加
+    const [expiresIn, setExpiresIn] = useState("30");
 
     const handleExport = () => {
         const data = members.map(m => ({
@@ -94,7 +94,8 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
             skipEmptyLines: true,
             complete: (results) => {
                 const rows = results.data as any[];
-                const emailSet = new Set<string>();
+
+                // ★修正: emailSetによる重複チェックを削除しました
 
                 const mappedData: PreviewRow[] = rows.map((row, index) => {
                     const name = (row["名前"] || row["name"] || "").trim();
@@ -108,10 +109,8 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
                     if (!name) error = "名前は必須です";
                     else if (!email) error = "メールは必須です";
 
-                    if (email && emailSet.has(email)) {
-                        error = "メールアドレスが重複しています(CSV内)";
-                    }
-                    emailSet.add(email);
+                    // ★修正: ここでのメール重複エラー判定を削除しました
+                    // バックエンド側で同じメールアドレスはまとめて処理されます
 
                     const existMember = members.find(m => m.name === name);
                     if (existMember) {
@@ -187,7 +186,6 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
 
         setIsProcessing(true);
         try {
-            // ★修正: expiresIn を渡す
             const res = await bulkInsertMembers(teamId, validData, window.location.origin, expiresIn);
             if (res.success) {
                 toast.success("登録が完了しました");
@@ -211,7 +209,7 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
         setStep("guide");
         setPreviewData([]);
         setInviteResult(null);
-        setExpiresIn("30"); // Reset expiration
+        setExpiresIn("30");
     };
 
     const getCalculatedGrade = (dob: string) => {
@@ -271,6 +269,7 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
                                                         <p>● <span className="font-bold">名前・保護者メール</span>は必須です。</p>
                                                         <p>● 学校チームの選手の場合、生年月日は <span className="font-mono bg-white px-1 border rounded">YYYY-MM-DD</span> 形式で入力。</p>
                                                         <p>● 権限は空欄（一般）か、admin / manager / coach のいずれか。</p>
+                                                        <p>● <span className="font-bold">同一の保護者メール</span>で複数行（兄弟）登録可能です。</p>
                                                     </AlertDescription>
                                                 </Alert>
                                             </div>

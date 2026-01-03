@@ -7032,7 +7032,6 @@ import { Inter, Poppins, Noto_Sans_JP } from "next/font/google";
 import "./globals.css";
 import { AppLayout } from "@/components/app-layout";
 import { Toaster } from "@/components/ui/sonner";
-// ThemeProvider のインポートを削除
 import { OfflineIndicator } from "@/components/offline-indicator";
 import Script from "next/script";
 
@@ -7051,6 +7050,16 @@ export const metadata: Metadata = {
   title: "Attendance Record",
   description: "Team attendance management app",
   manifest: "/manifest.json",
+  // ★追加: iOSでPWAとして動作させるための設定
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "Attendance",
+  },
+  // ★追加: ホーム画面アイコンやPWA用アイコンの設定（必要に応じて画像パスを調整してください）
+  icons: {
+    apple: "/icon-192x192.png",
+  },
 };
 
 export const viewport: Viewport = {
@@ -7059,13 +7068,14 @@ export const viewport: Viewport = {
   initialScale: 1,
   maximumScale: 1,
   userScalable: false,
+  // ★追加: ノッチエリアまで背景色を広げる設定
+  viewportFit: "cover",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="ja">
       <body className={`${inter.variable} ${poppins.variable} ${notoSansJP.variable} font-sans bg-background text-foreground antialiased`}>
-        {/* ThemeProvider を削除 */}
         <AppLayout>
           {children}
         </AppLayout>
@@ -9075,7 +9085,7 @@ export default async function TeamLayout({
 
     if (!team) notFound();
 
-    // 権限チェック (タブの表示制御に使用)
+    // 権限チェック
     let role: Role = ROLES.GENERAL;
     if (team.owner_id === user.id) {
         role = ROLES.OWNER;
@@ -9090,33 +9100,38 @@ export default async function TeamLayout({
     }
 
     return (
-        <div className="flex flex-col min-h-screen">
-            {/* ヘッダー部分 */}
-            <div className="bg-white border-b border-slate-100 pt-6 px-4 md:px-8 pb-0">
-                <div className="flex items-center gap-4 mb-6">
-                    <Avatar className="h-16 w-16 border-2 border-slate-100 shadow-sm">
-                        <AvatarImage src={team.logo_url || ""} className="object-cover" />
-                        <AvatarFallback className="bg-primary/5 text-primary text-xl font-bold">
-                            {team.name[0]}
-                        </AvatarFallback>
-                    </Avatar>
-                    <div>
-                        <div className="flex items-center gap-2 mb-1">
-                            <h1 className="text-2xl font-extrabold text-slate-800">{team.name}</h1>
-                            {team.category === 'school' && (
-                                <Badge variant="secondary" className="text-[10px]">学校・部活</Badge>
-                            )}
+        // ★修正: min-h-screen を削除し、単なるコンテナにする
+        <div className="flex flex-col w-full overflow-x-hidden">
+            <div className="bg-white border-b border-slate-100 w-full">
+                <div className="pt-4 px-4 md:pt-6 md:px-8 pb-0 w-full">
+                    <div className="flex items-center gap-3 md:gap-4 mb-4 md:mb-6">
+                        <Avatar className="h-12 w-12 md:h-16 md:w-16 border-2 border-slate-100 shadow-sm flex-shrink-0">
+                            <AvatarImage src={team.logo_url || ""} className="object-cover" />
+                            <AvatarFallback className="bg-primary/5 text-primary text-lg md:text-xl font-bold">
+                                {team.name[0]}
+                            </AvatarFallback>
+                        </Avatar>
+
+                        <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2 mb-0.5 md:mb-1">
+                                <h1 className="text-lg md:text-2xl font-extrabold text-slate-800 truncate leading-tight">
+                                    {team.name}
+                                </h1>
+                                {team.category === 'school' && (
+                                    <Badge variant="secondary" className="text-[10px] flex-shrink-0">学校・部活</Badge>
+                                )}
+                            </div>
+                            <p className="text-[10px] md:text-xs text-slate-400 font-medium truncate">
+                                Team ID: {team.id}
+                            </p>
                         </div>
-                        <p className="text-xs text-slate-400 font-medium">Team ID: {team.id.slice(0, 8)}...</p>
                     </div>
                 </div>
 
-                {/* ナビゲーションタブ */}
                 <TeamNav teamId={id} role={role} />
             </div>
 
-            {/* コンテンツ部分 */}
-            <div className="flex-1 p-4 md:p-8 bg-[#F8F9FA]">
+            <div className="flex-1 p-3 md:p-8 bg-[#F8F9FA] w-full max-w-full overflow-x-hidden">
                 {children}
             </div>
         </div>
@@ -9948,6 +9963,7 @@ type Props = {
     onToggleArchived: () => void;
     onOpenCreateDialog: () => void;
     onEditGroup: (group: Group) => void;
+    className?: string; // 追加: スタイル上書き用
 };
 
 export function GroupList({
@@ -9960,7 +9976,8 @@ export function GroupList({
     groupCounts,
     onToggleArchived,
     onOpenCreateDialog,
-    onEditGroup
+    onEditGroup,
+    className
 }: Props) {
     const [searchQuery, setSearchQuery] = useState("");
     const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
@@ -10052,7 +10069,7 @@ export function GroupList({
     const rootGroups = filteredGroups.filter(g => !g.parent_group_id);
 
     return (
-        <Card className="hidden lg:flex w-72 flex-col border-0 shadow-soft rounded-3xl overflow-hidden bg-white h-full">
+        <Card className={cn("flex flex-col border-0 shadow-soft rounded-3xl overflow-hidden bg-white h-full", className)}>
             <div className="p-4 border-b bg-slate-50/50 space-y-3 flex-shrink-0">
                 <div className="flex justify-between items-center">
                     <h3 className="font-bold text-slate-700 text-sm">GROUPS</h3>
@@ -10086,7 +10103,6 @@ export function GroupList({
                         <FolderOpen size={16} />
                         <span>全員</span>
                     </div>
-                    {/* ★修正: 選択時は白文字・白枠線にする */}
                     <Badge
                         variant={selectedGroupId === null ? "outline" : "secondary"}
                         className={cn(
@@ -10816,9 +10832,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { UserPlus, RefreshCw } from "lucide-react";
+import { UserPlus, RefreshCw, FolderOpen, Filter } from "lucide-react";
 import { CsvManager } from "@/components/csv-manager";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { getGradeLabel, GradeConfig } from "@/lib/grade-logic";
 import { Database } from "@/types/supabase";
 import { toast } from "sonner";
@@ -10866,14 +10883,11 @@ export function MembersGroupsClient({
     const [editMember, setEditMember] = useState<UnifiedMember | null>(null);
     const [isGroupDialogOpen, setIsGroupDialogOpen] = useState(false);
     const [editingGroup, setEditingGroup] = useState<Group | null>(null);
+    const [isGroupSheetOpen, setIsGroupSheetOpen] = useState(false);
 
-    // グループごとの人数集計 (現役メンバーのみ)
     const groupCounts = useMemo(() => {
         const counts: Record<string, number> = {};
-        // 初期化
         initialGroups.forEach(g => counts[g.id] = 0);
-
-        // 集計
         initialMembers.forEach(m => {
             if (m.status !== MEMBER_STATUS.ACTIVE) return;
             m.group_ids?.forEach(gid => {
@@ -10946,35 +10960,51 @@ export function MembersGroupsClient({
         }
     };
 
-    return (
-        // ★修正: 高さ計算を調整 (140px -> 280px) して画面内に収める
-        <div className="h-[calc(100vh-280px)] min-h-[500px] flex flex-col lg:flex-row gap-6 text-left">
+    const selectedGroupName = selectedGroupId
+        ? initialGroups.find(g => g.id === selectedGroupId)?.name
+        : "全員";
 
-            <div className="w-full lg:w-72 flex-shrink-0 flex flex-col gap-2 h-full">
-                <GroupList
-                    groups={initialGroups}
-                    selectedGroupId={selectedGroupId}
-                    onSelectGroup={setSelectedGroupId}
-                    teamId={teamId}
-                    totalActiveMembers={activeMembersCount}
-                    showArchived={showArchived}
-                    groupCounts={groupCounts}
-                    onToggleArchived={() => {
-                        setShowArchived(!showArchived);
-                        setSelectedGroupId(null);
-                        setFilterGrade("all");
-                    }}
-                    onOpenCreateDialog={handleCreateGroup}
-                    onEditGroup={(group) => {
-                        setEditingGroup(group);
-                        setIsGroupDialogOpen(true);
-                    }}
-                />
+    const groupListProps = {
+        groups: initialGroups,
+        selectedGroupId: selectedGroupId,
+        onSelectGroup: (id: string | null) => {
+            setSelectedGroupId(id);
+            setIsGroupSheetOpen(false);
+        },
+        teamId: teamId,
+        totalActiveMembers: activeMembersCount,
+        showArchived: showArchived,
+        groupCounts: groupCounts,
+        onToggleArchived: () => {
+            setShowArchived(!showArchived);
+            setSelectedGroupId(null);
+            setFilterGrade("all");
+            setIsGroupSheetOpen(false);
+        },
+        onOpenCreateDialog: handleCreateGroup,
+        onEditGroup: (group: Group) => {
+            setEditingGroup(group);
+            setIsGroupDialogOpen(true);
+        }
+    };
+
+    return (
+        <div className="h-[calc(100dvh-180px)] md:h-[calc(100vh-280px)] min-h-[500px] flex flex-col lg:flex-row gap-4 md:gap-6 text-left">
+
+            <div className="hidden lg:flex w-72 flex-shrink-0 flex-col gap-2 h-full">
+                <GroupList {...groupListProps} />
             </div>
 
-            <Card className="flex-1 flex flex-col border-0 shadow-soft rounded-3xl overflow-hidden bg-white h-full">
-                <div className="p-4 border-b bg-white space-y-4 flex-shrink-0 z-10">
-                    <div className="flex flex-col gap-4">
+            <Sheet open={isGroupSheetOpen} onOpenChange={setIsGroupSheetOpen}>
+                <SheetContent side="left" className="p-0 w-[85vw] sm:w-[400px]">
+                    <SheetHeader className="sr-only"><SheetTitle>グループ選択</SheetTitle></SheetHeader>
+                    <GroupList {...groupListProps} className="h-full rounded-none border-0" />
+                </SheetContent>
+            </Sheet>
+
+            <Card className="flex-1 flex flex-col border-0 shadow-soft rounded-3xl overflow-hidden bg-white h-full max-w-full">
+                <div className="p-4 border-b bg-white space-y-4 flex-shrink-0 z-10 w-full">
+                    <div className="flex flex-col gap-3 w-full">
 
                         <div className="flex flex-wrap items-center justify-between gap-3">
                             <Tabs value={currentTab} onValueChange={(v) => setCurrentTab(v as any)} className="w-full sm:w-auto">
@@ -11005,45 +11035,63 @@ export function MembersGroupsClient({
                             </div>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-2 w-full">
-                            <Input
-                                placeholder="名前で検索..."
-                                className="rounded-xl h-10 flex-1 min-w-[150px]"
-                                value={searchQuery}
-                                onChange={(e) => setSearchQuery(e.target.value)}
-                            />
+                        {/* モバイル用: グループ選択ボタン & 検索バー */}
+                        <div className="flex flex-col sm:flex-row gap-2 w-full">
 
-                            {!showArchived && teamCategory === TEAM_CATEGORY.SCHOOL && currentTab !== "staff" && (
-                                <Select value={filterGrade} onValueChange={setFilterGrade}>
-                                    <SelectTrigger className="w-[110px] rounded-xl h-10 border-slate-200">
-                                        <SelectValue placeholder="学年" />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="all">全学年</SelectItem>
-                                        {gradeConfig.map(g => (
-                                            <SelectItem key={g.offset} value={g.label}>{g.label}</SelectItem>
-                                        ))}
-                                        <SelectItem value="OB/OG">OB/OG</SelectItem>
-                                    </SelectContent>
-                                </Select>
-                            )}
+                            <Button
+                                variant="outline"
+                                onClick={() => setIsGroupSheetOpen(true)}
+                                className="lg:hidden w-full sm:w-auto justify-between border-slate-200 text-slate-700 bg-slate-50/50"
+                            >
+                                <span className="flex items-center gap-2">
+                                    <FolderOpen size={16} className="text-primary" />
+                                    <span className="font-bold truncate max-w-[150px]">{selectedGroupName}</span>
+                                </span>
+                                <Filter size={14} className="text-slate-400" />
+                            </Button>
 
-                            <div className="flex items-center gap-2 ml-auto pl-2 border-l border-slate-100">
-                                <InvitationManagerDialog teamId={teamId} invitations={invitations} />
-
-                                <CsvManager
-                                    teamId={teamId}
-                                    members={initialMembers}
-                                    fMonth={fMonth}
-                                    fDay={fDay}
-                                    gradeConfig={gradeConfig}
-                                    teamCategory={teamCategory}
-                                    baseGraduationAge={baseGraduationAge}
+                            {/* flex-wrapを追加してはみ出し防止 */}
+                            <div className="flex flex-wrap gap-2 flex-1 w-full">
+                                <Input
+                                    placeholder="名前で検索..."
+                                    className="rounded-xl h-10 flex-1 min-w-[120px]"
+                                    value={searchQuery}
+                                    onChange={(e) => setSearchQuery(e.target.value)}
                                 />
-                                <Button onClick={handleCreateMember} className="rounded-xl font-bold h-10 shadow-md whitespace-nowrap">
-                                    <UserPlus size={16} className="mr-2" /> 追加
-                                </Button>
+
+                                {!showArchived && teamCategory === TEAM_CATEGORY.SCHOOL && currentTab !== "staff" && (
+                                    <Select value={filterGrade} onValueChange={setFilterGrade}>
+                                        <SelectTrigger className="w-[100px] rounded-xl h-10 border-slate-200 shrink-0">
+                                            <SelectValue placeholder="学年" />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="all">全学年</SelectItem>
+                                            {gradeConfig.map(g => (
+                                                <SelectItem key={g.offset} value={g.label}>{g.label}</SelectItem>
+                                            ))}
+                                            <SelectItem value="OB/OG">OB/OG</SelectItem>
+                                        </SelectContent>
+                                    </Select>
+                                )}
                             </div>
+                        </div>
+
+                        {/* アクションボタン群: flex-wrapを追加して折り返し許可 */}
+                        <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100 sm:border-0 sm:pt-0">
+                            <InvitationManagerDialog teamId={teamId} invitations={invitations} />
+
+                            <CsvManager
+                                teamId={teamId}
+                                members={initialMembers}
+                                fMonth={fMonth}
+                                fDay={fDay}
+                                gradeConfig={gradeConfig}
+                                teamCategory={teamCategory}
+                                baseGraduationAge={baseGraduationAge}
+                            />
+                            <Button onClick={handleCreateMember} className="rounded-xl font-bold h-10 shadow-md whitespace-nowrap bg-primary hover:bg-primary/90">
+                                <UserPlus size={16} className="mr-2" /> 追加
+                            </Button>
                         </div>
                     </div>
                 </div>
@@ -11812,16 +11860,18 @@ export function GeneralSettings({ team, userRole, staffCandidates }: Props) {
         : "練習\n試合\n合宿\nイベント";
 
     return (
-        <div className="space-y-6">
-            <Card className="border-0 shadow-soft rounded-3xl">
+        <div className="space-y-6 w-full overflow-hidden">
+            <Card className="border-0 shadow-soft rounded-3xl w-full">
                 <form action={handleUpdateConfig}>
                     <input type="hidden" name="teamId" value={team.id} />
                     <input type="hidden" name="logo_url" value={logoUrl} />
 
-                    <CardContent className="space-y-8 pt-6">
+                    <CardContent className="space-y-8 pt-6 px-4 md:px-6">
                         <div className="space-y-4">
                             <Label className="text-base font-bold">チームロゴ</Label>
-                            <ImageUpload currentUrl={logoUrl} onUploadComplete={setLogoUrl} folder="teams" />
+                            <div className="flex justify-center md:justify-start">
+                                <ImageUpload currentUrl={logoUrl} onUploadComplete={setLogoUrl} folder="teams" />
+                            </div>
                         </div>
                         <Separator />
                         <div className="space-y-4">
@@ -11830,12 +11880,11 @@ export function GeneralSettings({ team, userRole, staffCandidates }: Props) {
                                 name="name"
                                 defaultValue={team.name}
                                 required
-                                className={cn("h-12 rounded-xl text-lg font-bold", errors.name && "border-red-300")}
+                                className={cn("h-12 rounded-xl text-lg font-bold w-full", errors.name && "border-red-300")}
                             />
                             <FormError messages={errors.name} />
                         </div>
 
-                        {/* ★修正: 学校カテゴリの場合のみ表示 */}
                         {team.category === TEAM_CATEGORY.SCHOOL && (
                             <>
                                 <Separator />
@@ -11843,18 +11892,20 @@ export function GeneralSettings({ team, userRole, staffCandidates }: Props) {
                                     <div className="flex items-center gap-2 text-primary">
                                         <CalendarClock className="h-5 w-5" /><Label className="text-base font-bold">年度更新の基準日</Label>
                                     </div>
-                                    <div className="flex gap-4">
+                                    {/* flex-wrap でスマホ時に折り返せるようにするが、ここは日付なので横並び維持のほうが自然な場合も多い。
+                                        ただし幅が狭すぎる場合は縦積み */}
+                                    <div className="flex flex-col sm:flex-row gap-4">
                                         <div className="flex-1 space-y-1">
                                             <Label className="text-[10px]">月</Label>
                                             <Select name="fiscal_year_start_month" defaultValue={(team.fiscal_year_start_month || 4).toString()}>
-                                                <SelectTrigger className="rounded-xl h-11"><SelectValue /></SelectTrigger>
+                                                <SelectTrigger className="rounded-xl h-11 w-full"><SelectValue /></SelectTrigger>
                                                 <SelectContent>{Array.from({ length: 12 }, (_, i) => i + 1).map(m => <SelectItem key={m} value={m.toString()}>{m}月</SelectItem>)}</SelectContent>
                                             </Select>
                                         </div>
                                         <div className="flex-1 space-y-1">
                                             <Label className="text-[10px]">日</Label>
                                             <Select name="fiscal_year_start_day" defaultValue={(team.fiscal_year_start_day || 1).toString()}>
-                                                <SelectTrigger className="rounded-xl h-11"><SelectValue /></SelectTrigger>
+                                                <SelectTrigger className="rounded-xl h-11 w-full"><SelectValue /></SelectTrigger>
                                                 <SelectContent>{Array.from({ length: 31 }, (_, i) => i + 1).map(d => <SelectItem key={d} value={d.toString()}>{d}日</SelectItem>)}</SelectContent>
                                             </Select>
                                         </div>
@@ -11865,13 +11916,15 @@ export function GeneralSettings({ team, userRole, staffCandidates }: Props) {
                                     <div className="flex items-center gap-2 text-primary">
                                         <Library className="h-5 w-5" /><Label className="text-base font-bold">学年設定</Label>
                                     </div>
-                                    <GradeConfigEditor
-                                        initialConfig={gradeConfig}
-                                        onChange={setGradeConfig}
-                                        baseAge={baseAge}
-                                        onChangeBaseAge={setBaseAge}
-                                        currentFY={currentFY}
-                                    />
+                                    <div className="overflow-x-hidden">
+                                        <GradeConfigEditor
+                                            initialConfig={gradeConfig}
+                                            onChange={setGradeConfig}
+                                            baseAge={baseAge}
+                                            onChangeBaseAge={setBaseAge}
+                                            currentFY={currentFY}
+                                        />
+                                    </div>
                                     <FormError messages={errors.gradeConfig} />
                                 </div>
                             </>
@@ -11885,25 +11938,24 @@ export function GeneralSettings({ team, userRole, staffCandidates }: Props) {
                             <Textarea
                                 name="event_type_config"
                                 defaultValue={eventTypeConfig}
-                                className={cn("rounded-xl min-h-[120px] font-medium", errors.eventTypeConfig && "border-red-300")}
+                                className={cn("rounded-xl min-h-[120px] font-medium w-full", errors.eventTypeConfig && "border-red-300")}
                             />
                             <FormError messages={errors.eventTypeConfig} />
                         </div>
                     </CardContent>
                     <CardFooter className="justify-end border-t p-4">
-                        <Button type="submit" className="rounded-xl px-8 font-bold">設定を保存</Button>
+                        <Button type="submit" className="w-full sm:w-auto rounded-xl px-8 font-bold h-12">設定を保存</Button>
                     </CardFooter>
                 </form>
             </Card>
 
-            {/* ★修正: 学校カテゴリの場合のみアーカイブ機能を表示 */}
             {team.category === TEAM_CATEGORY.SCHOOL && (
                 <Card className="border-0 shadow-soft rounded-3xl bg-blue-50/30 border-2 border-blue-100">
-                    <CardHeader>
-                        <CardTitle className="text-blue-700 flex items-center gap-2"><GraduationCap className="h-6 w-6" /> 卒業・進級の整理</CardTitle>
-                        <CardDescription>年度設定を過ぎたメンバーをアーカイブします。</CardDescription>
+                    <CardHeader className="px-4 md:px-6">
+                        <CardTitle className="text-blue-700 flex items-center gap-2 text-lg"><GraduationCap className="h-6 w-6" /> 卒業・進級の整理</CardTitle>
+                        <CardDescription className="text-sm">年度設定を過ぎたメンバーをアーカイブします。</CardDescription>
                     </CardHeader>
-                    <CardFooter>
+                    <CardFooter className="px-4 md:px-6 pb-6">
                         <ArchiveMembersDialog teamId={team.id} />
                     </CardFooter>
                 </Card>
@@ -11912,19 +11964,19 @@ export function GeneralSettings({ team, userRole, staffCandidates }: Props) {
             {isOwner && (
                 <>
                     <Card className="border-0 shadow-soft rounded-3xl bg-amber-50/30 border-2 border-amber-100">
-                        <CardHeader><CardTitle className="text-amber-700 flex items-center gap-2"><UserCheck className="h-6 w-6" /> オーナー権限の譲渡</CardTitle></CardHeader>
-                        <CardContent className="space-y-4">
+                        <CardHeader className="px-4 md:px-6"><CardTitle className="text-amber-700 flex items-center gap-2 text-lg"><UserCheck className="h-6 w-6" /> オーナー権限の譲渡</CardTitle></CardHeader>
+                        <CardContent className="space-y-4 px-4 md:px-6">
                             <Select value={selectedNewOwner} onValueChange={setSelectedNewOwner}>
-                                <SelectTrigger className="h-12 rounded-xl bg-white"><SelectValue placeholder="スタッフから選択" /></SelectTrigger>
+                                <SelectTrigger className="h-12 rounded-xl bg-white w-full"><SelectValue placeholder="スタッフから選択" /></SelectTrigger>
                                 <SelectContent>{staffCandidates.map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
                             </Select>
                         </CardContent>
-                        <CardFooter><Button onClick={handleTransfer} disabled={!selectedNewOwner || isTransferring} className="w-full h-12 rounded-xl font-bold bg-amber-600 hover:bg-amber-700 shadow-md">{isTransferring ? <Loader2 className="animate-spin mr-2" /> : <UserCheck className="mr-2" />} 譲渡を実行</Button></CardFooter>
+                        <CardFooter className="px-4 md:px-6 pb-6"><Button onClick={handleTransfer} disabled={!selectedNewOwner || isTransferring} className="w-full h-12 rounded-xl font-bold bg-amber-600 hover:bg-amber-700 shadow-md">{isTransferring ? <Loader2 className="animate-spin mr-2" /> : <UserCheck className="mr-2" />} 譲渡を実行</Button></CardFooter>
                     </Card>
 
                     <Card className="border-red-200 bg-red-50/50 rounded-3xl border-2">
-                        <CardHeader><CardTitle className="text-red-600 flex items-center gap-2"><Trash2 className="h-5 w-5" /> Danger Zone</CardTitle></CardHeader>
-                        <CardFooter><Button variant="destructive" onClick={handleDeleteTeam} disabled={isDeleting} className="w-full rounded-xl font-bold h-12">{isDeleting ? <Loader2 className="animate-spin h-5 w-5" /> : "このチームを完全に削除する"}</Button></CardFooter>
+                        <CardHeader className="px-4 md:px-6"><CardTitle className="text-red-600 flex items-center gap-2 text-lg"><Trash2 className="h-5 w-5" /> Danger Zone</CardTitle></CardHeader>
+                        <CardFooter className="px-4 md:px-6 pb-6"><Button variant="destructive" onClick={handleDeleteTeam} disabled={isDeleting} className="w-full rounded-xl font-bold h-12">{isDeleting ? <Loader2 className="animate-spin h-5 w-5" /> : "このチームを完全に削除する"}</Button></CardFooter>
                     </Card>
                 </>
             )}
@@ -12003,7 +12055,6 @@ export function GradeConfigEditor({ initialConfig, onChange, baseAge, onChangeBa
         const presetData = GRADE_PRESETS[key];
         const newBaseAge = PRESET_BASE_AGES[key];
 
-        // リストが空の場合はシンプルに追加
         if (items.length === 0) {
             onChangeBaseAge(newBaseAge);
             const newItems = presetData.map(p => ({
@@ -12019,30 +12070,20 @@ export function GradeConfigEditor({ initialConfig, onChange, baseAge, onChangeBa
         let currentItems = [...items];
         let offsetShift = 0;
 
-        // ★改良: より年上の学校種を追加する場合、基準年齢を上げて既存のオフセットをずらす
         if (newBaseAge > baseAge) {
-            offsetShift = newBaseAge - baseAge; // 例: 小12 -> 中15 なら +3歳
+            offsetShift = newBaseAge - baseAge;
             onChangeBaseAge(newBaseAge);
-
-            // 既存アイテムのオフセットをシフト（年下になるのでoffsetは増える）
             currentItems = currentItems.map(item => ({
                 ...item,
                 offset: item.offset + offsetShift
             }));
         } else {
-            // 年下の学校種を追加する場合、追加する側のオフセットをずらす
-            offsetShift = baseAge - newBaseAge; // 例: 中15 -> 小12 なら 3歳差
+            offsetShift = baseAge - newBaseAge;
         }
 
-        // 新しいアイテムを追加 (重複チェック)
         const newItemsToAdd = presetData.map(p => {
             if (currentItems.some(i => i.label === p.label)) return null;
-
-            // 追加するアイテムのオフセット計算
-            // 基準年齢が変わった(newBaseAge > baseAge)なら、追加するアイテムはoffset 0基準
-            // 基準年齢が変わらない(baseAge >= newBaseAge)なら、追加するアイテムは (baseAge - newBaseAge) だけ後ろに追加
             const itemOffset = (newBaseAge > baseAge) ? p.offset : (p.offset + offsetShift);
-
             return {
                 id: Math.random().toString(36).substring(7),
                 label: p.label,
@@ -12105,10 +12146,6 @@ export function GradeConfigEditor({ initialConfig, onChange, baseAge, onChangeBa
         updateParent(newItems);
     };
 
-    // 生まれ年度の計算ヘルパー
-    // 卒業年度(GradFY) = 生まれ年度(BirthFY) + 基準年齢(BaseAge)
-    // GradFY = CurrentFY + offset
-    // ∴ BirthFY = CurrentFY + offset - BaseAge
     const getBirthYearLabel = (offset: number) => {
         const birthFY = currentFY + offset - baseAge;
         return `${birthFY}年度生`;
@@ -12117,14 +12154,15 @@ export function GradeConfigEditor({ initialConfig, onChange, baseAge, onChangeBa
     return (
         <div className="space-y-6">
             <div className="space-y-3 bg-slate-50 p-4 rounded-xl border border-slate-100">
-                <div className="flex items-center justify-between">
+                {/* ヘッダー部分を折り返し可能にして見切れを防ぐ */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
                     <Label className="text-xs font-bold text-slate-500">学校種別を追加</Label>
                     <Button
                         type="button"
                         variant="ghost"
                         size="sm"
                         onClick={() => { setItems([]); updateParent([]); }}
-                        className="h-6 text-[10px] text-slate-400 hover:text-red-500 hover:bg-white"
+                        className="h-6 text-[10px] text-slate-400 hover:text-red-500 hover:bg-white flex-shrink-0"
                     >
                         <RefreshCcw className="h-3 w-3 mr-1" /> すべてクリア
                     </Button>
@@ -12151,8 +12189,8 @@ export function GradeConfigEditor({ initialConfig, onChange, baseAge, onChangeBa
                 </p>
             </div>
 
-            {/* 基準年齢設定 */}
-            <div className="flex items-center justify-between px-2">
+            {/* 基準年齢設定: フレックスで折り返してレイアウト崩れ防止 */}
+            <div className="flex flex-wrap items-center justify-between px-2 gap-2">
                 <div className="flex items-center gap-2 text-xs text-slate-600">
                     <Calendar className="h-4 w-4" />
                     <span>最高学年(リスト一番上)の卒業年齢:</span>
@@ -12185,23 +12223,23 @@ export function GradeConfigEditor({ initialConfig, onChange, baseAge, onChangeBa
                                         draggedItemIndex === index && "bg-blue-50 opacity-50"
                                     )}
                                 >
-                                    <div className="cursor-grab active:cursor-grabbing p-2 text-slate-300 hover:text-slate-500 hover:bg-slate-50 rounded-md">
+                                    <div className="cursor-grab active:cursor-grabbing p-2 text-slate-300 hover:text-slate-500 hover:bg-slate-50 rounded-md shrink-0">
                                         <GripVertical className="h-4 w-4" />
                                     </div>
 
-                                    <Badge variant="secondary" className="w-16 justify-center font-mono text-[10px] bg-slate-100 text-slate-500 border border-slate-200">
+                                    <Badge variant="secondary" className="w-16 justify-center font-mono text-[10px] bg-slate-100 text-slate-500 border border-slate-200 shrink-0">
                                         {item.offset === 0 ? "TOP" : `${item.offset > 0 ? '+' : ''}${item.offset}`}
                                     </Badge>
 
                                     <Input
                                         value={item.label}
                                         onChange={(e) => updateLabel(item.id, e.target.value)}
-                                        className="h-9 text-sm border-transparent focus:border-input bg-transparent hover:bg-slate-50 focus:bg-white transition-colors font-bold text-slate-700 flex-1"
+                                        className="h-9 text-sm border-transparent focus:border-input bg-transparent hover:bg-slate-50 focus:bg-white transition-colors font-bold text-slate-700 flex-1 min-w-[80px]"
                                         placeholder="学年名"
                                     />
 
                                     {/* 生まれ年度表示 */}
-                                    <div className="text-[10px] text-slate-400 font-mono w-20 text-right px-1">
+                                    <div className="text-[10px] text-slate-400 font-mono w-20 text-right px-1 shrink-0">
                                         {getBirthYearLabel(item.offset)}
                                     </div>
 
@@ -12228,21 +12266,21 @@ export function GradeConfigEditor({ initialConfig, onChange, baseAge, onChangeBa
                             placeholder="学年名 (例: OB)"
                             value={manualLabel}
                             onChange={e => setManualLabel(e.target.value)}
-                            className="h-9 text-sm bg-white"
+                            className="h-9 text-sm bg-white flex-1 min-w-[100px]"
                         />
                         <Input
                             type="number"
                             placeholder="値"
                             value={manualOffset}
                             onChange={e => setManualOffset(e.target.value)}
-                            className="h-9 w-20 text-sm bg-white"
+                            className="h-9 w-16 text-sm bg-white shrink-0"
                         />
                         <Button
                             type="button"
                             variant="outline"
                             onClick={addManualItem}
                             disabled={!manualLabel}
-                            className="h-9 border-dashed border-slate-300 text-slate-500 hover:text-primary hover:border-primary hover:bg-white font-bold whitespace-nowrap"
+                            className="h-9 border-dashed border-slate-300 text-slate-500 hover:text-primary hover:border-primary hover:bg-white font-bold whitespace-nowrap shrink-0"
                         >
                             <Plus className="h-4 w-4 mr-2" /> 追加
                         </Button>
@@ -12342,132 +12380,139 @@ export function SettingsClient({
     const [activeTab, setActiveTab] = useState("general");
 
     return (
-        <div className="max-w-4xl mx-auto pb-24 text-left">
+        <div className="max-w-4xl mx-auto pb-24 text-left w-full overflow-hidden">
             <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full space-y-6">
 
-                <div className="bg-white p-2 rounded-2xl border shadow-sm sticky top-0 z-10 overflow-x-auto no-scrollbar">
-                    <TabsList className="flex h-12 bg-transparent p-0 w-full min-w-[400px]">
-                        <TabsTrigger value="general" className="flex-1 rounded-xl font-bold data-[state=active]:bg-primary data-[state=active]:text-white gap-2">
-                            <SettingsIcon className="h-4 w-4" /><span className="inline">基本</span>
-                        </TabsTrigger>
-                        <TabsTrigger value="event-tpl" className="flex-1 rounded-xl font-bold data-[state=active]:bg-primary data-[state=active]:text-white gap-2">
-                            <CalendarClock className="h-4 w-4" /><span className="inline">イベント</span>
-                        </TabsTrigger>
-                        <TabsTrigger value="locations" className="flex-1 rounded-xl font-bold data-[state=active]:bg-primary data-[state=active]:text-white gap-2">
-                            <MapPin className="h-4 w-4" /><span className="inline">場所</span>
-                        </TabsTrigger>
-                        <TabsTrigger value="templates" className="flex-1 rounded-xl font-bold data-[state=active]:bg-primary data-[state=active]:text-white gap-2">
-                            <FileText className="h-4 w-4" /><span className="inline">定型文</span>
-                        </TabsTrigger>
-                        <TabsTrigger value="info-tpl" className="flex-1 rounded-xl font-bold data-[state=active]:bg-primary data-[state=active]:text-white gap-2">
-                            <Bell className="h-4 w-4" /><span className="inline">通知</span>
-                        </TabsTrigger>
-                    </TabsList>
+                {/* タブメニューを横スクロール可能にするラッパー */}
+                <div className="bg-white p-1 rounded-xl border shadow-sm sticky top-0 z-10 w-full overflow-hidden">
+                    <div className="overflow-x-auto no-scrollbar w-full">
+                        {/* w-max で中身の幅に合わせて伸長させる */}
+                        <TabsList className="flex h-10 bg-transparent p-0 w-max min-w-full">
+                            {/* flex-1 を削除し、flex-none または指定なしにして自然な幅にする */}
+                            <TabsTrigger value="general" className="rounded-lg text-xs md:text-sm font-bold data-[state=active]:bg-primary data-[state=active]:text-white gap-2 px-4">
+                                <SettingsIcon className="h-3 w-3 md:h-4 md:w-4" /><span className="inline">基本</span>
+                            </TabsTrigger>
+                            <TabsTrigger value="event-tpl" className="rounded-lg text-xs md:text-sm font-bold data-[state=active]:bg-primary data-[state=active]:text-white gap-2 px-4">
+                                <CalendarClock className="h-3 w-3 md:h-4 md:w-4" /><span className="inline">イベント</span>
+                            </TabsTrigger>
+                            <TabsTrigger value="locations" className="rounded-lg text-xs md:text-sm font-bold data-[state=active]:bg-primary data-[state=active]:text-white gap-2 px-4">
+                                <MapPin className="h-3 w-3 md:h-4 md:w-4" /><span className="inline">場所</span>
+                            </TabsTrigger>
+                            <TabsTrigger value="templates" className="rounded-lg text-xs md:text-sm font-bold data-[state=active]:bg-primary data-[state=active]:text-white gap-2 px-4">
+                                <FileText className="h-3 w-3 md:h-4 md:w-4" /><span className="inline">定型文</span>
+                            </TabsTrigger>
+                            <TabsTrigger value="info-tpl" className="rounded-lg text-xs md:text-sm font-bold data-[state=active]:bg-primary data-[state=active]:text-white gap-2 px-4">
+                                <Bell className="h-3 w-3 md:h-4 md:w-4" /><span className="inline">通知</span>
+                            </TabsTrigger>
+                        </TabsList>
+                    </div>
                 </div>
 
-                <TabsContent value="general">
-                    <GeneralSettings team={team} userRole={userRole} staffCandidates={staffCandidates} />
-                </TabsContent>
+                <div className="w-full px-1">
+                    <TabsContent value="general" className="m-0">
+                        <GeneralSettings team={team} userRole={userRole} staffCandidates={staffCandidates} />
+                    </TabsContent>
 
-                <TabsContent value="event-tpl">
-                    <TemplateTab
-                        teamId={team.id}
-                        items={eventTemplates}
-                        icon={CalendarClock}
-                        title="イベント雛形"
-                        itemTitleKey="name"
-                        itemSubtitleKey="title"
-                        onSave={upsertEventTemplate}
-                        onDelete={deleteEventTemplate}
-                        fields={[
-                            { name: "name", label: "管理名 (例: 通常練習)", required: true },
-                            { name: "title", label: "イベント名 (例: 練習)", required: true },
-                            {
-                                name: "target_weekday",
-                                label: "デフォルト曜日（適用時に直近の日付を自動計算）",
-                                type: "select",
-                                placeholder: "指定なし",
-                                options: [
-                                    { label: "指定なし", value: "-1" },
-                                    { label: "月曜日", value: "1" },
-                                    { label: "火曜日", value: "2" },
-                                    { label: "水曜日", value: "3" },
-                                    { label: "木曜日", value: "4" },
-                                    { label: "金曜日", value: "5" },
-                                    { label: "土曜日", value: "6" },
-                                    { label: "日曜日", value: "0" },
-                                ]
-                            },
-                            { name: "start_time", label: "開始時間", type: "time" },
-                            { name: "end_time", label: "終了時間", type: "time" },
-                            {
-                                name: "location",
-                                label: "場所",
-                                assistType: "location",
-                                assistData: locationTemplates.map(l => ({ label: l.name, value: l.name }))
-                            },
-                            {
-                                name: "description",
-                                label: "詳細・持ち物",
-                                type: "textarea",
-                                placeholder: "テンプレート適用時に自動入力されます",
-                                assistType: "description",
-                                assistData: descTemplates.map(d => ({ label: d.title, value: d.content }))
-                            }
-                        ]}
-                    />
-                </TabsContent>
+                    <TabsContent value="event-tpl" className="m-0">
+                        <TemplateTab
+                            teamId={team.id}
+                            items={eventTemplates}
+                            icon={CalendarClock}
+                            title="イベント雛形"
+                            itemTitleKey="name"
+                            itemSubtitleKey="title"
+                            onSave={upsertEventTemplate}
+                            onDelete={deleteEventTemplate}
+                            fields={[
+                                { name: "name", label: "管理名 (例: 通常練習)", required: true },
+                                { name: "title", label: "イベント名 (例: 練習)", required: true },
+                                {
+                                    name: "target_weekday",
+                                    label: "デフォルト曜日",
+                                    type: "select",
+                                    placeholder: "指定なし",
+                                    options: [
+                                        { label: "指定なし", value: "-1" },
+                                        { label: "月曜日", value: "1" },
+                                        { label: "火曜日", value: "2" },
+                                        { label: "水曜日", value: "3" },
+                                        { label: "木曜日", value: "4" },
+                                        { label: "金曜日", value: "5" },
+                                        { label: "土曜日", value: "6" },
+                                        { label: "日曜日", value: "0" },
+                                    ]
+                                },
+                                { name: "start_time", label: "開始時間", type: "time" },
+                                { name: "end_time", label: "終了時間", type: "time" },
+                                {
+                                    name: "location",
+                                    label: "場所",
+                                    assistType: "location",
+                                    assistData: locationTemplates.map(l => ({ label: l.name, value: l.name }))
+                                },
+                                {
+                                    name: "description",
+                                    label: "詳細・持ち物",
+                                    type: "textarea",
+                                    placeholder: "テンプレート適用時に自動入力されます",
+                                    assistType: "description",
+                                    assistData: descTemplates.map(d => ({ label: d.title, value: d.content }))
+                                }
+                            ]}
+                        />
+                    </TabsContent>
 
-                <TabsContent value="locations">
-                    <TemplateTab
-                        teamId={team.id}
-                        items={locationTemplates}
-                        icon={MapPin}
-                        title="場所"
-                        itemTitleKey="name"
-                        itemSubtitleKey="url"
-                        onSave={upsertLocationTemplate}
-                        onDelete={deleteLocationTemplate}
-                        fields={[
-                            { name: "name", label: "場所名", required: true },
-                            { name: "url", label: "地図URL (Google Mapsなど)" }
-                        ]}
-                    />
-                </TabsContent>
+                    <TabsContent value="locations" className="m-0">
+                        <TemplateTab
+                            teamId={team.id}
+                            items={locationTemplates}
+                            icon={MapPin}
+                            title="場所"
+                            itemTitleKey="name"
+                            itemSubtitleKey="url"
+                            onSave={upsertLocationTemplate}
+                            onDelete={deleteLocationTemplate}
+                            fields={[
+                                { name: "name", label: "場所名", required: true },
+                                { name: "url", label: "地図URL (Google Mapsなど)" }
+                            ]}
+                        />
+                    </TabsContent>
 
-                <TabsContent value="templates">
-                    <TemplateTab
-                        teamId={team.id}
-                        items={descTemplates}
-                        icon={FileText}
-                        title="詳細定型文"
-                        itemTitleKey="title"
-                        itemSubtitleKey="content"
-                        onSave={upsertDescriptionTemplate}
-                        onDelete={deleteDescriptionTemplate}
-                        fields={[
-                            { name: "title", label: "タイトル (例: 雨天時対応)", required: true },
-                            { name: "content", label: "内容", type: "textarea", required: true }
-                        ]}
-                    />
-                </TabsContent>
+                    <TabsContent value="templates" className="m-0">
+                        <TemplateTab
+                            teamId={team.id}
+                            items={descTemplates}
+                            icon={FileText}
+                            title="詳細定型文"
+                            itemTitleKey="title"
+                            itemSubtitleKey="content"
+                            onSave={upsertDescriptionTemplate}
+                            onDelete={deleteDescriptionTemplate}
+                            fields={[
+                                { name: "title", label: "タイトル (例: 雨天時対応)", required: true },
+                                { name: "content", label: "内容", type: "textarea", required: true }
+                            ]}
+                        />
+                    </TabsContent>
 
-                <TabsContent value="info-tpl">
-                    <TemplateTab
-                        teamId={team.id}
-                        items={announcementTemplates}
-                        icon={Bell}
-                        title="お知らせ雛形"
-                        itemTitleKey="title"
-                        itemSubtitleKey="content"
-                        onSave={upsertAnnouncementTemplate}
-                        onDelete={deleteAnnouncementTemplate}
-                        fields={[
-                            { name: "title", label: "タイトル", required: true },
-                            { name: "content", label: "本文", type: "textarea", required: true }
-                        ]}
-                    />
-                </TabsContent>
+                    <TabsContent value="info-tpl" className="m-0">
+                        <TemplateTab
+                            teamId={team.id}
+                            items={announcementTemplates}
+                            icon={Bell}
+                            title="お知らせ雛形"
+                            itemTitleKey="title"
+                            itemSubtitleKey="content"
+                            onSave={upsertAnnouncementTemplate}
+                            onDelete={deleteAnnouncementTemplate}
+                            fields={[
+                                { name: "title", label: "タイトル", required: true },
+                                { name: "content", label: "本文", type: "textarea", required: true }
+                            ]}
+                        />
+                    </TabsContent>
+                </div>
             </Tabs>
         </div>
     );
@@ -12478,7 +12523,7 @@ export function SettingsClient({
 
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -12487,7 +12532,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Plus, Trash2, LucideIcon, MapPin } from "lucide-react";
+import { Plus, Trash2, LucideIcon, MapPin, Edit2 } from "lucide-react";
 import { toast } from "sonner";
 import { FormError } from "@/components/ui/form-error";
 import { cn } from "@/lib/utils";
@@ -12495,17 +12540,18 @@ import { AnyTemplate } from "@/types/app";
 import { useMediaQuery } from "@/hooks/use-media-query";
 
 type TemplateItemProps = {
-    id: string;
+    item: AnyTemplate;
     title: string;
     subtitle?: string | null;
     icon: LucideIcon;
+    onEdit: (item: AnyTemplate) => void;
     onDelete: (id: string) => Promise<any>;
 };
 
-function TemplateItem({ id, title, subtitle, icon: Icon, onDelete }: TemplateItemProps) {
+function TemplateItem({ item, title, subtitle, icon: Icon, onEdit, onDelete }: TemplateItemProps) {
     const handleDelete = async () => {
         if (!confirm("削除しますか？")) return;
-        const res = await onDelete(id);
+        const res = await onDelete(item.id);
         if (res?.error) toast.error(res.error);
         else {
             toast.success("削除しました");
@@ -12513,8 +12559,8 @@ function TemplateItem({ id, title, subtitle, icon: Icon, onDelete }: TemplateIte
     };
 
     return (
-        <div className="bg-white p-4 rounded-xl border shadow-sm flex items-center justify-between gap-3 mb-3 text-left">
-            <div className="flex items-center gap-3 overflow-hidden">
+        <div className="bg-white p-3 md:p-4 rounded-xl border shadow-sm flex items-center justify-between gap-3 mb-3 text-left transition-colors hover:border-primary/30">
+            <div className="flex items-center gap-3 overflow-hidden flex-1 cursor-pointer" onClick={() => onEdit(item)}>
                 <div className="p-2.5 bg-primary/10 rounded-lg text-primary flex-shrink-0">
                     <Icon className="h-5 w-5" />
                 </div>
@@ -12523,9 +12569,14 @@ function TemplateItem({ id, title, subtitle, icon: Icon, onDelete }: TemplateIte
                     {subtitle && <p className="text-xs text-slate-500 truncate">{subtitle}</p>}
                 </div>
             </div>
-            <Button variant="ghost" size="icon" onClick={handleDelete} className="text-slate-400 hover:text-red-500 rounded-full flex-shrink-0">
-                <Trash2 className="h-4 w-4" />
-            </Button>
+            <div className="flex items-center gap-1">
+                <Button variant="ghost" size="icon" onClick={() => onEdit(item)} className="text-slate-400 hover:text-primary rounded-full flex-shrink-0 h-8 w-8">
+                    <Edit2 className="h-4 w-4" />
+                </Button>
+                <Button variant="ghost" size="icon" onClick={handleDelete} className="text-slate-400 hover:text-red-500 rounded-full flex-shrink-0 h-8 w-8">
+                    <Trash2 className="h-4 w-4" />
+                </Button>
+            </div>
         </div>
     );
 }
@@ -12561,17 +12612,41 @@ export function TemplateTab({
     const router = useRouter();
     const [errors, setErrors] = useState<Record<string, string[]>>({});
     const [isOpen, setIsOpen] = useState(false);
+    const [editingItem, setEditingItem] = useState<AnyTemplate | null>(null);
     const isDesktop = useMediaQuery("(min-width: 768px)");
 
-    // フォームの状態管理 (入力補完のため)
+    // フォームの状態管理
     const [formValues, setFormValues] = useState<Record<string, string>>({});
 
-    const handleOpenChange = (open: boolean) => {
-        setIsOpen(open);
-        if (open) {
-            setFormValues({}); // リセット
+    // ダイアログが開閉されたときや、編集対象が変わったときの初期化処理
+    useEffect(() => {
+        if (isOpen) {
+            if (editingItem) {
+                // 編集モード：既存の値をセット
+                const initialValues: Record<string, string> = {};
+                fields.forEach(field => {
+                    const val = (editingItem as any)[field.name];
+                    if (val !== undefined && val !== null) {
+                        initialValues[field.name] = String(val);
+                    }
+                });
+                setFormValues(initialValues);
+            } else {
+                // 新規モード：リセット
+                setFormValues({});
+            }
             setErrors({});
         }
+    }, [isOpen, editingItem, fields]);
+
+    const handleOpenCreate = () => {
+        setEditingItem(null);
+        setIsOpen(true);
+    };
+
+    const handleOpenEdit = (item: AnyTemplate) => {
+        setEditingItem(item);
+        setIsOpen(true);
     };
 
     const handleInputChange = (name: string, value: string) => {
@@ -12580,10 +12655,8 @@ export function TemplateTab({
 
     const handleAssist = (fieldName: string, value: string, type: "location" | "description") => {
         if (type === "location") {
-            // 場所は上書き
             setFormValues(prev => ({ ...prev, [fieldName]: value }));
         } else if (type === "description") {
-            // 定型文は追記
             setFormValues(prev => ({
                 ...prev,
                 [fieldName]: prev[fieldName] ? `${prev[fieldName]}\n${value}` : value
@@ -12593,10 +12666,15 @@ export function TemplateTab({
 
     const handleSave = async (formData: FormData) => {
         setErrors({});
-        // stateの値をFormDataに反映 (手動入力以外の補完分などを確実にするため)
+        // stateの値をFormDataに反映
         Object.entries(formValues).forEach(([key, val]) => {
             formData.set(key, val);
         });
+
+        // 編集モードの場合はIDを含める（これによりサーバー側でUPDATEになる）
+        if (editingItem) {
+            formData.set("id", editingItem.id);
+        }
 
         const res = await onSave(formData);
 
@@ -12604,17 +12682,16 @@ export function TemplateTab({
             if (res.fieldErrors) setErrors(res.fieldErrors);
             if (res.error) toast.error(res.error);
         } else {
-            toast.success("保存しました");
+            toast.success(editingItem ? "更新しました" : "作成しました");
             setIsOpen(false);
             router.refresh();
         }
     };
 
-    // ★修正: コンポーネント内コンポーネント定義をやめ、変数としてJSXを定義する
-    // これにより再レンダリング時のフォーカス外れを防ぎます
     const formElement = (
         <form action={handleSave} className="space-y-4 py-4">
             <input type="hidden" name="teamId" value={teamId} />
+            {editingItem && <input type="hidden" name="id" value={editingItem.id} />}
 
             {fields.map((field) => (
                 <div key={field.name} className="grid gap-2">
@@ -12706,7 +12783,7 @@ export function TemplateTab({
             ))}
 
             <Button type="submit" className="w-full h-12 rounded-xl font-bold mt-4 shadow-md">
-                保存する
+                {editingItem ? "更新する" : "保存する"}
             </Button>
         </form>
     );
@@ -12714,32 +12791,30 @@ export function TemplateTab({
     return (
         <div className="space-y-4">
             {isDesktop ? (
-                <Dialog open={isOpen} onOpenChange={handleOpenChange}>
+                <Dialog open={isOpen} onOpenChange={setIsOpen}>
                     <DialogTrigger asChild>
-                        <Button className="w-full h-14 rounded-2xl bg-primary font-bold shadow-soft">
+                        <Button onClick={handleOpenCreate} className="w-full h-14 rounded-2xl bg-primary font-bold shadow-soft">
                             <Plus className="mr-2 h-5 w-5" /> {title}を追加
                         </Button>
                     </DialogTrigger>
                     <DialogContent className="sm:max-w-[500px]">
                         <DialogHeader>
-                            <DialogTitle>{title}の作成</DialogTitle>
+                            <DialogTitle>{title}の{editingItem ? "編集" : "作成"}</DialogTitle>
                         </DialogHeader>
-                        {/* 変数として展開 */}
                         {formElement}
                     </DialogContent>
                 </Dialog>
             ) : (
-                <Sheet open={isOpen} onOpenChange={handleOpenChange}>
+                <Sheet open={isOpen} onOpenChange={setIsOpen}>
                     <SheetTrigger asChild>
-                        <Button className="w-full h-14 rounded-2xl bg-primary font-bold shadow-soft">
+                        <Button onClick={handleOpenCreate} className="w-full h-14 rounded-2xl bg-primary font-bold shadow-soft">
                             <Plus className="mr-2 h-5 w-5" /> {title}を追加
                         </Button>
                     </SheetTrigger>
-                    <SheetContent side="bottom" className="h-[80vh] rounded-t-3xl p-6 overflow-y-auto text-left">
+                    <SheetContent side="bottom" className="h-[85vh] rounded-t-3xl p-6 overflow-y-auto text-left">
                         <SheetHeader className="mb-2 text-left">
-                            <SheetTitle>{title}の作成</SheetTitle>
+                            <SheetTitle>{title}の{editingItem ? "編集" : "作成"}</SheetTitle>
                         </SheetHeader>
-                        {/* 変数として展開 */}
                         {formElement}
                     </SheetContent>
                 </Sheet>
@@ -12755,10 +12830,11 @@ export function TemplateTab({
                         return (
                             <TemplateItem
                                 key={item.id}
-                                id={item.id}
+                                item={item}
                                 title={titleVal}
                                 subtitle={subtitleVal}
                                 icon={icon}
+                                onEdit={handleOpenEdit}
                                 onDelete={async (id) => {
                                     await onDelete(id);
                                     router.refresh();
@@ -13444,7 +13520,6 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
         manageableTeamIds.length > 0 ? supabase.from("location_templates").select("*").in("team_id", manageableTeamIds) : Promise.resolve({ data: [] }),
         manageableTeamIds.length > 0 ? supabase.from("description_templates").select("*").in("team_id", manageableTeamIds) : Promise.resolve({ data: [] }),
         manageableTeamIds.length > 0 ? supabase.from("announcement_templates").select("*").in("team_id", manageableTeamIds) : Promise.resolve({ data: [] }),
-        // ★追加: 管理対象チームのグループを取得
         manageableTeamIds.length > 0 ? supabase.from("groups").select("*").in("team_id", manageableTeamIds).order("name") : Promise.resolve({ data: [] }),
     ]);
 
@@ -13464,7 +13539,7 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
 
     const globalData: GlobalData = {
         teams: myTeams,
-        groups: groupsRes.data || [], // ★追加
+        groups: groupsRes.data || [],
         eventTemplates: etRes.data || [],
         locationTemplates: ltRes.data || [],
         descTemplates: dtRes.data || [],
@@ -13481,7 +13556,8 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
     };
 
     return (
-        <div className="flex min-h-screen w-full bg-[#F8F9FA]">
+        // ★修正: overflow-x-hidden をルートに追加して横スクロールを完全に防止
+        <div className="flex min-h-screen w-full bg-[#F8F9FA] overflow-x-hidden">
             <aside className="hidden md:block w-80 border-r bg-white fixed inset-y-0 z-30 shadow-sm">
                 <SidebarContent
                     email={user.email || ""}
@@ -13492,7 +13568,8 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
                 />
             </aside>
 
-            <div className="flex-1 flex flex-col md:pl-80 mb-16 md:mb-0">
+            {/* ★修正: w-full と overflow-x-hidden をここにも追加して、メインコンテンツのはみ出しを確実に防ぐ */}
+            <div className="flex-1 flex flex-col md:pl-80 mb-16 md:mb-0 w-full max-w-full overflow-x-hidden">
                 <MobileHeader
                     email={user.email || ""}
                     permissions={permissions}
@@ -13517,7 +13594,7 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
             {manageableTeamIds.length > 0 && (
                 <MobileCreateFab
                     teams={globalData.teams.filter((t) => manageableTeamIds.includes(t.id))}
-                    groups={globalData.groups} // ★追加
+                    groups={globalData.groups}
                     eventTemplates={globalData.eventTemplates}
                     locationTemplates={globalData.locationTemplates}
                     descTemplates={globalData.descTemplates}
@@ -15587,8 +15664,11 @@ export function MobileNav({ email, permissions, unreadCount, teams, globalData }
     const isActive = (path: string) => pathname === path;
 
     return (
-        <div className="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 z-50 h-16 pb-safe">
-            <div className="grid grid-cols-4 h-full">
+        <div
+            className="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 z-50"
+            style={{ paddingBottom: 'env(safe-area-inset-bottom)', height: 'calc(4rem + env(safe-area-inset-bottom))' }}
+        >
+            <div className="grid grid-cols-4 h-16">
                 <Link
                     href="/"
                     className={cn(
@@ -16142,26 +16222,28 @@ export function TeamNav({ teamId, role }: Props) {
         },
         {
             href: `/teams/${teamId}/members`,
-            label: "メンバー管理",
+            label: "メンバー",
             icon: Users,
-            show: hasRole(role, 'admin') // 管理者以上
+            show: hasRole(role, 'admin')
         },
         {
             href: `/teams/${teamId}/stats`,
-            label: "データ分析",
+            label: "分析",
             icon: BarChart3,
-            show: hasRole(role, 'manager') // 運営以上
+            show: hasRole(role, 'manager')
         },
         {
             href: `/teams/${teamId}/settings`,
-            label: "チーム設定",
+            label: "設定",
             icon: Settings,
-            show: hasRole(role, 'admin') // 管理者以上
+            show: hasRole(role, 'admin')
         },
     ];
 
     return (
+        // ★修正: ネガティブマージンを削除し、w-fullで自然に配置
         <div className="w-full border-t border-slate-100 bg-slate-50/50">
+            {/* ★修正: コンテンツの開始位置を合わせるために px-4 を追加 */}
             <nav className="flex items-center gap-1 overflow-x-auto no-scrollbar w-full px-4 md:px-8">
                 {links.filter(l => l.show).map((link) => {
                     const Icon = link.icon;
@@ -16172,7 +16254,7 @@ export function TeamNav({ teamId, role }: Props) {
                             key={link.href}
                             href={link.href}
                             className={cn(
-                                "flex items-center gap-2 px-4 py-4 text-sm font-bold border-b-2 transition-all whitespace-nowrap flex-shrink-0",
+                                "flex items-center gap-2 px-3 py-3 md:px-4 md:py-4 text-xs md:text-sm font-bold border-b-2 transition-all whitespace-nowrap flex-shrink-0",
                                 isActive
                                     ? "border-primary text-primary bg-white"
                                     : "border-transparent text-slate-400 hover:text-slate-600 hover:bg-white/50"
@@ -16186,7 +16268,7 @@ export function TeamNav({ teamId, role }: Props) {
             </nav>
         </div>
     );
-}
+} 
 
 
 --- START OF FILE src\components\theme-provider.tsx ---

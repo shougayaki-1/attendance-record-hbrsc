@@ -27,6 +27,7 @@ type Group = Database['public']['Tables']['groups']['Row'];
 
 type Props = {
     teamId: string;
+    teamName: string; // ★追加
     initialGroups: Group[];
     initialMembers: UnifiedMember[];
     gradeConfig: GradeConfig[];
@@ -39,6 +40,7 @@ type Props = {
 
 export function MembersGroupsClient({
     teamId,
+    teamName, // ★追加
     initialGroups,
     initialMembers,
     gradeConfig,
@@ -276,6 +278,7 @@ export function MembersGroupsClient({
                     <MemberList
                         members={filteredMembers}
                         groups={initialGroups}
+                        teamName={teamName} // ★追加: チーム名を渡す
                         teamCategory={teamCategory}
                         gradeConfig={gradeConfig}
                         fMonth={fMonth}

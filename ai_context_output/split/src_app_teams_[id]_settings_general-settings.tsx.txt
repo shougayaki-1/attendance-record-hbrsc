@@ -81,16 +81,18 @@ export function GeneralSettings({ team, userRole, staffCandidates }: Props) {
         : "練習\n試合\n合宿\nイベント";
 
     return (
-        <div className="space-y-6">
-            <Card className="border-0 shadow-soft rounded-3xl">
+        <div className="space-y-6 w-full overflow-hidden">
+            <Card className="border-0 shadow-soft rounded-3xl w-full">
                 <form action={handleUpdateConfig}>
                     <input type="hidden" name="teamId" value={team.id} />
                     <input type="hidden" name="logo_url" value={logoUrl} />
 
-                    <CardContent className="space-y-8 pt-6">
+                    <CardContent className="space-y-8 pt-6 px-4 md:px-6">
                         <div className="space-y-4">
                             <Label className="text-base font-bold">チームロゴ</Label>
-                            <ImageUpload currentUrl={logoUrl} onUploadComplete={setLogoUrl} folder="teams" />
+                            <div className="flex justify-center md:justify-start">
+                                <ImageUpload currentUrl={logoUrl} onUploadComplete={setLogoUrl} folder="teams" />
+                            </div>
                         </div>
                         <Separator />
                         <div className="space-y-4">
@@ -99,12 +101,11 @@ export function GeneralSettings({ team, userRole, staffCandidates }: Props) {
                                 name="name"
                                 defaultValue={team.name}
                                 required
-                                className={cn("h-12 rounded-xl text-lg font-bold", errors.name && "border-red-300")}
+                                className={cn("h-12 rounded-xl text-lg font-bold w-full", errors.name && "border-red-300")}
                             />
                             <FormError messages={errors.name} />
                         </div>
 
-                        {/* ★修正: 学校カテゴリの場合のみ表示 */}
                         {team.category === TEAM_CATEGORY.SCHOOL && (
                             <>
                                 <Separator />
@@ -112,18 +113,20 @@ export function GeneralSettings({ team, userRole, staffCandidates }: Props) {
                                     <div className="flex items-center gap-2 text-primary">
                                         <CalendarClock className="h-5 w-5" /><Label className="text-base font-bold">年度更新の基準日</Label>
                                     </div>
-                                    <div className="flex gap-4">
+                                    {/* flex-wrap でスマホ時に折り返せるようにするが、ここは日付なので横並び維持のほうが自然な場合も多い。
+                                        ただし幅が狭すぎる場合は縦積み */}
+                                    <div className="flex flex-col sm:flex-row gap-4">
                                         <div className="flex-1 space-y-1">
                                             <Label className="text-[10px]">月</Label>
                                             <Select name="fiscal_year_start_month" defaultValue={(team.fiscal_year_start_month || 4).toString()}>
-                                                <SelectTrigger className="rounded-xl h-11"><SelectValue /></SelectTrigger>
+                                                <SelectTrigger className="rounded-xl h-11 w-full"><SelectValue /></SelectTrigger>
                                                 <SelectContent>{Array.from({ length: 12 }, (_, i) => i + 1).map(m => <SelectItem key={m} value={m.toString()}>{m}月</SelectItem>)}</SelectContent>
                                             </Select>
                                         </div>
                                         <div className="flex-1 space-y-1">
                                             <Label className="text-[10px]">日</Label>
                                             <Select name="fiscal_year_start_day" defaultValue={(team.fiscal_year_start_day || 1).toString()}>
-                                                <SelectTrigger className="rounded-xl h-11"><SelectValue /></SelectTrigger>
+                                                <SelectTrigger className="rounded-xl h-11 w-full"><SelectValue /></SelectTrigger>
                                                 <SelectContent>{Array.from({ length: 31 }, (_, i) => i + 1).map(d => <SelectItem key={d} value={d.toString()}>{d}日</SelectItem>)}</SelectContent>
                                             </Select>
                                         </div>
@@ -134,13 +137,15 @@ export function GeneralSettings({ team, userRole, staffCandidates }: Props) {
                                     <div className="flex items-center gap-2 text-primary">
                                         <Library className="h-5 w-5" /><Label className="text-base font-bold">学年設定</Label>
                                     </div>
-                                    <GradeConfigEditor
-                                        initialConfig={gradeConfig}
-                                        onChange={setGradeConfig}
-                                        baseAge={baseAge}
-                                        onChangeBaseAge={setBaseAge}
-                                        currentFY={currentFY}
-                                    />
+                                    <div className="overflow-x-hidden">
+                                        <GradeConfigEditor
+                                            initialConfig={gradeConfig}
+                                            onChange={setGradeConfig}
+                                            baseAge={baseAge}
+                                            onChangeBaseAge={setBaseAge}
+                                            currentFY={currentFY}
+                                        />
+                                    </div>
                                     <FormError messages={errors.gradeConfig} />
                                 </div>
                             </>
@@ -154,25 +159,24 @@ export function GeneralSettings({ team, userRole, staffCandidates }: Props) {
                             <Textarea
                                 name="event_type_config"
                                 defaultValue={eventTypeConfig}
-                                className={cn("rounded-xl min-h-[120px] font-medium", errors.eventTypeConfig && "border-red-300")}
+                                className={cn("rounded-xl min-h-[120px] font-medium w-full", errors.eventTypeConfig && "border-red-300")}
                             />
                             <FormError messages={errors.eventTypeConfig} />
                         </div>
                     </CardContent>
                     <CardFooter className="justify-end border-t p-4">
-                        <Button type="submit" className="rounded-xl px-8 font-bold">設定を保存</Button>
+                        <Button type="submit" className="w-full sm:w-auto rounded-xl px-8 font-bold h-12">設定を保存</Button>
                     </CardFooter>
                 </form>
             </Card>
 
-            {/* ★修正: 学校カテゴリの場合のみアーカイブ機能を表示 */}
             {team.category === TEAM_CATEGORY.SCHOOL && (
                 <Card className="border-0 shadow-soft rounded-3xl bg-blue-50/30 border-2 border-blue-100">
-                    <CardHeader>
-                        <CardTitle className="text-blue-700 flex items-center gap-2"><GraduationCap className="h-6 w-6" /> 卒業・進級の整理</CardTitle>
-                        <CardDescription>年度設定を過ぎたメンバーをアーカイブします。</CardDescription>
+                    <CardHeader className="px-4 md:px-6">
+                        <CardTitle className="text-blue-700 flex items-center gap-2 text-lg"><GraduationCap className="h-6 w-6" /> 卒業・進級の整理</CardTitle>
+                        <CardDescription className="text-sm">年度設定を過ぎたメンバーをアーカイブします。</CardDescription>
                     </CardHeader>
-                    <CardFooter>
+                    <CardFooter className="px-4 md:px-6 pb-6">
                         <ArchiveMembersDialog teamId={team.id} />
                     </CardFooter>
                 </Card>
@@ -181,19 +185,19 @@ export function GeneralSettings({ team, userRole, staffCandidates }: Props) {
             {isOwner && (
                 <>
                     <Card className="border-0 shadow-soft rounded-3xl bg-amber-50/30 border-2 border-amber-100">
-                        <CardHeader><CardTitle className="text-amber-700 flex items-center gap-2"><UserCheck className="h-6 w-6" /> オーナー権限の譲渡</CardTitle></CardHeader>
-                        <CardContent className="space-y-4">
+                        <CardHeader className="px-4 md:px-6"><CardTitle className="text-amber-700 flex items-center gap-2 text-lg"><UserCheck className="h-6 w-6" /> オーナー権限の譲渡</CardTitle></CardHeader>
+                        <CardContent className="space-y-4 px-4 md:px-6">
                             <Select value={selectedNewOwner} onValueChange={setSelectedNewOwner}>
-                                <SelectTrigger className="h-12 rounded-xl bg-white"><SelectValue placeholder="スタッフから選択" /></SelectTrigger>
+                                <SelectTrigger className="h-12 rounded-xl bg-white w-full"><SelectValue placeholder="スタッフから選択" /></SelectTrigger>
                                 <SelectContent>{staffCandidates.map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
                             </Select>
                         </CardContent>
-                        <CardFooter><Button onClick={handleTransfer} disabled={!selectedNewOwner || isTransferring} className="w-full h-12 rounded-xl font-bold bg-amber-600 hover:bg-amber-700 shadow-md">{isTransferring ? <Loader2 className="animate-spin mr-2" /> : <UserCheck className="mr-2" />} 譲渡を実行</Button></CardFooter>
+                        <CardFooter className="px-4 md:px-6 pb-6"><Button onClick={handleTransfer} disabled={!selectedNewOwner || isTransferring} className="w-full h-12 rounded-xl font-bold bg-amber-600 hover:bg-amber-700 shadow-md">{isTransferring ? <Loader2 className="animate-spin mr-2" /> : <UserCheck className="mr-2" />} 譲渡を実行</Button></CardFooter>
                     </Card>
 
                     <Card className="border-red-200 bg-red-50/50 rounded-3xl border-2">
-                        <CardHeader><CardTitle className="text-red-600 flex items-center gap-2"><Trash2 className="h-5 w-5" /> Danger Zone</CardTitle></CardHeader>
-                        <CardFooter><Button variant="destructive" onClick={handleDeleteTeam} disabled={isDeleting} className="w-full rounded-xl font-bold h-12">{isDeleting ? <Loader2 className="animate-spin h-5 w-5" /> : "このチームを完全に削除する"}</Button></CardFooter>
+                        <CardHeader className="px-4 md:px-6"><CardTitle className="text-red-600 flex items-center gap-2 text-lg"><Trash2 className="h-5 w-5" /> Danger Zone</CardTitle></CardHeader>
+                        <CardFooter className="px-4 md:px-6 pb-6"><Button variant="destructive" onClick={handleDeleteTeam} disabled={isDeleting} className="w-full rounded-xl font-bold h-12">{isDeleting ? <Loader2 className="animate-spin h-5 w-5" /> : "このチームを完全に削除する"}</Button></CardFooter>
                     </Card>
                 </>
             )}

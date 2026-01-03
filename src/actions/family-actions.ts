@@ -16,9 +16,10 @@ export type ActionResponse = {
     message?: string;
 };
 
-// ★修正: コードのみにする
+// ★修正: 誕生月(birthMonth)を追加
 const claimSchema = z.object({
     code: z.string().length(6, "コードは6桁です").regex(/^[A-Za-z0-9]+$/),
+    birthMonth: z.coerce.number().min(1, "誕生月を選択してください").max(12),
 });
 
 const familyNameSchema = z.object({
@@ -76,12 +77,13 @@ export async function claimMemberAction(formData: FormData): Promise<ActionRespo
 
     const rawData = {
         code: (formData.get("code") as string)?.trim().toUpperCase(),
+        birthMonth: formData.get("birthMonth"),
     };
 
     const validated = claimSchema.safeParse(rawData);
     if (!validated.success) {
         return {
-            error: "コードは6桁の英数字です",
+            error: "入力内容を確認してください",
             fieldErrors: validated.error.flatten().fieldErrors
         };
     }
@@ -89,16 +91,20 @@ export async function claimMemberAction(formData: FormData): Promise<ActionRespo
     try {
         await ensureFamilyExists(supabase, user.id);
 
-        // ★修正: 引数をコードのみにする
+        // ★修正: RPCにbirth_monthも渡す
         const { error } = await supabase.rpc("claim_member", {
             p_claim_code: validated.data.code,
+            p_birth_month: validated.data.birthMonth,
         });
 
         if (error) {
             console.error("RPC Error:", error);
             // エラーメッセージを親切にする
-            if (error.message.includes("無効")) {
-                return { error: "コードが見つからないか、既に連携済みです" };
+            if (error.message.includes("無効") || error.message.includes("間違って")) {
+                return { error: "コードまたは誕生月が正しくないか、既に連携済みです" };
+            }
+            if (error.message.includes("上限")) {
+                return { error: "試行回数が多すぎます。しばらく時間を置いてからお試しください。" };
             }
             return { error: error.message };
         }
@@ -111,6 +117,7 @@ export async function claimMemberAction(formData: FormData): Promise<ActionRespo
         return { error: "予期せぬエラーが発生しました" };
     }
 }
+
 
 // 型ガード
 type AttendanceStatus = Database['public']['Enums']['attendance_status'];

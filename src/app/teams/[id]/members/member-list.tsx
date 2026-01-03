@@ -12,12 +12,14 @@ import { MemberDetailModal } from "@/components/member-detail-modal";
 import { Database } from "@/types/supabase";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { MemberClaimSheetButton } from "@/components/member-claim-sheet-button";
 
 type Group = Database['public']['Tables']['groups']['Row'];
 
 type Props = {
     members: UnifiedMember[];
     groups: Group[];
+    teamName: string; // ★追加
     teamCategory: string;
     gradeConfig: GradeConfig[];
     fMonth: number;
@@ -28,6 +30,7 @@ type Props = {
 export function MemberList({
     members,
     groups,
+    teamName, // ★追加
     teamCategory,
     gradeConfig,
     fMonth,
@@ -56,7 +59,7 @@ export function MemberList({
                         <TableHead className="w-[80px]">学年</TableHead>
                         <TableHead className="w-[200px]">グループ</TableHead>
                         <TableHead className="w-[120px]">連携状態</TableHead>
-                        <TableHead className="w-[60px]"></TableHead>
+                        <TableHead className="w-[100px]"></TableHead>
                     </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -101,7 +104,6 @@ export function MemberList({
                             <TableCell>
                                 {teamCategory === TEAM_CATEGORY.SCHOOL ? (
                                     <span className="text-xs font-bold text-slate-600">
-                                        {/* ★修正: 権限がgeneral以外(スタッフ)なら「スタッフ」と表示 */}
                                         {m.role && m.role !== 'general'
                                             ? "スタッフ"
                                             : getGradeLabel(m.graduation_year, gradeConfig, fMonth, fDay)
@@ -143,17 +145,29 @@ export function MemberList({
                             </TableCell>
 
                             <TableCell>
-                                <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    className="h-8 w-8 text-slate-300 hover:text-primary hover:bg-slate-100"
-                                    onClick={(e) => {
-                                        e.stopPropagation();
-                                        onEditMember(m);
-                                    }}
-                                >
-                                    <Edit2 size={14} />
-                                </Button>
+                                <div className="flex items-center gap-1">
+                                    {/* ★修正: チーム名をPropsから使用 */}
+                                    {!m.family_id && !m.is_owner && m.claim_code && (
+                                        <MemberClaimSheetButton
+                                            teamName={teamName}
+                                            memberName={m.name}
+                                            claimCode={m.claim_code}
+                                            birthMonth={m.birth_month}
+                                        />
+                                    )}
+
+                                    <Button
+                                        variant="ghost"
+                                        size="icon"
+                                        className="h-8 w-8 text-slate-300 hover:text-primary hover:bg-slate-100"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            onEditMember(m);
+                                        }}
+                                    >
+                                        <Edit2 size={14} />
+                                    </Button>
+                                </div>
                             </TableCell>
                         </TableRow>
                     ))}

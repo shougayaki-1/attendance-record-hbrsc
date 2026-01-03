@@ -5,7 +5,7 @@ import { Role, hasRole } from "@/lib/permissions";
 import { redirect } from "next/navigation";
 import { UnifiedMember } from "@/types/app";
 import { Database } from "@/types/supabase";
-import { getTeamInvitations } from "@/actions/member-invite-actions"; // 追加
+import { getTeamInvitations } from "@/actions/member-invite-actions";
 
 type Group = Database['public']['Tables']['groups']['Row'];
 
@@ -34,7 +34,7 @@ export default async function MembersPage({ params }: { params: Promise<{ id: st
     const [groupsRes, membersRaw, invitations] = await Promise.all([
         supabase.from("groups").select("*").eq("team_id", teamId).order("name"),
         supabase.from("members").select("*, group_members(group_id)").eq("team_id", teamId).order("graduation_year", { ascending: true }).order("name"),
-        getTeamInvitations(teamId) // 追加: 招待リスト取得
+        getTeamInvitations(teamId)
     ]);
 
     const allGroups: Group[] = groupsRes.data || [];
@@ -83,6 +83,7 @@ export default async function MembersPage({ params }: { params: Promise<{ id: st
     return (
         <MembersGroupsClient
             teamId={teamId}
+            teamName={team.name} // ★追加: チーム名を渡す
             initialGroups={allGroups}
             initialMembers={unifiedMembers}
             gradeConfig={gradeConfig}
@@ -90,7 +91,7 @@ export default async function MembersPage({ params }: { params: Promise<{ id: st
             fMonth={team?.fiscal_year_start_month || 4}
             fDay={team?.fiscal_year_start_day || 1}
             baseGraduationAge={team.base_graduation_age ?? 12}
-            invitations={invitations} // 追加
+            invitations={invitations}
         />
     );
 }

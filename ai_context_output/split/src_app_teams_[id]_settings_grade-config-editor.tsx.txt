@@ -66,7 +66,6 @@ export function GradeConfigEditor({ initialConfig, onChange, baseAge, onChangeBa
         const presetData = GRADE_PRESETS[key];
         const newBaseAge = PRESET_BASE_AGES[key];
 
-        // リストが空の場合はシンプルに追加
         if (items.length === 0) {
             onChangeBaseAge(newBaseAge);
             const newItems = presetData.map(p => ({
@@ -82,30 +81,20 @@ export function GradeConfigEditor({ initialConfig, onChange, baseAge, onChangeBa
         let currentItems = [...items];
         let offsetShift = 0;
 
-        // ★改良: より年上の学校種を追加する場合、基準年齢を上げて既存のオフセットをずらす
         if (newBaseAge > baseAge) {
-            offsetShift = newBaseAge - baseAge; // 例: 小12 -> 中15 なら +3歳
+            offsetShift = newBaseAge - baseAge;
             onChangeBaseAge(newBaseAge);
-
-            // 既存アイテムのオフセットをシフト（年下になるのでoffsetは増える）
             currentItems = currentItems.map(item => ({
                 ...item,
                 offset: item.offset + offsetShift
             }));
         } else {
-            // 年下の学校種を追加する場合、追加する側のオフセットをずらす
-            offsetShift = baseAge - newBaseAge; // 例: 中15 -> 小12 なら 3歳差
+            offsetShift = baseAge - newBaseAge;
         }
 
-        // 新しいアイテムを追加 (重複チェック)
         const newItemsToAdd = presetData.map(p => {
             if (currentItems.some(i => i.label === p.label)) return null;
-
-            // 追加するアイテムのオフセット計算
-            // 基準年齢が変わった(newBaseAge > baseAge)なら、追加するアイテムはoffset 0基準
-            // 基準年齢が変わらない(baseAge >= newBaseAge)なら、追加するアイテムは (baseAge - newBaseAge) だけ後ろに追加
             const itemOffset = (newBaseAge > baseAge) ? p.offset : (p.offset + offsetShift);
-
             return {
                 id: Math.random().toString(36).substring(7),
                 label: p.label,
@@ -168,10 +157,6 @@ export function GradeConfigEditor({ initialConfig, onChange, baseAge, onChangeBa
         updateParent(newItems);
     };
 
-    // 生まれ年度の計算ヘルパー
-    // 卒業年度(GradFY) = 生まれ年度(BirthFY) + 基準年齢(BaseAge)
-    // GradFY = CurrentFY + offset
-    // ∴ BirthFY = CurrentFY + offset - BaseAge
     const getBirthYearLabel = (offset: number) => {
         const birthFY = currentFY + offset - baseAge;
         return `${birthFY}年度生`;
@@ -180,14 +165,15 @@ export function GradeConfigEditor({ initialConfig, onChange, baseAge, onChangeBa
     return (
         <div className="space-y-6">
             <div className="space-y-3 bg-slate-50 p-4 rounded-xl border border-slate-100">
-                <div className="flex items-center justify-between">
+                {/* ヘッダー部分を折り返し可能にして見切れを防ぐ */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
                     <Label className="text-xs font-bold text-slate-500">学校種別を追加</Label>
                     <Button
                         type="button"
                         variant="ghost"
                         size="sm"
                         onClick={() => { setItems([]); updateParent([]); }}
-                        className="h-6 text-[10px] text-slate-400 hover:text-red-500 hover:bg-white"
+                        className="h-6 text-[10px] text-slate-400 hover:text-red-500 hover:bg-white flex-shrink-0"
                     >
                         <RefreshCcw className="h-3 w-3 mr-1" /> すべてクリア
                     </Button>
@@ -214,8 +200,8 @@ export function GradeConfigEditor({ initialConfig, onChange, baseAge, onChangeBa
                 </p>
             </div>
 
-            {/* 基準年齢設定 */}
-            <div className="flex items-center justify-between px-2">
+            {/* 基準年齢設定: フレックスで折り返してレイアウト崩れ防止 */}
+            <div className="flex flex-wrap items-center justify-between px-2 gap-2">
                 <div className="flex items-center gap-2 text-xs text-slate-600">
                     <Calendar className="h-4 w-4" />
                     <span>最高学年(リスト一番上)の卒業年齢:</span>
@@ -248,23 +234,23 @@ export function GradeConfigEditor({ initialConfig, onChange, baseAge, onChangeBa
                                         draggedItemIndex === index && "bg-blue-50 opacity-50"
                                     )}
                                 >
-                                    <div className="cursor-grab active:cursor-grabbing p-2 text-slate-300 hover:text-slate-500 hover:bg-slate-50 rounded-md">
+                                    <div className="cursor-grab active:cursor-grabbing p-2 text-slate-300 hover:text-slate-500 hover:bg-slate-50 rounded-md shrink-0">
                                         <GripVertical className="h-4 w-4" />
                                     </div>
 
-                                    <Badge variant="secondary" className="w-16 justify-center font-mono text-[10px] bg-slate-100 text-slate-500 border border-slate-200">
+                                    <Badge variant="secondary" className="w-16 justify-center font-mono text-[10px] bg-slate-100 text-slate-500 border border-slate-200 shrink-0">
                                         {item.offset === 0 ? "TOP" : `${item.offset > 0 ? '+' : ''}${item.offset}`}
                                     </Badge>
 
                                     <Input
                                         value={item.label}
                                         onChange={(e) => updateLabel(item.id, e.target.value)}
-                                        className="h-9 text-sm border-transparent focus:border-input bg-transparent hover:bg-slate-50 focus:bg-white transition-colors font-bold text-slate-700 flex-1"
+                                        className="h-9 text-sm border-transparent focus:border-input bg-transparent hover:bg-slate-50 focus:bg-white transition-colors font-bold text-slate-700 flex-1 min-w-[80px]"
                                         placeholder="学年名"
                                     />
 
                                     {/* 生まれ年度表示 */}
-                                    <div className="text-[10px] text-slate-400 font-mono w-20 text-right px-1">
+                                    <div className="text-[10px] text-slate-400 font-mono w-20 text-right px-1 shrink-0">
                                         {getBirthYearLabel(item.offset)}
                                     </div>
 
@@ -291,21 +277,21 @@ export function GradeConfigEditor({ initialConfig, onChange, baseAge, onChangeBa
                             placeholder="学年名 (例: OB)"
                             value={manualLabel}
                             onChange={e => setManualLabel(e.target.value)}
-                            className="h-9 text-sm bg-white"
+                            className="h-9 text-sm bg-white flex-1 min-w-[100px]"
                         />
                         <Input
                             type="number"
                             placeholder="値"
                             value={manualOffset}
                             onChange={e => setManualOffset(e.target.value)}
-                            className="h-9 w-20 text-sm bg-white"
+                            className="h-9 w-16 text-sm bg-white shrink-0"
                         />
                         <Button
                             type="button"
                             variant="outline"
                             onClick={addManualItem}
                             disabled={!manualLabel}
-                            className="h-9 border-dashed border-slate-300 text-slate-500 hover:text-primary hover:border-primary hover:bg-white font-bold whitespace-nowrap"
+                            className="h-9 border-dashed border-slate-300 text-slate-500 hover:text-primary hover:border-primary hover:bg-white font-bold whitespace-nowrap shrink-0"
                         >
                             <Plus className="h-4 w-4 mr-2" /> 追加
                         </Button>

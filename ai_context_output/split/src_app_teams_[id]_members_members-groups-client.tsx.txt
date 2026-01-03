@@ -8,9 +8,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { UserPlus, RefreshCw } from "lucide-react";
+import { UserPlus, RefreshCw, FolderOpen, Filter } from "lucide-react";
 import { CsvManager } from "@/components/csv-manager";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { getGradeLabel, GradeConfig } from "@/lib/grade-logic";
 import { Database } from "@/types/supabase";
 import { toast } from "sonner";
@@ -58,14 +59,11 @@ export function MembersGroupsClient({
     const [editMember, setEditMember] = useState<UnifiedMember | null>(null);
     const [isGroupDialogOpen, setIsGroupDialogOpen] = useState(false);
     const [editingGroup, setEditingGroup] = useState<Group | null>(null);
+    const [isGroupSheetOpen, setIsGroupSheetOpen] = useState(false);
 
-    // グループごとの人数集計 (現役メンバーのみ)
     const groupCounts = useMemo(() => {
         const counts: Record<string, number> = {};
-        // 初期化
         initialGroups.forEach(g => counts[g.id] = 0);
-
-        // 集計
         initialMembers.forEach(m => {
             if (m.status !== MEMBER_STATUS.ACTIVE) return;
             m.group_ids?.forEach(gid => {
@@ -138,35 +136,51 @@ export function MembersGroupsClient({
         }
     };
 
-    return (
-        // ★修正: 高さ計算を調整 (140px -> 280px) して画面内に収める
-        <div className="h-[calc(100vh-280px)] min-h-[500px] flex flex-col lg:flex-row gap-6 text-left">
+    const selectedGroupName = selectedGroupId
+        ? initialGroups.find(g => g.id === selectedGroupId)?.name
+        : "全員";
 
-            <div className="w-full lg:w-72 flex-shrink-0 flex flex-col gap-2 h-full">
-                <GroupList
-                    groups={initialGroups}
-                    selectedGroupId={selectedGroupId}
-                    onSelectGroup={setSelectedGroupId}
-                    teamId={teamId}
-                    totalActiveMembers={activeMembersCount}
-                    showArchived={showArchived}
-                    groupCounts={groupCounts}
-                    onToggleArchived={() => {
-                        setShowArchived(!showArchived);
-                        setSelectedGroupId(null);
-                        setFilterGrade("all");
-                    }}
-                    onOpenCreateDialog={handleCreateGroup}
-                    onEditGroup={(group) => {
-                        setEditingGroup(group);
-                        setIsGroupDialogOpen(true);
-                    }}
-                />
+    const groupListProps = {
+        groups: initialGroups,
+        selectedGroupId: selectedGroupId,
+        onSelectGroup: (id: string | null) => {
+            setSelectedGroupId(id);
+            setIsGroupSheetOpen(false);
+        },
+        teamId: teamId,
+        totalActiveMembers: activeMembersCount,
+        showArchived: showArchived,
+        groupCounts: groupCounts,
+        onToggleArchived: () => {
+            setShowArchived(!showArchived);
+            setSelectedGroupId(null);
+            setFilterGrade("all");
+            setIsGroupSheetOpen(false);
+        },
+        onOpenCreateDialog: handleCreateGroup,
+        onEditGroup: (group: Group) => {
+            setEditingGroup(group);
+            setIsGroupDialogOpen(true);
+        }
+    };
+
+    return (
+        <div className="h-[calc(100dvh-180px)] md:h-[calc(100vh-280px)] min-h-[500px] flex flex-col lg:flex-row gap-4 md:gap-6 text-left">
+
+            <div className="hidden lg:flex w-72 flex-shrink-0 flex-col gap-2 h-full">
+                <GroupList {...groupListProps} />
             </div>
 
-            <Card className="flex-1 flex flex-col border-0 shadow-soft rounded-3xl overflow-hidden bg-white h-full">
-                <div className="p-4 border-b bg-white space-y-4 flex-shrink-0 z-10">
-                    <div className="flex flex-col gap-4">
+            <Sheet open={isGroupSheetOpen} onOpenChange={setIsGroupSheetOpen}>
+                <SheetContent side="left" className="p-0 w-[85vw] sm:w-[400px]">
+                    <SheetHeader className="sr-only"><SheetTitle>グループ選択</SheetTitle></SheetHeader>
+                    <GroupList {...groupListProps} className="h-full rounded-none border-0" />
+                </SheetContent>
+            </Sheet>
+
+            <Card className="flex-1 flex flex-col border-0 shadow-soft rounded-3xl overflow-hidden bg-white h-full max-w-full">
+                <div className="p-4 border-b bg-white space-y-4 flex-shrink-0 z-10 w-full">
+                    <div className="flex flex-col gap-3 w-full">
 
                         <div className="flex flex-wrap items-center justify-between gap-3">
                             <Tabs value={currentTab} onValueChange={(v) => setCurrentTab(v as any)} className="w-full sm:w-auto">
@@ -197,45 +211,63 @@ export function MembersGroupsClient({
                             </div>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-2 w-full">
-                            <Input
-                                placeholder="名前で検索..."
-                                className="rounded-xl h-10 flex-1 min-w-[150px]"
-                                value={searchQuery}
-                                onChange={(e) => setSearchQuery(e.target.value)}
-                            />
+                        {/* モバイル用: グループ選択ボタン & 検索バー */}
+                        <div className="flex flex-col sm:flex-row gap-2 w-full">
 
-                            {!showArchived && teamCategory === TEAM_CATEGORY.SCHOOL && currentTab !== "staff" && (
-                                <Select value={filterGrade} onValueChange={setFilterGrade}>
-                                    <SelectTrigger className="w-[110px] rounded-xl h-10 border-slate-200">
-                                        <SelectValue placeholder="学年" />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="all">全学年</SelectItem>
-                                        {gradeConfig.map(g => (
-                                            <SelectItem key={g.offset} value={g.label}>{g.label}</SelectItem>
-                                        ))}
-                                        <SelectItem value="OB/OG">OB/OG</SelectItem>
-                                    </SelectContent>
-                                </Select>
-                            )}
+                            <Button
+                                variant="outline"
+                                onClick={() => setIsGroupSheetOpen(true)}
+                                className="lg:hidden w-full sm:w-auto justify-between border-slate-200 text-slate-700 bg-slate-50/50"
+                            >
+                                <span className="flex items-center gap-2">
+                                    <FolderOpen size={16} className="text-primary" />
+                                    <span className="font-bold truncate max-w-[150px]">{selectedGroupName}</span>
+                                </span>
+                                <Filter size={14} className="text-slate-400" />
+                            </Button>
 
-                            <div className="flex items-center gap-2 ml-auto pl-2 border-l border-slate-100">
-                                <InvitationManagerDialog teamId={teamId} invitations={invitations} />
-
-                                <CsvManager
-                                    teamId={teamId}
-                                    members={initialMembers}
-                                    fMonth={fMonth}
-                                    fDay={fDay}
-                                    gradeConfig={gradeConfig}
-                                    teamCategory={teamCategory}
-                                    baseGraduationAge={baseGraduationAge}
+                            {/* flex-wrapを追加してはみ出し防止 */}
+                            <div className="flex flex-wrap gap-2 flex-1 w-full">
+                                <Input
+                                    placeholder="名前で検索..."
+                                    className="rounded-xl h-10 flex-1 min-w-[120px]"
+                                    value={searchQuery}
+                                    onChange={(e) => setSearchQuery(e.target.value)}
                                 />
-                                <Button onClick={handleCreateMember} className="rounded-xl font-bold h-10 shadow-md whitespace-nowrap">
-                                    <UserPlus size={16} className="mr-2" /> 追加
-                                </Button>
+
+                                {!showArchived && teamCategory === TEAM_CATEGORY.SCHOOL && currentTab !== "staff" && (
+                                    <Select value={filterGrade} onValueChange={setFilterGrade}>
+                                        <SelectTrigger className="w-[100px] rounded-xl h-10 border-slate-200 shrink-0">
+                                            <SelectValue placeholder="学年" />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="all">全学年</SelectItem>
+                                            {gradeConfig.map(g => (
+                                                <SelectItem key={g.offset} value={g.label}>{g.label}</SelectItem>
+                                            ))}
+                                            <SelectItem value="OB/OG">OB/OG</SelectItem>
+                                        </SelectContent>
+                                    </Select>
+                                )}
                             </div>
+                        </div>
+
+                        {/* アクションボタン群: flex-wrapを追加して折り返し許可 */}
+                        <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100 sm:border-0 sm:pt-0">
+                            <InvitationManagerDialog teamId={teamId} invitations={invitations} />
+
+                            <CsvManager
+                                teamId={teamId}
+                                members={initialMembers}
+                                fMonth={fMonth}
+                                fDay={fDay}
+                                gradeConfig={gradeConfig}
+                                teamCategory={teamCategory}
+                                baseGraduationAge={baseGraduationAge}
+                            />
+                            <Button onClick={handleCreateMember} className="rounded-xl font-bold h-10 shadow-md whitespace-nowrap bg-primary hover:bg-primary/90">
+                                <UserPlus size={16} className="mr-2" /> 追加
+                            </Button>
                         </div>
                     </div>
                 </div>

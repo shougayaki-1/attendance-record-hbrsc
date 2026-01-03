@@ -59,7 +59,6 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
         manageableTeamIds.length > 0 ? supabase.from("location_templates").select("*").in("team_id", manageableTeamIds) : Promise.resolve({ data: [] }),
         manageableTeamIds.length > 0 ? supabase.from("description_templates").select("*").in("team_id", manageableTeamIds) : Promise.resolve({ data: [] }),
         manageableTeamIds.length > 0 ? supabase.from("announcement_templates").select("*").in("team_id", manageableTeamIds) : Promise.resolve({ data: [] }),
-        // ★追加: 管理対象チームのグループを取得
         manageableTeamIds.length > 0 ? supabase.from("groups").select("*").in("team_id", manageableTeamIds).order("name") : Promise.resolve({ data: [] }),
     ]);
 
@@ -79,7 +78,7 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
 
     const globalData: GlobalData = {
         teams: myTeams,
-        groups: groupsRes.data || [], // ★追加
+        groups: groupsRes.data || [],
         eventTemplates: etRes.data || [],
         locationTemplates: ltRes.data || [],
         descTemplates: dtRes.data || [],
@@ -96,7 +95,8 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
     };
 
     return (
-        <div className="flex min-h-screen w-full bg-[#F8F9FA]">
+        // ★修正: overflow-x-hidden をルートに追加して横スクロールを完全に防止
+        <div className="flex min-h-screen w-full bg-[#F8F9FA] overflow-x-hidden">
             <aside className="hidden md:block w-80 border-r bg-white fixed inset-y-0 z-30 shadow-sm">
                 <SidebarContent
                     email={user.email || ""}
@@ -107,7 +107,8 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
                 />
             </aside>
 
-            <div className="flex-1 flex flex-col md:pl-80 mb-16 md:mb-0">
+            {/* ★修正: w-full と overflow-x-hidden をここにも追加して、メインコンテンツのはみ出しを確実に防ぐ */}
+            <div className="flex-1 flex flex-col md:pl-80 mb-16 md:mb-0 w-full max-w-full overflow-x-hidden">
                 <MobileHeader
                     email={user.email || ""}
                     permissions={permissions}
@@ -132,7 +133,7 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
             {manageableTeamIds.length > 0 && (
                 <MobileCreateFab
                     teams={globalData.teams.filter((t) => manageableTeamIds.includes(t.id))}
-                    groups={globalData.groups} // ★追加
+                    groups={globalData.groups}
                     eventTemplates={globalData.eventTemplates}
                     locationTemplates={globalData.locationTemplates}
                     descTemplates={globalData.descTemplates}
