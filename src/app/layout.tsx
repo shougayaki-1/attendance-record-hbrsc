@@ -6,6 +6,8 @@ import { Toaster } from "@/components/ui/sonner";
 import { OfflineIndicator } from "@/components/offline-indicator";
 import Script from "next/script";
 import { GoogleAnalytics } from '@next/third-parties/google';
+import { IosPwaLinkHandler } from "@/components/ios-pwa-link-handler"; // ★追加
+
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 const poppins = Poppins({
@@ -56,6 +58,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 
         <Toaster />
         <OfflineIndicator />
+        <IosPwaLinkHandler /> {/* ★ここに追加 (画面には何も表示されません) */}
+
 
         {/* Service Worker 強制更新・登録スクリプト */}
         <Script id="register-sw" strategy="afterInteractive">
