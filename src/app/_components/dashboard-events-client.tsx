@@ -49,7 +49,6 @@ export function DashboardEventsClient({ events: initialEvents, currentUserId, fa
     }, [initialEvents]);
 
     // マージとソート（開始日時順）
-    // ダッシュボードは「直近の予定」なので、日時でソートし直すのが自然
     const displayEvents = [...optimisticEvents, ...initialEvents]
         .sort((a, b) => new Date(a.start_at).getTime() - new Date(b.start_at).getTime())
         .slice(0, 5); // 上位5件に制限
@@ -82,24 +81,31 @@ export function DashboardEventsClient({ events: initialEvents, currentUserId, fa
                             href={isOptimistic ? "#" : `/events/${event.id}`}
                             className={`block p-5 hover:bg-slate-50 transition-colors ${isOptimistic ? "pointer-events-none" : ""}`}
                         >
-                            <div className="flex gap-4 items-center">
-                                <div className="w-14 h-14 bg-primary-light rounded-2xl flex flex-col items-center justify-center text-primary flex-shrink-0 border border-blue-100">
+                            <div className="flex gap-4 items-start">
+                                <div className="w-14 h-14 bg-primary-light rounded-2xl flex flex-col items-center justify-center text-primary flex-shrink-0 border border-blue-100 mt-0.5">
                                     <span className="text-sm font-bold">{formatJst(event.start_at, "M/d")}</span>
                                     <span className="text-[10px] font-bold opacity-70">{formatJst(event.start_at, "E")}</span>
                                 </div>
                                 <div className="flex-1 min-w-0">
-                                    <div className="flex items-center justify-between mb-1">
-                                        <h3 className="font-bold text-slate-800 truncate">
+                                    {/* タイトルとバッジのレイアウト変更 */}
+                                    <div className="flex flex-col gap-1.5 mb-2">
+                                        <h3 className="font-bold text-slate-800 leading-snug break-words">
                                             {event.title}
                                             {isOptimistic && <span className="text-[9px] text-slate-400 ml-2 font-normal">(作成中)</span>}
                                         </h3>
-                                        <Badge variant="outline" className="text-[9px] font-bold">{event.teams?.name}</Badge>
+                                        {event.teams?.name && (
+                                            <div className="flex flex-wrap">
+                                                <Badge variant="outline" className="text-[9px] font-bold h-auto py-0.5 bg-white text-slate-500 whitespace-normal">
+                                                    {event.teams.name}
+                                                </Badge>
+                                            </div>
+                                        )}
                                     </div>
                                     <div className="text-xs text-slate-400"><Clock size={12} className="inline mr-1" />{formatJst(event.start_at, "HH:mm")}</div>
                                 </div>
                             </div>
                         </Link>
-                        {/* Optimisticなアイテムに対しては出欠ボタンを表示しない（IDが確定していないため） */}
+                        {/* Optimisticなアイテムに対しては出欠ボタンを表示しない */}
                         {!isOptimistic && targetChildren.map((child: any) => {
                             const att = event.attendances?.find((a: any) => a.member_id === child.id);
                             const status = att?.status || "undecided";
