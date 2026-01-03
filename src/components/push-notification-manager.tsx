@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { createClient } from "@/utils/supabase/client";
 import { Button } from "@/components/ui/button";
-import { Bell, Loader2 } from "lucide-react"; // BellOffは未使用なら削除、使用するなら残す
+import { Bell, Loader2, BellOff } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
@@ -15,21 +15,21 @@ type Props = {
 export function PushNotificationManager({ hideIfSubscribed = false, className }: Props) {
     const [isSubscribed, setIsSubscribed] = useState(false);
     const [loading, setLoading] = useState(true);
-    const [isSupported, setIsSupported] = useState(false); // ★追加: 対応ブラウザかどうかの判定用
+    const [isSupported, setIsSupported] = useState(false);
     const supabase = createClient();
 
     useEffect(() => {
         // ブラウザが機能を持っているかチェック
-        // iOS Safariの場合、PushManager等はiOS 16.4以降かつホーム画面に追加した場合などに有効になります
         const hasServiceWorker = "serviceWorker" in navigator;
-        const hasPushManager = "PushManager" in window;
         const hasNotification = "Notification" in window;
 
-        if (hasServiceWorker && hasPushManager && hasNotification) {
+        // ★修正: PushManagerのチェックは削除（SWとNotificationがあればトライ可能とする）
+        // iOSの一部環境などでPushManagerがwindow直下に露出していない可能性を考慮
+
+        if (hasServiceWorker && hasNotification) {
             setIsSupported(true);
             checkSubscription();
         } else {
-            // 非対応の場合はローディングを終了し、isSupportedはfalseのまま
             setLoading(false);
         }
     }, []);
@@ -52,12 +52,13 @@ export function PushNotificationManager({ hideIfSubscribed = false, className }:
             const permission = await Notification.requestPermission();
             if (permission !== "granted") {
                 toast.error("通知がブロックされました。ブラウザの設定を確認してください。");
-                // 拒否された場合、これ以上操作できないのでロード状態を解除
                 setLoading(false);
                 return;
             }
 
             const registration = await navigator.serviceWorker.ready;
+
+            // PushManagerがない場合はここでエラーになるがcatchで拾える
             const subscription = await registration.pushManager.subscribe({
                 userVisibleOnly: true,
                 applicationServerKey: process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY
@@ -85,17 +86,33 @@ export function PushNotificationManager({ hideIfSubscribed = false, className }:
         }
     }
 
-    // ロード中は何もしない
-    if (loading) return null;
+    // ★追加: ロード中の表示
+    if (loading) {
+        return (
+            <div className={cn("p-4 bg-primary/5 rounded-2xl border border-primary/10 flex items-center justify-center", className)}>
+                <Loader2 className="h-5 w-5 animate-spin text-primary" />
+            </div>
+        );
+    }
 
-    // ★追加: 非対応ブラウザなら何も表示しない
-    if (!isSupported) return null;
+    // ★修正: 非対応ブラウザの場合はメッセージを表示（nullを返さない）
+    if (!isSupported) {
+        return (
+            <div className={cn("p-4 bg-slate-50 rounded-2xl border border-slate-100 flex items-center gap-3", className)}>
+                <BellOff className="h-5 w-5 text-slate-400" />
+                <div className="space-y-0.5">
+                    <p className="text-sm font-bold text-slate-500">通知未対応</p>
+                    <p className="text-[10px] text-slate-400">この端末またはブラウザでは利用できません。</p>
+                </div>
+            </div>
+        );
+    }
 
     // 設定で「購読済みなら隠す」が有効で、実際に購読済みの場合は何も描画しない
     if (hideIfSubscribed && isSubscribed) return null;
 
     return (
-        <div className={cn("p-4 bg-primary/5 rounded-2xl border border-primary/10 flex items-center justify-center sm:justify-between gap-4 flex-wrap", className)}>
+        <div className={cn("p-4 bg-primary/5 rounded-2xl border border-primary/10 flex items-center justify-between gap-4 flex-wrap", className)}>
             <div className="space-y-1">
                 <p className="text-sm font-bold text-slate-800">プッシュ通知</p>
                 <p className="text-[10px] text-slate-500">お知らせや出欠の連絡をリアルタイムで受け取ります。</p>
