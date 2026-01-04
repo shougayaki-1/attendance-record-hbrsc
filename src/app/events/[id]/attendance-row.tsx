@@ -64,7 +64,7 @@ export function AttendanceRow({
                         <span className="font-bold text-sm text-slate-700">{member.name}</span>
                         <span className="text-[10px] text-slate-400 font-bold">
                             {member.teams?.category === TEAM_CATEGORY.SCHOOL
-                                ? getGradeLabel(member.graduation_year, undefined, fMonth, fDay)
+                                ? (member.role && member.role !== 'general' ? "スタッフ" : getGradeLabel(member.graduation_year, undefined, fMonth, fDay))
                                 : "一般"}
                         </span>
                     </div>

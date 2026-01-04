@@ -90,11 +90,11 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
     }
 
     // 4. 全メンバーを取得 (統計用)
-    // ★重要: 回答済みのメンバーも含めるため、ターゲット絞り込みの前に全量取得しておく
+    // role も取得するようにクエリ修正
     const { data: allMembersRaw } = await supabase
         .from("members")
         .select(`
-            id, name, graduation_year, avatar_url, status,
+            id, name, graduation_year, avatar_url, status, role,
             group_members(groups(id, name))
         `)
         .eq("team_id", event.team_id)
@@ -143,7 +143,6 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
     });
 
     // リスト表示用データ作成
-    // ★修正: membersForStats ではなく allMembersMap から引くことで、ターゲット外でも回答済みのメンバーを表示できるようにする
     const formattedAttendances = (attendances || []).map((a: any) => {
         const member = allMembersMap.get(a.member_id);
         return {
@@ -153,7 +152,8 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
                 name: member?.name || "不明",
                 avatar_url: member?.avatar_url || null,
                 graduation_year: member?.graduation_year || null,
-                teams: member?.teams || null
+                teams: member?.teams || null,
+                role: member?.role || null // roleを追加
             }
         };
     });
