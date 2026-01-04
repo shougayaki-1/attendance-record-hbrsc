@@ -19,7 +19,6 @@ export function PushNotificationManager({ hideIfSubscribed = false, className }:
     const supabase = createClient();
 
     useEffect(() => {
-        // ブラウザが機能を持っているかチェック
         const hasServiceWorker = "serviceWorker" in navigator;
         const hasNotification = "Notification" in window;
 
@@ -33,13 +32,8 @@ export function PushNotificationManager({ hideIfSubscribed = false, className }:
 
     async function checkSubscription() {
         try {
-            // Service Worker (custom-sw.js) の登録状況を確認
-            let registration = await navigator.serviceWorker.getRegistration();
-
-            // 登録がない、または別のファイルが登録されている場合は再登録
-            if (!registration || !registration.active || registration.active.scriptURL.indexOf('custom-sw.js') === -1) {
-                registration = await navigator.serviceWorker.register('/custom-sw.js');
-            }
+            // ★修正: ファイル名のチェックをやめ、現在アクティブなSWを取得する
+            const registration = await navigator.serviceWorker.ready;
 
             const subscription = await registration.pushManager.getSubscription();
             setIsSubscribed(!!subscription);
@@ -60,18 +54,14 @@ export function PushNotificationManager({ hideIfSubscribed = false, className }:
                 return;
             }
 
-            // 購読時にも Service Worker を確実に取得
-            let registration = await navigator.serviceWorker.getRegistration();
-            if (!registration || !registration.active || registration.active.scriptURL.indexOf('custom-sw.js') === -1) {
-                registration = await navigator.serviceWorker.register('/custom-sw.js');
-            }
+            // ★修正: ここも ready を使ってアクティブなSWを取得する
+            const registration = await navigator.serviceWorker.ready;
 
             const subscription = await registration.pushManager.subscribe({
                 userVisibleOnly: true,
                 applicationServerKey: process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY
             });
 
-            // Supabaseに保存
             const { data: { user } } = await supabase.auth.getUser();
             if (!user) return;
 
@@ -93,7 +83,6 @@ export function PushNotificationManager({ hideIfSubscribed = false, className }:
         }
     }
 
-    // ロード中の表示
     if (loading) {
         return (
             <div className={cn("p-4 bg-primary/5 rounded-2xl border border-primary/10 flex items-center justify-center", className)}>
@@ -102,7 +91,6 @@ export function PushNotificationManager({ hideIfSubscribed = false, className }:
         );
     }
 
-    // 非対応ブラウザの場合はメッセージを表示
     if (!isSupported) {
         return (
             <div className={cn("p-4 bg-slate-50 rounded-2xl border border-slate-100 flex items-center gap-3", className)}>
@@ -115,7 +103,6 @@ export function PushNotificationManager({ hideIfSubscribed = false, className }:
         );
     }
 
-    // 設定で「購読済みなら隠す」が有効で、実際に購読済みの場合は何も描画しない
     if (hideIfSubscribed && isSubscribed) return null;
 
     return (

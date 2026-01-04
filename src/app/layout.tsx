@@ -4,10 +4,8 @@ import "./globals.css";
 import { AppLayout } from "@/components/app-layout";
 import { Toaster } from "@/components/ui/sonner";
 import { OfflineIndicator } from "@/components/offline-indicator";
-import Script from "next/script";
 import { GoogleAnalytics } from '@next/third-parties/google';
-import { IosPwaLinkHandler } from "@/components/ios-pwa-link-handler"; // ★追加
-
+import { IosPwaLinkHandler } from "@/components/ios-pwa-link-handler";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 const poppins = Poppins({
@@ -58,56 +56,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 
         <Toaster />
         <OfflineIndicator />
-        <IosPwaLinkHandler /> {/* ★ここに追加 (画面には何も表示されません) */}
+        <IosPwaLinkHandler />
 
-
-        {/* Service Worker 強制更新・登録スクリプト */}
-        <Script id="register-sw" strategy="afterInteractive">
-          {`
-            if ('serviceWorker' in navigator) {
-              window.addEventListener('load', async function() {
-                try {
-                  const registrations = await navigator.serviceWorker.getRegistrations();
-                  
-                  // 1. 既存のSWをチェック
-                  for (let registration of registrations) {
-                    // custom-sw.js 以外（next-pwaが生成したsw.jsなど）は登録解除
-                    if (registration.active && !registration.active.scriptURL.includes('custom-sw.js')) {
-                      await registration.unregister();
-                      console.log('Unregistered conflicting SW:', registration.scope);
-                    }
-                  }
-
-                  // 2. キャッシュバスター付きで custom-sw.js を登録
-                  // これによりブラウザは必ず新しいファイルをフェッチします
-                  const swUrl = '/custom-sw.js?v=' + new Date().getTime();
-                  
-                  const registration = await navigator.serviceWorker.register(swUrl, {
-                    scope: '/'
-                  });
-                  
-                  // 更新が見つかったら即座に適用
-                  registration.onupdatefound = () => {
-                    const installingWorker = registration.installing;
-                    if (installingWorker) {
-                      installingWorker.onstatechange = () => {
-                        if (installingWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                          // 新しいコンテンツが利用可能
-                          console.log('New content is available; please refresh.');
-                        }
-                      };
-                    }
-                  };
-
-                  console.log('Custom SW registered with scope:', registration.scope);
-                  
-                } catch (err) {
-                  console.error('SW registration failed:', err);
-                }
-              });
-            }
-          `}
-        </Script>
+        {/* ★削除: ここにあった Script タグ (register-sw) を削除してください */}
 
         {gaId && <GoogleAnalytics gaId={gaId} />}
       </body>
