@@ -15,7 +15,6 @@ function createAdminClient() {
     );
 }
 
-// ★修正: DBの is_gas_enabled カラムをチェックする
 export async function isGasEmailEnabled(teamId: string): Promise<boolean> {
     const supabase = createAdminClient();
 
@@ -40,6 +39,7 @@ type TargetParams = {
 
 export async function getTargetEmails(teamId: string, params: TargetParams): Promise<string[]> {
     const supabase = createAdminClient();
+    const emails = new Set<string>();
 
     // 1. チーム管理者・スタッフの取得 (常に送信対象とする)
     const { data: admins } = await supabase
@@ -54,16 +54,29 @@ export async function getTargetEmails(teamId: string, params: TargetParams): Pro
         .eq("id", teamId)
         .single();
 
-    const targetUserIds = new Set<string>();
+    const adminUserIds = new Set<string>();
 
-    if (team?.owner_id) targetUserIds.add(team.owner_id);
-    admins?.forEach(a => targetUserIds.add(a.user_id));
+    if (team?.owner_id) adminUserIds.add(team.owner_id);
+    admins?.forEach(a => adminUserIds.add(a.user_id));
 
-    // 3. メンバー（保護者）のフィルタリング
-    // グループ情報も含めて取得
+    // 管理者・オーナーのメールアドレス取得
+    if (adminUserIds.size > 0) {
+        const { data: adminProfiles } = await supabase
+            .from("profiles")
+            .select("email")
+            .in("id", Array.from(adminUserIds))
+            .not("email", "is", null);
+
+        adminProfiles?.forEach(p => {
+            if (p.email) emails.add(p.email);
+        });
+    }
+
+    // 3. メンバー（保護者・本人）のフィルタリング
+    // ★修正: family_users を join せず、family_id と email を取得する
     const { data: members } = await supabase
         .from("members")
-        .select("id, graduation_year, family_users(user_id), group_members(group_id)")
+        .select("id, graduation_year, family_id, email, group_members(group_id)")
         .eq("team_id", teamId)
         .eq("status", "active"); // アーカイブ済みは除外
 
@@ -71,12 +84,11 @@ export async function getTargetEmails(teamId: string, params: TargetParams): Pro
         // 現在の年度を計算 (簡易ロジック)
         const now = new Date();
         const fMonth = team?.fiscal_year_start_month || 4;
-        // 4月始まりの場合、1~3月は前年度
         const currentFY = (now.getMonth() + 1) < fMonth ? now.getFullYear() - 1 : now.getFullYear();
 
-        members.forEach((m: any) => {
-            const familyUsers = Array.isArray(m.family_users) ? m.family_users : [m.family_users];
+        const targetFamilyIds = new Set<string>();
 
+        members.forEach((m: any) => {
             let isTarget = true;
 
             // ターゲット指定がある場合のみ絞り込みを行う
@@ -98,26 +110,40 @@ export async function getTargetEmails(teamId: string, params: TargetParams): Pro
             }
 
             if (isTarget) {
-                familyUsers.forEach((fu: any) => {
-                    if (fu && fu.user_id) targetUserIds.add(fu.user_id);
-                });
+                // A. メンバー本人のメールアドレスを追加
+                if (m.email) {
+                    emails.add(m.email);
+                }
+                // B. 家族IDを収集 (後でまとめて保護者を引く)
+                if (m.family_id) {
+                    targetFamilyIds.add(m.family_id);
+                }
             }
         });
+
+        // 4. 家族IDから保護者のユーザーIDを取得
+        if (targetFamilyIds.size > 0) {
+            const { data: familyUsers } = await supabase
+                .from("family_users")
+                .select("user_id")
+                .in("family_id", Array.from(targetFamilyIds));
+
+            const parentUserIds = familyUsers?.map(fu => fu.user_id) || [];
+
+            if (parentUserIds.length > 0) {
+                // 5. 保護者のメールアドレスを取得
+                const { data: parentProfiles } = await supabase
+                    .from("profiles")
+                    .select("email")
+                    .in("id", parentUserIds)
+                    .not("email", "is", null);
+
+                parentProfiles?.forEach(p => {
+                    if (p.email) emails.add(p.email);
+                });
+            }
+        }
     }
-
-    if (targetUserIds.size === 0) return [];
-
-    // 4. メールアドレスの取得
-    const { data: profiles } = await supabase
-        .from("profiles")
-        .select("email")
-        .in("id", Array.from(targetUserIds))
-        .not("email", "is", null);
-
-    const emails = new Set<string>();
-    profiles?.forEach(p => {
-        if (p.email) emails.add(p.email);
-    });
 
     return Array.from(emails);
 }

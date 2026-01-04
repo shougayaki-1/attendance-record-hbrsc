@@ -1,7 +1,7 @@
 "use server";
 
 import { createClient } from "@/utils/supabase/server";
-import { createClient as createSupabaseClient } from "@supabase/supabase-js"; // 追加
+import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { revalidatePath } from "next/cache";
 import { calculateGraduationYear } from "@/lib/grade-logic";
 import { eventSchema } from "@/lib/schemas";
@@ -11,7 +11,7 @@ import { ja } from "date-fns/locale";
 import { z } from "zod";
 import { requireManagerRole } from "@/lib/auth-check";
 import { getTargetEmails, isGasEmailEnabled } from "@/lib/mail-utils";
-import { sendToGas, MailMessage } from "@/actions/gas-actions"; // 変更
+import { sendToGas, MailMessage } from "@/actions/gas-actions";
 import { Database } from "@/types/supabase";
 
 export type ActionResponse = {
@@ -22,12 +22,10 @@ export type ActionResponse = {
     count?: number;
 };
 
-// メンバー情報の型定義を拡張 (JOIN先のテーブルを含む)
 type MemberWithGroups = Database['public']['Tables']['members']['Row'] & {
     group_members: { group_id: string }[] | null;
 };
 
-// Admin Client (トークン保存用)
 function createAdminClient() {
     return createSupabaseClient<Database>(
         process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -113,7 +111,7 @@ export async function createEvent(formData: FormData): Promise<ActionResponse> {
 
     if (error) return { error: "作成に失敗しました: " + error.message };
 
-    // Notification & Email Logic
+    // --- Notification & Token Logic (修正版) ---
     if (!validatedFields.data.scheduledAt || new Date(validatedFields.data.scheduledAt) <= new Date()) {
         const dateStr = formatJst(validatedFields.data.startAt, "M/d(E) HH:mm");
 
@@ -126,43 +124,46 @@ export async function createEvent(formData: FormData): Promise<ActionResponse> {
             targetGroupIds: insertedEvent.target_group_ids,
         });
 
-        // 2. Email Notification (GAS)
-        if (await isGasEmailEnabled(teamId)) {
-            try {
-                const emails = await getTargetEmails(teamId, {
-                    targetGradYears: insertedEvent.target_grad_years,
-                    targetGroupIds: insertedEvent.target_group_ids
-                });
+        // 2. Token Generation & Email
+        try {
+            // ★修正: メール通知設定に関わらず、まずは対象者（メールアドレス）を取得する
+            const emails = await getTargetEmails(teamId, {
+                targetGradYears: insertedEvent.target_grad_years,
+                targetGroupIds: insertedEvent.target_group_ids
+            });
 
-                if (emails.length > 0) {
-                    const messages: MailMessage[] = [];
-                    const supabaseAdmin = createAdminClient();
-                    const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'https://attendance-app.com';
+            if (emails.length > 0) {
+                const messages: MailMessage[] = [];
+                const supabaseAdmin = createAdminClient();
+                const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'https://attendance-app.com';
 
-                    for (const email of emails) {
-                        // トークン生成
-                        let token = crypto.randomUUID();
+                // ★修正: GAS設定の状態をここで取得
+                const isGasEnabled = await isGasEmailEnabled(teamId);
 
-                        // 既存トークン確認 (再送などで重複しないように)
-                        const { data: exist } = await supabaseAdmin
-                            .from("attendance_tokens")
-                            .select("token")
-                            .eq("event_id", insertedEvent.id)
-                            .eq("email", email)
-                            .maybeSingle();
+                for (const email of emails) {
+                    // ★修正: トークン生成と保存を常に行う
+                    let token = crypto.randomUUID();
 
-                        if (exist) {
-                            token = exist.token;
-                        } else {
-                            await supabaseAdmin.from("attendance_tokens").insert({
-                                event_id: insertedEvent.id,
-                                email: email,
-                                token: token
-                            });
-                        }
+                    const { data: exist } = await supabaseAdmin
+                        .from("attendance_tokens")
+                        .select("token")
+                        .eq("event_id", insertedEvent.id)
+                        .eq("email", email)
+                        .maybeSingle();
 
+                    if (exist) {
+                        token = exist.token;
+                    } else {
+                        await supabaseAdmin.from("attendance_tokens").insert({
+                            event_id: insertedEvent.id,
+                            email: email,
+                            token: token
+                        });
+                    }
+
+                    // ★修正: メール送信メッセージの作成は GAS有効時のみ 行う
+                    if (isGasEnabled) {
                         const magicLink = `${baseUrl}/public/events/${token}`;
-
                         const mailBody =
                             `${team?.name || "チーム"} からのお知らせ\n\n` +
                             `■ ${validatedFields.data.title}\n` +
@@ -180,15 +181,15 @@ export async function createEvent(formData: FormData): Promise<ActionResponse> {
                             body: mailBody
                         });
                     }
-
-                    // 一括送信
-                    if (messages.length > 0) {
-                        sendToGas(messages).catch(e => console.error("Mail Send Error:", e));
-                    }
                 }
-            } catch (e) {
-                console.error("Failed to process email notifications:", e);
+
+                // ★修正: 送信対象がある場合のみ送信
+                if (messages.length > 0) {
+                    sendToGas(messages).catch(e => console.error("Mail Send Error:", e));
+                }
             }
+        } catch (e) {
+            console.error("Failed to process tokens/emails:", e);
         }
     }
 
@@ -309,6 +310,8 @@ export async function createRecurringEvents(formData: FormData): Promise<ActionR
     });
 
     // 2. Email Notification (GAS)
+    // NOTE: 繰り返し予定作成時はトークン生成ロジックが未実装のため、メール送信のみ行う
+    // (将来的にここもトークン生成に対応させる必要があります)
     if (await isGasEmailEnabled(teamId)) {
         try {
             const emails = await getTargetEmails(teamId, {
@@ -490,7 +493,6 @@ export async function sendAttendanceReminder(eventId: string): Promise<ActionRes
 
     const answeredIds = new Set(attendances?.map(a => a.member_id));
 
-    // 修正: 型付けを明示的に行う
     const targetFamilyIds = Array.from(new Set(
         members?.filter((m) => {
             if (answeredIds.has(m.id)) return false;
