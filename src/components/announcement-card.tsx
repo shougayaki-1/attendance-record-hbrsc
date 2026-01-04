@@ -32,16 +32,20 @@ export function AnnouncementCard({ announcement: info, currentUserId }: Props) {
 
     // クリック時のハンドラ
     const handleClick = () => {
+        // 未読かつ予約投稿でない場合のみ既読処理を行う
         if (!isRead && !isScheduled) {
             // 1. 即座に既読にする (Optimistic UI)
             setIsRead(true);
 
             // 2. バックグラウンドで既読APIを叩く
+            // await せずに非同期で実行させることで遷移をブロックしない
             markAsRead(info.id).then(() => {
                 // 3. 完了したらルーターをリフレッシュして、全体の未読バッジ等も更新
+                // ただし、詳細ページへ遷移した後なので、戻ってきた時のためにリフレッシュ
                 router.refresh();
             });
         }
+        // ここで return しないことで、Linkのデフォルト遷移が行われる
     };
 
     const borderClass = isScheduled
@@ -57,6 +61,7 @@ export function AnnouncementCard({ announcement: info, currentUserId }: Props) {
             href={`/information/${info.id}`}
             className="block group w-full"
             onClick={handleClick} // クリックイベントを追加
+            prefetch={true} // プリフェッチを有効にして遷移を高速化
         >
             <Card className={`border-0 shadow-soft rounded-xl transition-all hover:shadow-md active:scale-[0.99] overflow-hidden ${borderClass} w-full`}>
                 <CardContent className="p-4 flex gap-4 items-start w-full">
