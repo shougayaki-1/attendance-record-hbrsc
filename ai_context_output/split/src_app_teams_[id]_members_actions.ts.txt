@@ -17,7 +17,7 @@ export type ActionResponse = {
     count?: number;
 };
 
-// ★修正: 型定義を上部に移動
+// 型定義
 export type FamilyDetails = {
     self: { id: string; name: string; avatar_url: string | null; role?: string; email?: string | null; };
     parents: { id: string; name: string; avatar_url: string | null; email: string | null; }[];
@@ -327,8 +327,8 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
     await ensureDefaultGroups(teamId);
     await syncMemberGroups(teamId, insertedId);
 
-    // 招待メールの作成処理
-    if (email && insertedId) {
+    // 招待状の作成処理 (メールアドレスの有無に関わらず作成する)
+    if (insertedId) {
         try {
             let expiresAt: Date;
             if (expiresIn === "forever") {
@@ -339,16 +339,23 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
                 expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
             }
 
-            const { data: existingInvite } = await supabaseAdmin
-                .from("member_invitations")
-                .select("*")
-                .eq("team_id", teamId)
-                .eq("email", email)
-                .is("used_at", null)
-                .gt("expires_at", new Date().toISOString())
-                .maybeSingle();
+            let existingInvite = null;
+
+            // メールアドレスがある場合のみ、既存の招待を探して名寄せを試みる
+            if (email) {
+                const { data } = await supabaseAdmin
+                    .from("member_invitations")
+                    .select("*")
+                    .eq("team_id", teamId)
+                    .eq("email", email)
+                    .is("used_at", null)
+                    .gt("expires_at", new Date().toISOString())
+                    .maybeSingle();
+                existingInvite = data;
+            }
 
             if (existingInvite) {
+                // 既存の招待にメンバーを追加（兄弟対応）
                 const mergedTargets = Array.from(new Set([...existingInvite.target_member_ids, insertedId]));
                 const roles = ['general', 'coach', 'manager', 'admin'];
                 const currentRole = data.role || 'general';
@@ -363,8 +370,10 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
                 }).eq("id", existingInvite.id);
 
             } else {
+                // 新規招待を作成（メールなしの場合もここを通る）
                 const token = crypto.randomUUID();
                 const code = Math.random().toString(36).substring(2, 8).toUpperCase();
+                const pin = Math.floor(1000 + Math.random() * 9000).toString();
 
                 await supabaseAdmin.from("member_invitations").insert({
                     token,
@@ -373,12 +382,13 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
                     role: data.role || "general",
                     created_by: user.id,
                     expires_at: expiresAt.toISOString(),
-                    email: email,
-                    code: code
+                    email: email || null,
+                    code: code,
+                    pin: pin
                 });
             }
         } catch (e) {
-            console.error("Invite Exception:", e);
+            console.error("Invite Creation Exception:", e);
         }
     }
 

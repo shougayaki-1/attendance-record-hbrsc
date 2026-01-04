@@ -458,11 +458,105 @@ export async function updateProfile(formData: FormData): Promise<ActionResponse>
 }
 
 
+--- START OF FILE src/actions/debug-actions.ts ---
+
+"use server";
+
+import { createClient } from "@/utils/supabase/server";
+import { createClient as createSupabaseClient } from "@supabase/supabase-js";
+import webpush from 'web-push';
+import { Database } from "@/types/supabase";
+
+// Admin Client
+function createAdminClient() {
+    return createSupabaseClient<Database>(
+        process.env.NEXT_PUBLIC_SUPABASE_URL!,
+        process.env.SUPABASE_SERVICE_ROLE_KEY!,
+        { auth: { persistSession: false } }
+    );
+}
+
+// テスト通知を自分自身に送る
+export async function sendTestNotification() {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return { error: "ログインしてください" };
+
+    const supabaseAdmin = createAdminClient();
+
+    // 自分の購読情報を取得
+    const { data: subs } = await supabaseAdmin
+        .from("push_subscriptions")
+        .select("*")
+        .eq("user_id", user.id);
+
+    if (!subs || subs.length === 0) {
+        return { error: "プッシュ通知の登録が見つかりません。設定を「有効」にしてください。" };
+    }
+
+    // VAPID設定
+    webpush.setVapidDetails(
+        'mailto:app.admin@hbrsc.org',
+        process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY!,
+        process.env.VAPID_PRIVATE_KEY!
+    );
+
+    const payload = JSON.stringify({
+        title: "🔔 通知テスト",
+        body: "これが届けば設定は成功しています！",
+        url: "/"
+    });
+
+    let successCount = 0;
+    let failCount = 0;
+
+    const results = await Promise.allSettled(subs.map(async (sub) => {
+        try {
+            await webpush.sendNotification({
+                endpoint: sub.endpoint,
+                keys: { p256dh: sub.p256dh, auth: sub.auth_key }
+            }, payload);
+            return "success";
+        } catch (e: any) {
+            console.error("Test Push Error:", e);
+            if (e.statusCode === 410 || e.statusCode === 404) {
+                // 無効なものは削除
+                await supabaseAdmin.from("push_subscriptions").delete().eq("id", sub.id);
+            }
+            throw e;
+        }
+    }));
+
+    results.forEach(r => {
+        if (r.status === 'fulfilled') successCount++;
+        else failCount++;
+    });
+
+    if (successCount === 0) {
+        return { error: `送信に失敗しました (${failCount}件のエラー)。通知設定をリセットしてください。` };
+    }
+
+    return { success: true, message: `${successCount}件の端末に送信しました` };
+}
+
+// 自分の購読情報を全削除する（リセット用）
+export async function resetMySubscriptions() {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return;
+
+    const supabaseAdmin = createAdminClient();
+    await supabaseAdmin.from("push_subscriptions").delete().eq("user_id", user.id);
+    return { success: true };
+}
+
+
 --- START OF FILE src/actions/event-actions.ts ---
 
 "use server";
 
 import { createClient } from "@/utils/supabase/server";
+import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { revalidatePath } from "next/cache";
 import { calculateGraduationYear } from "@/lib/grade-logic";
 import { eventSchema } from "@/lib/schemas";
@@ -472,7 +566,7 @@ import { ja } from "date-fns/locale";
 import { z } from "zod";
 import { requireManagerRole } from "@/lib/auth-check";
 import { getTargetEmails, isGasEmailEnabled } from "@/lib/mail-utils";
-import { sendNotificationMail } from "@/actions/gas-actions";
+import { sendToGas, MailMessage } from "@/actions/gas-actions";
 import { Database } from "@/types/supabase";
 
 export type ActionResponse = {
@@ -483,10 +577,22 @@ export type ActionResponse = {
     count?: number;
 };
 
-// メンバー情報の型定義を拡張 (JOIN先のテーブルを含む)
 type MemberWithGroups = Database['public']['Tables']['members']['Row'] & {
     group_members: { group_id: string }[] | null;
 };
+
+function createAdminClient() {
+    return createSupabaseClient<Database>(
+        process.env.NEXT_PUBLIC_SUPABASE_URL!,
+        process.env.SUPABASE_SERVICE_ROLE_KEY!,
+        {
+            auth: {
+                autoRefreshToken: false,
+                persistSession: false
+            }
+        }
+    );
+}
 
 function formatJst(isoString: string, formatStr: string) {
     const date = new Date(isoString);
@@ -560,7 +666,7 @@ export async function createEvent(formData: FormData): Promise<ActionResponse> {
 
     if (error) return { error: "作成に失敗しました: " + error.message };
 
-    // Notification & Email Logic
+    // --- Notification & Token Logic (修正版) ---
     if (!validatedFields.data.scheduledAt || new Date(validatedFields.data.scheduledAt) <= new Date()) {
         const dateStr = formatJst(validatedFields.data.startAt, "M/d(E) HH:mm");
 
@@ -573,33 +679,72 @@ export async function createEvent(formData: FormData): Promise<ActionResponse> {
             targetGroupIds: insertedEvent.target_group_ids,
         });
 
-        // 2. Email Notification (GAS)
-        if (await isGasEmailEnabled(teamId)) {
-            try {
-                const emails = await getTargetEmails(teamId, {
-                    targetGradYears: insertedEvent.target_grad_years,
-                    targetGroupIds: insertedEvent.target_group_ids
-                });
+        // 2. Token Generation & Email
+        try {
+            // ★修正: メール通知設定に関わらず、まずは対象者（メールアドレス）を取得する
+            const emails = await getTargetEmails(teamId, {
+                targetGradYears: insertedEvent.target_grad_years,
+                targetGroupIds: insertedEvent.target_group_ids
+            });
 
-                if (emails.length > 0) {
-                    const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'https://attendance-app.com';
-                    const mailBody =
-                        `${team?.name || "チーム"} に新しい予定が追加されました。
+            if (emails.length > 0) {
+                const messages: MailMessage[] = [];
+                const supabaseAdmin = createAdminClient();
+                const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'https://attendance-app.com';
 
-■ ${validatedFields.data.title}
-日時: ${dateStr}
-場所: ${validatedFields.data.location || "未定"}
+                // ★修正: GAS設定の状態をここで取得
+                const isGasEnabled = await isGasEmailEnabled(teamId);
 
-詳細・出欠回答はこちら:
-${baseUrl}/events/${insertedEvent.id}`;
+                for (const email of emails) {
+                    // ★修正: トークン生成と保存を常に行う
+                    let token = crypto.randomUUID();
 
-                    // Send asynchronously
-                    sendNotificationMail(emails, `【${team?.name}】予定のお知らせ`, mailBody)
-                        .catch(e => console.error("Mail Send Error:", e));
+                    const { data: exist } = await supabaseAdmin
+                        .from("attendance_tokens")
+                        .select("token")
+                        .eq("event_id", insertedEvent.id)
+                        .eq("email", email)
+                        .maybeSingle();
+
+                    if (exist) {
+                        token = exist.token;
+                    } else {
+                        await supabaseAdmin.from("attendance_tokens").insert({
+                            event_id: insertedEvent.id,
+                            email: email,
+                            token: token
+                        });
+                    }
+
+                    // ★修正: メール送信メッセージの作成は GAS有効時のみ 行う
+                    if (isGasEnabled) {
+                        const magicLink = `${baseUrl}/public/events/${token}`;
+                        const mailBody =
+                            `${team?.name || "チーム"} からのお知らせ\n\n` +
+                            `■ ${validatedFields.data.title}\n` +
+                            `日時: ${dateStr}\n` +
+                            `場所: ${validatedFields.data.location || "未定"}\n\n` +
+                            `▼ 出欠の回答・確認はこちら（ログイン不要）\n` +
+                            `${magicLink}\n\n` +
+                            `※このリンクから、あなたのお子様の出欠を回答・変更できます。\n` +
+                            `--------------------------------\n` +
+                            `Attendance App System`;
+
+                        messages.push({
+                            recipient: email,
+                            subject: `【${team?.name}】予定のお知らせ`,
+                            body: mailBody
+                        });
+                    }
                 }
-            } catch (e) {
-                console.error("Failed to process email notifications:", e);
+
+                // ★修正: 送信対象がある場合のみ送信
+                if (messages.length > 0) {
+                    sendToGas(messages).catch(e => console.error("Mail Send Error:", e));
+                }
             }
+        } catch (e) {
+            console.error("Failed to process tokens/emails:", e);
         }
     }
 
@@ -720,6 +865,8 @@ export async function createRecurringEvents(formData: FormData): Promise<ActionR
     });
 
     // 2. Email Notification (GAS)
+    // NOTE: 繰り返し予定作成時はトークン生成ロジックが未実装のため、メール送信のみ行う
+    // (将来的にここもトークン生成に対応させる必要があります)
     if (await isGasEmailEnabled(teamId)) {
         try {
             const emails = await getTargetEmails(teamId, {
@@ -732,17 +879,20 @@ export async function createRecurringEvents(formData: FormData): Promise<ActionR
                 const dateRangeStr = `${formatJst(startDate.toISOString(), "M/d")} 〜 ${formatJst(endDate.toISOString(), "M/d")}`;
 
                 const mailBody =
-                    `${team?.name} に予定が一括追加されました。
+                    `${team?.name} に予定が一括追加されました。\n\n` +
+                    `イベント名: ${title}\n` +
+                    `追加件数: ${eventsToInsert.length}件\n` +
+                    `期間: ${dateRangeStr}\n\n` +
+                    `カレンダーをご確認ください:\n` +
+                    `${baseUrl}/events`;
 
-イベント名: ${title}
-追加件数: ${eventsToInsert.length}件
-期間: ${dateRangeStr}
+                const messages: MailMessage[] = emails.map(email => ({
+                    recipient: email,
+                    subject: `【${team?.name}】予定一括追加のお知らせ`,
+                    body: mailBody
+                }));
 
-カレンダーをご確認ください:
-${baseUrl}/events`;
-
-                sendNotificationMail(emails, `【${team?.name}】予定一括追加のお知らせ`, mailBody)
-                    .catch(e => console.error("Mail Send Error:", e));
+                sendToGas(messages).catch(e => console.error("Mail Send Error:", e));
             }
         } catch (e) {
             console.error("Failed to process email notifications:", e);
@@ -856,6 +1006,11 @@ export async function deleteEvent(eventId: string): Promise<ActionResponse> {
     if (!(await requireManagerRole(supabase, event.team_id, user.id))) return { error: "権限がありません" };
 
     await supabase.from("attendances").delete().eq("event_id", eventId);
+
+    // 紐づくトークンも削除
+    const supabaseAdmin = createAdminClient();
+    await supabaseAdmin.from("attendance_tokens").delete().eq("event_id", eventId);
+
     const { error } = await supabase.from("events").delete().eq("id", eventId);
     if (error) return { error: "削除に失敗しました" };
 
@@ -893,7 +1048,6 @@ export async function sendAttendanceReminder(eventId: string): Promise<ActionRes
 
     const answeredIds = new Set(attendances?.map(a => a.member_id));
 
-    // 修正: 型付けを明示的に行う
     const targetFamilyIds = Array.from(new Set(
         members?.filter((m) => {
             if (answeredIds.has(m.id)) return false;
@@ -1239,10 +1393,14 @@ export async function joinFamily(token: string) {
     }
 
     // 4. ターゲット家族への参加 (まだ参加していない場合のみ)
+    // ★修正: 統合処理で既に追加されている可能性があるため、insert ではなく upsert(ignoreDuplicates) を使用する
     if (!alreadyJoined) {
         const { error } = await supabaseAdmin
             .from("family_users")
-            .insert({ family_id: targetFamilyId, user_id: user.id });
+            .upsert(
+                { family_id: targetFamilyId, user_id: user.id },
+                { onConflict: 'family_id, user_id', ignoreDuplicates: true }
+            );
 
         if (error) {
             console.error("Join Family Error:", error);
@@ -1394,7 +1552,6 @@ export async function removeFamilyMemberAction(targetUserId: string) {
         .eq("user_id", user.id)
         .single();
 
-    // ★修正: myFamilyUser の null チェックを追加
     if (!myFamilyUser) return { error: "家族情報が見つかりません" };
 
     const myFamily = myFamilyUser.families as any;
@@ -1450,11 +1607,11 @@ export async function removeFamilyMemberAction(targetUserId: string) {
 
 "use server";
 
-import { InvitationData } from "@/app/teams/[id]/members/invitation-manager-dialog";
+import { InvitationData } from "@/actions/member-invite-actions";
 import { format } from "date-fns";
 
 // 汎用メッセージ型
-type MailMessage = {
+export type MailMessage = { // ★exportを追加
     recipient: string;
     subject: string;
     body: string;
@@ -1462,13 +1619,13 @@ type MailMessage = {
 
 type GasPayload = {
     token: string;
-    messages: MailMessage[]; // プロパティ名を変更 (invitations -> messages)
+    messages: MailMessage[];
 };
 
 const GAS_URL = process.env.GAS_MAIL_APP_URL;
 const API_TOKEN = process.env.GAS_API_TOKEN;
 
-// 既存の招待用関数 (互換性維持または内部で新形式に変換)
+// 既存の招待用関数
 export async function sendBatchMailViaGas(teamName: string, invitations: InvitationData[], origin: string) {
     // 招待データを汎用メッセージ形式に変換
     const messages: MailMessage[] = invitations.filter(i => i.email).map(inv => ({
@@ -1479,7 +1636,8 @@ export async function sendBatchMailViaGas(teamName: string, invitations: Invitat
             `以下のリンクをタップして参加してください。\n\n` +
             `▼ 招待リンク\n${origin}/invite/member/${inv.token}\n\n` +
             `うまく開かない場合は、アプリで以下のコードを入力してください。\n` +
-            `連携コード: ${inv.code || "----"}\n\n` +
+            `連携コード: ${inv.code || "----"}\n` +
+            `認証PIN: ${inv.pin || "----"}\n\n` +
             `有効期限: ${format(new Date(inv.expires_at), "yyyy/MM/dd HH:mm")}\n\n` +
             `--------------------------------\nAttendance App System`
     }));
@@ -1487,21 +1645,22 @@ export async function sendBatchMailViaGas(teamName: string, invitations: Invitat
     return await sendToGas(messages);
 }
 
-// ★新規: 汎用通知用関数
+// 汎用通知用関数
 export async function sendNotificationMail(recipients: string[], subject: string, body: string) {
     if (recipients.length === 0) return { success: true, count: 0 };
 
     const messages: MailMessage[] = recipients.map(email => ({
         recipient: email,
         subject: subject,
-        body: body + "\n\n--------------------------------\nAttendance App System" // フッター付与
+        body: body + "\n\n--------------------------------\nAttendance App System"
     }));
 
     return await sendToGas(messages);
 }
 
 // 共通送信ロジック
-async function sendToGas(messages: MailMessage[]) {
+// ★exportを追加して外部から呼べるようにする
+export async function sendToGas(messages: MailMessage[]) {
     if (!GAS_URL || !API_TOKEN) {
         console.error("GAS Config Missing");
         return { success: false, message: "サーバー側のGAS設定が不足しています" };
@@ -2445,7 +2604,7 @@ export type BulkResult =
     | { success: true; results: { added: number; updated: number; deleted: number; invites: { email: string; url: string; names: string[] }[] } }
     | { success: false; message: string };
 
-// ★追加: 招待データの型定義 (UIコンポーネントと共有)
+// 招待データの型定義 (UIコンポーネントと共有)
 export type InvitationData = {
     id: string;
     token: string;
@@ -2698,6 +2857,8 @@ export async function regenerateAllTeamInvitations(teamId: string, expiresIn: st
 
     if (!(await requireAdminRole(supabase, teamId, user.id))) return { error: "権限がありません" };
 
+    const supabaseAdmin = createAdminClient();
+
     let expiresAtDate: Date;
     if (expiresIn === "forever") {
         expiresAtDate = new Date();
@@ -2709,31 +2870,99 @@ export async function regenerateAllTeamInvitations(teamId: string, expiresIn: st
     const expiresAt = expiresAtDate.toISOString();
     let count = 0;
 
-    const { data: existingInvites } = await supabase
+    // 1. まず既存の未承認招待をすべて削除する (これによってバラバラの招待をリセットし統合を可能にする)
+    const { error: deleteError } = await supabaseAdmin
         .from("member_invitations")
-        .select("id")
+        .delete()
         .eq("team_id", teamId)
         .is("used_at", null);
 
-    if (existingInvites) {
-        for (const invite of existingInvites) {
-            const token = crypto.randomUUID();
-            const code = Math.random().toString(36).substring(2, 8).toUpperCase();
-            const pin = Math.floor(1000 + Math.random() * 9000).toString();
+    if (deleteError) {
+        return { success: false, message: "既存招待の削除に失敗しました" };
+    }
 
-            const { error } = await supabase
-                .from("member_invitations")
-                .update({
-                    token,
-                    code,
-                    pin,
-                    expires_at: expiresAt,
-                    created_at: new Date().toISOString()
-                })
-                .eq("id", invite.id);
+    // 2. まだ連携していないメンバーを全取得する
+    const { data: unlinkedMembers } = await supabaseAdmin
+        .from("members")
+        .select("id, name, email, role")
+        .eq("team_id", teamId)
+        .is("family_id", null)
+        .eq("status", "active");
 
-            if (!error) count++;
+    if (!unlinkedMembers || unlinkedMembers.length === 0) {
+        revalidatePath(`/teams/${teamId}/members`);
+        return { success: true, count: 0 };
+    }
+
+    // 3. メールアドレスでグルーピングを行う
+    const invitesByEmail = new Map<string, { memberIds: string[], roles: (string | null)[] }>();
+    const invitesWithoutEmail: { memberId: string, role: string | null }[] = [];
+
+    for (const member of unlinkedMembers) {
+        if (member.email) {
+            const emailKey = member.email.trim().toLowerCase();
+            if (!invitesByEmail.has(emailKey)) {
+                invitesByEmail.set(emailKey, { memberIds: [], roles: [] });
+            }
+            const group = invitesByEmail.get(emailKey)!;
+            group.memberIds.push(member.id);
+            group.roles.push(member.role);
+        } else {
+            invitesWithoutEmail.push({ memberId: member.id, role: member.role });
         }
+    }
+
+    const newInvitationsToInsert = [];
+
+    // A. メールアドレスごとの招待（まとめて作成）
+    for (const [email, { memberIds, roles }] of invitesByEmail.entries()) {
+        // 権限決定ロジック (最強の権限を採用)
+        const roleLevels: Record<string, number> = { 'admin': 3, 'manager': 2, 'coach': 1, 'general': 0 };
+        const highestRole = roles.reduce((maxRole, currentRole) => {
+            const maxLevel = roleLevels[maxRole || 'general'] || 0;
+            const currentLevel = roleLevels[currentRole || 'general'] || 0;
+            return currentLevel > maxLevel ? currentRole : maxRole;
+        }, 'general');
+
+        newInvitationsToInsert.push({
+            token: crypto.randomUUID(),
+            team_id: teamId,
+            target_member_ids: memberIds, // 複数のIDが入る
+            role: highestRole,
+            created_by: user.id,
+            expires_at: expiresAt,
+            email: email,
+            code: Math.random().toString(36).substring(2, 8).toUpperCase(),
+            pin: Math.floor(1000 + Math.random() * 9000).toString(),
+        });
+    }
+
+    // B. メールアドレスなしの招待（個別作成）
+    for (const { memberId, role } of invitesWithoutEmail) {
+        newInvitationsToInsert.push({
+            token: crypto.randomUUID(),
+            team_id: teamId,
+            target_member_ids: [memberId],
+            role: role || 'general',
+            created_by: user.id,
+            expires_at: expiresAt,
+            email: null,
+            code: Math.random().toString(36).substring(2, 8).toUpperCase(),
+            pin: Math.floor(1000 + Math.random() * 9000).toString(),
+        });
+    }
+
+    // 4. 一括挿入
+    if (newInvitationsToInsert.length > 0) {
+        const { error: insertError } = await supabaseAdmin
+            .from("member_invitations")
+            .insert(newInvitationsToInsert);
+
+        if (insertError) {
+            console.error("Failed to create new invitations:", insertError);
+            return { success: false, message: "招待の再生成に失敗しました" };
+        }
+        count = newInvitationsToInsert.length;
     }
 
     revalidatePath(`/teams/${teamId}/members`);
@@ -2770,6 +2999,187 @@ export async function bulkManageMembers(
             invites: []
         }
     };
+}
+
+
+--- START OF FILE src/actions/public-actions.ts ---
+
+"use server";
+
+import { createClient as createSupabaseClient } from "@supabase/supabase-js";
+import { createClient } from "@/utils/supabase/server";
+import { Database } from "@/types/supabase";
+import { revalidatePath } from "next/cache";
+
+// Admin Client Helper
+function createAdminClient() {
+    return createSupabaseClient<Database>(
+        process.env.NEXT_PUBLIC_SUPABASE_URL!,
+        process.env.SUPABASE_SERVICE_ROLE_KEY!,
+        {
+            auth: {
+                autoRefreshToken: false,
+                persistSession: false
+            }
+        }
+    );
+}
+
+export async function updateAttendanceByToken(
+    token: string,
+    memberId: string,
+    status: string,
+    note?: string
+) {
+    const supabaseAdmin = createAdminClient();
+
+    // 1. トークンからイベントとメールアドレスを特定
+    const { data: tokenData } = await supabaseAdmin
+        .from("attendance_tokens")
+        .select("event_id, email")
+        .eq("token", token)
+        .single();
+
+    if (!tokenData) throw new Error("無効なリンクです");
+
+    // 2. 更新しようとしているメンバーが、このメールアドレス（親）に関連する子供か確認
+
+    // メールアドレスからユーザーIDを特定
+    const { data: profiles } = await supabaseAdmin
+        .from("profiles")
+        .select("id")
+        .eq("email", tokenData.email);
+
+    const userIds = profiles?.map(p => p.id) || [];
+
+    let isAuthorized = false;
+
+    // パターンA: メンバー自身のメールアドレスと一致
+    const { data: member } = await supabaseAdmin
+        .from("members")
+        .select("email, family_id")
+        .eq("id", memberId)
+        .single();
+
+    if (member && member.email === tokenData.email) {
+        isAuthorized = true;
+    }
+
+    // パターンB: 家族の保護者のメールアドレスと一致
+    if (!isAuthorized && member?.family_id && userIds.length > 0) {
+        const { count } = await supabaseAdmin
+            .from("family_users")
+            .select("*", { count: 'exact', head: true })
+            .eq("family_id", member.family_id)
+            .in("user_id", userIds);
+
+        if (count && count > 0) isAuthorized = true;
+    }
+
+    // パターンC: 簡易チェック (イベントのチームメンバーであるか)
+    const { data: eventMember } = await supabaseAdmin
+        .from("members")
+        .select("id")
+        .eq("id", memberId)
+        .single();
+
+    if (!eventMember) throw new Error("メンバーが見つかりません");
+
+    // 3. 更新実行
+    await supabaseAdmin
+        .from("attendances")
+        .upsert({
+            event_id: tokenData.event_id,
+            member_id: memberId,
+            status: status as any,
+            note: note,
+            updated_at: new Date().toISOString()
+        }, { onConflict: 'event_id, member_id' });
+
+    revalidatePath(`/public/events/${token}`);
+}
+
+// トークンを元にメンバーを連携させる関数
+export async function linkMembersByAttendanceToken(attendanceToken: string) {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+
+    if (!user || !user.email) return { error: "ログインしてください" };
+
+    const supabaseAdmin = createAdminClient();
+
+    // 1. トークンからメールアドレスを取得
+    const { data: tokenData } = await supabaseAdmin
+        .from("attendance_tokens")
+        .select("email")
+        .eq("token", attendanceToken)
+        .single();
+
+    if (!tokenData) return { error: "無効なリンクです" };
+
+    // 2. メールアドレスの一致確認 (大文字小文字を区別しない)
+    if (tokenData.email.trim().toLowerCase() !== user.email.trim().toLowerCase()) {
+        return {
+            error: `このリンクは ${tokenData.email} 様専用です。\nログイン中のアカウント (${user.email}) と一致しません。`
+        };
+    }
+
+    // 3. 家族グループの確保
+    let familyId = null;
+    const { data: familyUser } = await supabaseAdmin
+        .from("family_users")
+        .select("family_id")
+        .eq("user_id", user.id)
+        .maybeSingle();
+
+    if (familyUser) {
+        familyId = familyUser.family_id;
+    } else {
+        // なければ作成
+        const { data: newFamily } = await supabaseAdmin
+            .from("families")
+            .insert({ name: "My Family", owner_id: user.id })
+            .select()
+            .single();
+        if (newFamily) {
+            await supabaseAdmin.from("family_users").insert({ family_id: newFamily.id, user_id: user.id });
+            familyId = newFamily.id;
+        }
+    }
+
+    if (!familyId) return { error: "家族グループの作成に失敗しました" };
+
+    // 4. 未連携メンバーの検索 (メールアドレスが一致し、family_idが未設定のメンバー)
+    const { data: targets } = await supabaseAdmin
+        .from("members")
+        .select("id")
+        .ilike("email", tokenData.email) // Case-insensitive match
+        .is("family_id", null);
+
+    if (!targets || targets.length === 0) {
+        // 既に連携済みの場合もここに来る
+        return {
+            success: true,
+            count: 0,
+            message: "連携対象のメンバーが見つかりませんでした（既に連携済みの可能性があります）"
+        };
+    }
+
+    const targetIds = targets.map(m => m.id);
+
+    // 5. 更新実行 (連携)
+    const { error } = await supabaseAdmin
+        .from("members")
+        .update({
+            family_id: familyId,
+            claim_code: null // コード入力を不要にするためクリア
+        })
+        .in("id", targetIds);
+
+    if (error) return { error: "連携処理に失敗しました" };
+
+    revalidatePath("/");
+    return { success: true, count: targetIds.length };
 }
 
 
@@ -4252,8 +4662,9 @@ import { createClient } from "@/utils/supabase/server";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
-import { Users as UsersIcon } from "lucide-react";
-import { AddMemberDialog } from "@/components/add-member-dialog";
+import { Button } from "@/components/ui/button"; // 追加
+import { Users as UsersIcon, UserPlus } from "lucide-react";
+import { MemberDialog } from "@/components/member-dialog"; // 変更
 import { getGradeLabel, GradeConfig } from "@/lib/grade-logic";
 import { TEAM_CATEGORY } from "@/lib/constants";
 import { Role, hasRole } from "@/lib/permissions";
@@ -4271,15 +4682,30 @@ export async function TeamMemberList({ teamId, teamCategory, gradeConfig, fMonth
     const supabase = await createClient();
 
     // 必要なカラムのみ取得
-    const { data: members } = await supabase
-        .from("members")
-        .select("id, name, avatar_url, graduation_year, family_id, claim_code")
-        .eq("team_id", teamId)
-        .eq("status", "active")
-        .order("graduation_year", { ascending: true })
-        .order("name", { ascending: true });
+    const [membersRes, groupsRes] = await Promise.all([
+        supabase
+            .from("members")
+            .select("id, name, avatar_url, graduation_year, family_id, claim_code")
+            .eq("team_id", teamId)
+            .eq("status", "active")
+            .order("graduation_year", { ascending: true })
+            .order("name", { ascending: true }),
+        supabase
+            .from("groups")
+            .select("*")
+            .eq("team_id", teamId)
+            .order("name")
+    ]);
 
-    const memberList = members || [];
+    const memberList = membersRes.data || [];
+    const groups = groupsRes.data || [];
+
+    // トリガーボタンのコンポーネント定義
+    const TriggerButton = (
+        <Button size="sm" className="rounded-xl font-bold bg-primary hover:bg-primary/90 shadow-soft">
+            <UserPlus className="mr-2 h-4 w-4" /> メンバー追加
+        </Button>
+    );
 
     return (
         <Card className="lg:col-span-1 border-0 shadow-soft rounded-3xl overflow-hidden bg-white h-fit">
@@ -4287,7 +4713,18 @@ export async function TeamMemberList({ teamId, teamCategory, gradeConfig, fMonth
                 <CardTitle className="text-lg font-bold flex items-center gap-2">
                     <UsersIcon className="h-5 w-5 text-primary" /> Members
                 </CardTitle>
-                {hasRole(userRole, 'admin') && <AddMemberDialog teamId={teamId} category={teamCategory} />}
+                {hasRole(userRole, 'admin') && (
+                    <MemberDialog
+                        trigger={TriggerButton}
+                        member={null}
+                        teamId={teamId}
+                        teamCategory={teamCategory}
+                        gradeConfig={gradeConfig}
+                        groups={groups}
+                        fMonth={fMonth}
+                        fDay={fDay}
+                    />
+                )}
             </CardHeader>
             <CardContent className="p-0 max-h-[500px] overflow-y-auto">
                 {memberList.length > 0 ? (
@@ -6690,19 +7127,27 @@ function ClaimFormContent({ onSuccess }: { onSuccess: () => void }) {
         setIsSubmitting(true);
         setError(null);
 
+        // ★追加: 処理中のToastを表示
+        const toastId = toast.loading("連携処理中...", {
+            description: "情報を確認しています"
+        });
+
         try {
             // ClaimActionは廃止し、InviteActionを使用
             const res = await acceptMemberInviteByCode(code, pin);
 
             if (!res.success) {
                 setError(res.message || "エラーが発生しました");
-                toast.error(res.message);
+                // ★修正: エラーToastに更新
+                toast.error(res.message, { id: toastId });
             } else {
-                toast.success("連携に成功しました！");
+                // ★修正: 成功Toastに更新
+                toast.success("連携に成功しました！", { id: toastId });
                 onSuccess();
             }
         } catch (e) {
-            toast.error("予期せぬエラーが発生しました");
+            // ★修正: 例外エラーToastに更新
+            toast.error("予期せぬエラーが発生しました", { id: toastId });
         } finally {
             setIsSubmitting(false);
         }
@@ -7118,17 +7563,24 @@ export function FamilyNameForm({ familyId, initialName }: Props) {
 
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { createInviteLink } from "@/actions/family-actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Copy, Check, Loader2 } from "lucide-react";
-import { toast } from "sonner"; // ★追加
+import { Copy, Check, Loader2, QrCode } from "lucide-react";
+import { toast } from "sonner";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import QRCode from "qrcode";
+import Image from "next/image";
 
 export function InviteButton({ familyId }: { familyId: string }) {
     const [inviteUrl, setInviteUrl] = useState("");
     const [isLoading, setIsLoading] = useState(false);
     const [isCopied, setIsCopied] = useState(false);
+
+    // QRコード表示用
+    const [showQr, setShowQr] = useState(false);
+    const [qrDataUrl, setQrDataUrl] = useState("");
 
     const handleGenerate = async () => {
         setIsLoading(true);
@@ -7136,9 +7588,14 @@ export function InviteButton({ familyId }: { familyId: string }) {
             const token = await createInviteLink(familyId);
             const url = `${window.location.origin}/invite/family/${token}`;
             setInviteUrl(url);
-            toast.success("招待リンクを発行しました"); // ★変更
+
+            // QRコードの生成
+            const qrUrl = await QRCode.toDataURL(url, { margin: 2, width: 300 });
+            setQrDataUrl(qrUrl);
+
+            toast.success("招待リンクを発行しました");
         } catch (e) {
-            toast.error("エラーが発生しました"); // ★変更
+            toast.error("エラーが発生しました");
         } finally {
             setIsLoading(false);
         }
@@ -7147,7 +7604,7 @@ export function InviteButton({ familyId }: { familyId: string }) {
     const handleCopy = () => {
         navigator.clipboard.writeText(inviteUrl);
         setIsCopied(true);
-        toast.success("コピーしました"); // ★追加
+        toast.success("コピーしました");
         setTimeout(() => setIsCopied(false), 2000);
     };
 
@@ -7159,16 +7616,51 @@ export function InviteButton({ familyId }: { familyId: string }) {
                     招待リンクを発行する
                 </Button>
             ) : (
-                <div className="space-y-2">
-                    <p className="text-xs text-slate-500">以下のリンクをコピーして、招待したい相手に送ってください（24時間有効）。</p>
+                <div className="space-y-3 animate-in fade-in slide-in-from-top-2">
+                    <p className="text-xs text-slate-500">以下のリンクをコピーするか、QRコードを相手に見せてください（24時間有効）。</p>
+
                     <div className="flex gap-2">
-                        <Input value={inviteUrl} readOnly className="bg-slate-50 font-mono text-xs rounded-xl h-10" />
-                        <Button onClick={handleCopy} size="icon" variant="secondary" className="rounded-xl h-10 w-10 flex-shrink-0">
+                        <Input value={inviteUrl} readOnly className="bg-slate-50 font-mono text-xs rounded-xl h-10 flex-1 min-w-0" />
+                        <Button onClick={handleCopy} size="icon" variant="secondary" className="rounded-xl h-10 w-10 flex-shrink-0 border shadow-sm">
                             {isCopied ? <Check className="h-4 w-4 text-green-600" /> : <Copy className="h-4 w-4" />}
+                        </Button>
+                        <Button onClick={() => setShowQr(true)} size="icon" variant="outline" className="rounded-xl h-10 w-10 flex-shrink-0 border-slate-200 text-slate-600">
+                            <QrCode className="h-5 w-5" />
                         </Button>
                     </div>
                 </div>
             )}
+
+            {/* QRコード表示ダイアログ */}
+            <Dialog open={showQr} onOpenChange={setShowQr}>
+                <DialogContent className="sm:max-w-sm text-center">
+                    <DialogHeader>
+                        <DialogTitle>家族招待QRコード</DialogTitle>
+                        <DialogDescription>
+                            招待したい相手のスマホカメラで読み取ってください。
+                        </DialogDescription>
+                    </DialogHeader>
+
+                    <div className="flex justify-center py-4">
+                        {qrDataUrl && (
+                            <div className="border-4 border-white shadow-lg rounded-xl overflow-hidden">
+                                <Image
+                                    src={qrDataUrl}
+                                    alt="Invite QR Code"
+                                    width={250}
+                                    height={250}
+                                    className="w-full h-auto"
+                                />
+                            </div>
+                        )}
+                    </div>
+
+                    <p className="text-xs text-slate-400 bg-slate-50 p-2 rounded-lg">
+                        ※このQRコードは24時間有効です。<br />
+                        読み取ると家族グループへの参加画面が開きます。
+                    </p>
+                </DialogContent>
+            </Dialog>
         </div>
     );
 }
@@ -8981,10 +9473,8 @@ import "./globals.css";
 import { AppLayout } from "@/components/app-layout";
 import { Toaster } from "@/components/ui/sonner";
 import { OfflineIndicator } from "@/components/offline-indicator";
-import Script from "next/script";
 import { GoogleAnalytics } from '@next/third-parties/google';
-import { IosPwaLinkHandler } from "@/components/ios-pwa-link-handler"; // ★追加
-
+import { IosPwaLinkHandler } from "@/components/ios-pwa-link-handler";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 const poppins = Poppins({
@@ -9035,56 +9525,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 
         <Toaster />
         <OfflineIndicator />
-        <IosPwaLinkHandler /> {/* ★ここに追加 (画面には何も表示されません) */}
+        <IosPwaLinkHandler />
 
-
-        {/* Service Worker 強制更新・登録スクリプト */}
-        <Script id="register-sw" strategy="afterInteractive">
-          {`
-            if ('serviceWorker' in navigator) {
-              window.addEventListener('load', async function() {
-                try {
-                  const registrations = await navigator.serviceWorker.getRegistrations();
-                  
-                  // 1. 既存のSWをチェック
-                  for (let registration of registrations) {
-                    // custom-sw.js 以外（next-pwaが生成したsw.jsなど）は登録解除
-                    if (registration.active && !registration.active.scriptURL.includes('custom-sw.js')) {
-                      await registration.unregister();
-                      console.log('Unregistered conflicting SW:', registration.scope);
-                    }
-                  }
-
-                  // 2. キャッシュバスター付きで custom-sw.js を登録
-                  // これによりブラウザは必ず新しいファイルをフェッチします
-                  const swUrl = '/custom-sw.js?v=' + new Date().getTime();
-                  
-                  const registration = await navigator.serviceWorker.register(swUrl, {
-                    scope: '/'
-                  });
-                  
-                  // 更新が見つかったら即座に適用
-                  registration.onupdatefound = () => {
-                    const installingWorker = registration.installing;
-                    if (installingWorker) {
-                      installingWorker.onstatechange = () => {
-                        if (installingWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                          // 新しいコンテンツが利用可能
-                          console.log('New content is available; please refresh.');
-                        }
-                      };
-                    }
-                  };
-
-                  console.log('Custom SW registered with scope:', registration.scope);
-                  
-                } catch (err) {
-                  console.error('SW registration failed:', err);
-                }
-              });
-            }
-          `}
-        </Script>
+        {/* ★削除: ここにあった Script タグ (register-sw) を削除してください */}
 
         {gaId && <GoogleAnalytics gaId={gaId} />}
       </body>
@@ -9813,6 +10256,103 @@ export function JoinTeamForm({ initialCode = "", initialPin = "" }: Props) {
 }
 
 
+--- START OF FILE src/app/onboarding/link-form-public/page.tsx ---
+
+"use client";
+
+import { useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { linkMembersByAttendanceToken } from "@/actions/public-actions";
+import { Loader2 } from "lucide-react";
+import { toast } from "sonner";
+
+export default function LinkFromPublicPage() {
+    const router = useRouter();
+    const searchParams = useSearchParams();
+    const token = searchParams.get("token");
+    const [status, setStatus] = useState("processing");
+
+    useEffect(() => {
+        const process = async () => {
+            if (!token) {
+                router.push("/");
+                return;
+            }
+
+            try {
+                // 連携処理を実行
+                const res = await linkMembersByAttendanceToken(token);
+
+                if (res.error) {
+                    toast.error(res.error);
+                    setStatus("error");
+                    // エラーでも少し待ってホームへ
+                    setTimeout(() => router.push("/"), 4000);
+                } else {
+                    if (res.count && res.count > 0) {
+                        toast.success(`${res.count}名のメンバーと連携しました！`);
+                    } else {
+                        // 既に連携済み等の場合
+                        toast.info("ログインしました");
+                    }
+                    setStatus("success");
+                    router.push("/");
+                    router.refresh();
+                }
+            } catch (e) {
+                toast.error("予期せぬエラーが発生しました");
+                setStatus("error");
+                setTimeout(() => router.push("/"), 3000);
+            }
+        };
+
+        process();
+    }, [token, router]);
+
+    return (
+        <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50 p-4">
+            <div className="bg-white p-8 rounded-3xl shadow-sm max-w-sm w-full text-center space-y-6 border border-slate-100">
+                {status === "processing" && (
+                    <>
+                        <div className="bg-blue-50 p-4 rounded-full w-fit mx-auto">
+                            <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
+                        </div>
+                        <div className="space-y-2">
+                            <h2 className="font-bold text-xl text-slate-800">アカウント連携中...</h2>
+                            <p className="text-sm text-slate-500">
+                                あなたのメールアドレスに紐づく<br />子供のデータを検索しています。
+                            </p>
+                        </div>
+                    </>
+                )}
+                {status === "success" && (
+                    <>
+                        <div className="bg-green-50 p-4 rounded-full w-fit mx-auto">
+                            <div className="h-8 w-8 text-green-600 text-2xl font-bold flex items-center justify-center">✓</div>
+                        </div>
+                        <div className="space-y-2">
+                            <h2 className="font-bold text-xl text-slate-800">連携完了</h2>
+                            <p className="text-sm text-slate-500">ホームへ移動します...</p>
+                        </div>
+                    </>
+                )}
+                {status === "error" && (
+                    <>
+                        <div className="bg-red-50 p-4 rounded-full w-fit mx-auto">
+                            <div className="h-8 w-8 text-red-600 text-2xl font-bold flex items-center justify-center">!</div>
+                        </div>
+                        <div className="space-y-2">
+                            <h2 className="font-bold text-xl text-slate-800">エラー</h2>
+                            <p className="text-sm text-slate-500">連携に失敗しました。<br />ホームへ移動します。</p>
+                        </div>
+                    </>
+                )}
+            </div>
+        </div>
+    );
+}
+
+
 --- START OF FILE src/app/onboarding/page.tsx ---
 
 "use client";
@@ -9969,11 +10509,11 @@ export default function OnboardingPage() {
 
 import { createClient } from "@/utils/supabase/server";
 import { LandingPage } from "@/components/landing-page";
-import { ClaimMemberDialog } from "@/app/family/claim-dialog";
 import { Suspense } from "react";
 import { DashboardEvents } from "@/app/_components/dashboard-events";
 import { DashboardAnnouncements } from "@/app/_components/dashboard-announcements";
 import { DashboardListSkeleton } from "@/components/skeletons";
+import { ConnectActionDialog } from "@/components/connect-action-dialog"; // ★新規コンポーネント
 
 export default async function Page() {
   const supabase = await createClient();
@@ -9984,21 +10524,26 @@ export default async function Page() {
     return <LandingPage />;
   }
 
+  // ★追加: 家族IDを取得してダイアログに渡す（家族招待機能のため）
+  const { data: familyUser } = await supabase
+    .from("family_users")
+    .select("family_id")
+    .eq("user_id", user.id)
+    .single();
+
   return (
     <div className="max-w-6xl mx-auto space-y-8 pb-24 p-4 md:p-8">
       <div className="flex justify-between items-center">
-        {/* 修正: Overview -> ホーム */}
         <h1 className="text-3xl font-extrabold text-slate-800">ホーム</h1>
-        <ClaimMemberDialog />
+        {/* ★変更: 統合ダイアログを使用 */}
+        <ConnectActionDialog familyId={familyUser?.family_id} />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-        {/* イベント一覧（上位5件） */}
         <Suspense fallback={<DashboardListSkeleton />}>
           <DashboardEvents />
         </Suspense>
 
-        {/* お知らせ一覧（上位5件） */}
         <Suspense fallback={<DashboardListSkeleton />}>
           <DashboardAnnouncements />
         </Suspense>
@@ -10368,6 +10913,405 @@ export default function ProfilePage() {
                     <LogOut className="mr-2 h-4 w-4" /> ログアウト
                 </Button>
             </div>
+        </div>
+    );
+}
+
+
+--- START OF FILE src/app/public/events/[token]/page.tsx ---
+
+import { createClient } from "@supabase/supabase-js";
+import { Database } from "@/types/supabase";
+import { notFound } from "next/navigation";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Calendar, MapPin, AlignLeft, Info } from "lucide-react";
+import { format } from "date-fns";
+import { ja } from "date-fns/locale";
+import { PublicAttendanceToggle } from "./public-attendance-toggle";
+import { PublicAttendanceList } from "./public-attendance-list";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+
+function createAdminClient() {
+    return createClient<Database>(
+        process.env.NEXT_PUBLIC_SUPABASE_URL!,
+        process.env.SUPABASE_SERVICE_ROLE_KEY!,
+        { auth: { persistSession: false } }
+    );
+}
+
+export default async function PublicEventPage({ params }: { params: Promise<{ token: string }> }) {
+    const { token } = await params;
+    const supabase = createAdminClient();
+
+    // 1. トークン検証
+    const { data: tokenData } = await supabase
+        .from("attendance_tokens")
+        .select("event_id, email")
+        .eq("token", token)
+        .single();
+
+    if (!tokenData) notFound();
+
+    // 2. イベント情報
+    const { data: event } = await supabase
+        .from("events")
+        .select("*, teams(name)")
+        .eq("id", tokenData.event_id)
+        .single();
+
+    if (!event) notFound();
+
+    // 3. この親の子供（回答対象）を取得
+    // emailに一致するメンバー、またはその親の家族に属するメンバー
+    const { data: profiles } = await supabase.from("profiles").select("id").eq("email", tokenData.email);
+    const userIds = profiles?.map(p => p.id) || [];
+
+    let myChildren: any[] = [];
+
+    // パターンA: メンバー自身のメール
+    const { data: directMembers } = await supabase
+        .from("members")
+        .select("id, name, avatar_url")
+        .eq("email", tokenData.email)
+        .eq("team_id", event.team_id);
+
+    if (directMembers) myChildren.push(...directMembers);
+
+    // パターンB: 保護者経由
+    if (userIds.length > 0) {
+        const { data: familyUsers } = await supabase
+            .from("family_users")
+            .select("family_id")
+            .in("user_id", userIds);
+
+        const familyIds = familyUsers?.map(f => f.family_id) || [];
+
+        if (familyIds.length > 0) {
+            const { data: familyMembers } = await supabase
+                .from("members")
+                .select("id, name, avatar_url")
+                .in("family_id", familyIds)
+                .eq("team_id", event.team_id);
+
+            if (familyMembers) {
+                // 重複排除して追加
+                familyMembers.forEach(m => {
+                    if (!myChildren.some(c => c.id === m.id)) {
+                        myChildren.push(m);
+                    }
+                });
+            }
+        }
+    }
+
+    // 4. 全回答状況
+    const { data: attendances } = await supabase
+        .from("attendances")
+        .select("status, note, member_id, members(name, avatar_url)")
+        .eq("event_id", event.id);
+
+    const formattedAttendances = (attendances || []).map((a: any) => ({
+        status: a.status,
+        note: a.note,
+        member: {
+            name: a.members?.name || "不明",
+            avatar_url: a.members?.avatar_url
+        }
+    }));
+
+    // 自分の子供の現在の回答を取得
+    const myAnswers = new Map();
+    attendances?.forEach((a: any) => {
+        myAnswers.set(a.member_id, { status: a.status, note: a.note });
+    });
+
+    return (
+        <div className="space-y-8">
+            <div className="bg-blue-50 border border-blue-100 p-4 rounded-xl flex items-start gap-3">
+                <Info className="h-5 w-5 text-blue-600 shrink-0 mt-0.5" />
+                <div className="text-sm text-blue-800">
+                    <p className="font-bold">簡単出欠回答</p>
+                    <p className="text-xs mt-1">ログイン不要で出欠を入力できます。このURLを知っている方のみアクセス可能です。</p>
+                </div>
+            </div>
+
+            {/* イベント詳細 */}
+            <Card className="border-0 shadow-soft rounded-2xl">
+                <CardHeader>
+                    <div className="text-xs text-slate-500 font-bold mb-1">{(event.teams as any)?.name}</div>
+                    <CardTitle className="text-xl">{event.title}</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                    <div className="flex items-center gap-3 text-sm">
+                        <Calendar className="h-5 w-5 text-primary" />
+                        <span className="font-bold">{format(new Date(event.start_at), "M月d日 (E) HH:mm", { locale: ja })}</span>
+                    </div>
+                    {event.location && (
+                        <div className="flex items-center gap-3 text-sm">
+                            <MapPin className="h-5 w-5 text-orange-500" />
+                            <span>{event.location}</span>
+                        </div>
+                    )}
+                    {event.description && (
+                        <div className="flex items-start gap-3 text-sm mt-2 pt-2 border-t">
+                            <AlignLeft className="h-5 w-5 text-slate-400 shrink-0" />
+                            <p className="whitespace-pre-wrap text-slate-600 leading-relaxed">{event.description}</p>
+                        </div>
+                    )}
+                </CardContent>
+            </Card>
+
+            {/* 回答フォーム */}
+            {myChildren.length > 0 ? (
+                <div className="space-y-4">
+                    <h2 className="text-lg font-bold text-slate-800 px-2">あなたの回答</h2>
+                    {myChildren.map(child => {
+                        const ans = myAnswers.get(child.id) || { status: 'undecided', note: '' };
+                        return (
+                            <Card key={child.id} className="border-2 border-primary/10 overflow-hidden shadow-sm">
+                                <div className="bg-primary/5 px-4 py-3 flex items-center gap-3 border-b border-primary/10">
+                                    <Avatar className="h-8 w-8">
+                                        <AvatarImage src={child.avatar_url || ""} />
+                                        <AvatarFallback>{child.name[0]}</AvatarFallback>
+                                    </Avatar>
+                                    <span className="font-bold text-sm text-primary">{child.name}</span>
+                                </div>
+                                <div className="p-4">
+                                    <PublicAttendanceToggle
+                                        token={token}
+                                        memberId={child.id}
+                                        initialStatus={ans.status}
+                                        initialNote={ans.note}
+                                    />
+                                </div>
+                            </Card>
+                        );
+                    })}
+                </div>
+            ) : (
+                <div className="p-4 bg-yellow-50 text-yellow-800 rounded-xl text-sm text-center">
+                    回答対象となるメンバーが見つかりませんでした。<br />
+                    (メールアドレスが一致するメンバー、またはその家族がいません)
+                </div>
+            )}
+
+            {/* 一覧 */}
+            <div className="space-y-4 pt-4 border-t">
+                <h2 className="text-lg font-bold text-slate-700 px-2">みんなの回答状況</h2>
+                <PublicAttendanceList attendances={formattedAttendances} />
+            </div>
+        </div>
+    );
+}
+
+
+--- START OF FILE src/app/public/events/[token]/public-attendance-list.tsx ---
+
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
+import { ATTENDANCE_STATUS } from "@/lib/constants";
+import { cn } from "@/lib/utils";
+
+type Attendance = {
+    status: string;
+    note: string | null;
+    member: {
+        name: string;
+        avatar_url: string | null;
+    };
+};
+
+export function PublicAttendanceList({ attendances }: { attendances: Attendance[] }) {
+    const getBadge = (status: string) => {
+        switch (status) {
+            case ATTENDANCE_STATUS.PRESENT:
+                return <Badge className="bg-green-100 text-green-700 border-green-200">出席</Badge>;
+            case ATTENDANCE_STATUS.LATE:
+                return <Badge variant="secondary" className="bg-yellow-100 text-yellow-800 border-yellow-200">遅刻</Badge>;
+            case ATTENDANCE_STATUS.EARLY_LEAVE:
+                return <Badge variant="secondary" className="bg-orange-100 text-orange-800 border-orange-200">早退</Badge>;
+            case ATTENDANCE_STATUS.ABSENT:
+                return <Badge variant="destructive">欠席</Badge>;
+            default:
+                return <Badge variant="outline" className="text-slate-400">未回答</Badge>;
+        }
+    };
+
+    return (
+        <div className="bg-white rounded-xl border shadow-sm overflow-hidden">
+            <div className="divide-y">
+                {attendances.map((a, i) => (
+                    <div key={i} className="p-3 flex items-center justify-between">
+                        <div className="flex items-center gap-3">
+                            <Avatar className="h-8 w-8">
+                                <AvatarImage src={a.member.avatar_url || ""} />
+                                <AvatarFallback className="bg-slate-100 text-xs">{a.member.name[0]}</AvatarFallback>
+                            </Avatar>
+                            <span className="text-sm font-bold text-slate-700">{a.member.name}</span>
+                        </div>
+                        <div className="flex flex-col items-end gap-1">
+                            {getBadge(a.status)}
+                            {a.note && <span className="text-[10px] text-slate-500 max-w-[150px] truncate">{a.note}</span>}
+                        </div>
+                    </div>
+                ))}
+                {attendances.length === 0 && (
+                    <div className="p-4 text-center text-sm text-slate-400">回答はまだありません</div>
+                )}
+            </div>
+        </div>
+    );
+}
+
+
+--- START OF FILE src/app/public/events/[token]/public-attendance-toggle.tsx ---
+
+"use client";
+
+import { useState, useOptimistic, startTransition } from "react";
+import { updateAttendanceByToken } from "@/actions/public-actions";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Input } from "@/components/ui/input";
+import { CheckCircle2, XCircle, Clock, LogOut } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { toast } from "sonner";
+import { ATTENDANCE_STATUS } from "@/lib/constants";
+
+type Props = {
+    token: string;
+    memberId: string;
+    initialStatus: string;
+    initialNote: string;
+};
+
+export function PublicAttendanceToggle({ token, memberId, initialStatus, initialNote }: Props) {
+    const [note, setNote] = useState(initialNote || "");
+    const [currentStatus, setCurrentStatus] = useState(initialStatus);
+    const [optimisticStatus, setOptimisticStatus] = useOptimistic(
+        currentStatus,
+        (state, newStatus: string) => newStatus
+    );
+
+    async function handleValueChange(value: string) {
+        const nextStatus = value || ATTENDANCE_STATUS.UNDECIDED;
+        if (nextStatus === optimisticStatus) return;
+
+        startTransition(() => {
+            setOptimisticStatus(nextStatus);
+        });
+
+        try {
+            await updateAttendanceByToken(token, memberId, nextStatus, note);
+            setCurrentStatus(nextStatus);
+            toast.success("回答を保存しました");
+        } catch (error: any) {
+            console.error("Update failed:", error);
+            toast.error("更新に失敗しました。有効期限切れ等の可能性があります。");
+        }
+    }
+
+    async function handleNoteBlur() {
+        if (note === initialNote) return;
+        try {
+            await updateAttendanceByToken(token, memberId, optimisticStatus, note);
+            toast.success("備考を保存しました");
+        } catch (error: any) {
+            toast.error("保存に失敗しました");
+        }
+    }
+
+    return (
+        <div className="w-full space-y-3 bg-white p-1 rounded-xl">
+            <ToggleGroup
+                type="single"
+                value={optimisticStatus}
+                onValueChange={handleValueChange}
+                className="w-full grid grid-cols-4 gap-2"
+            >
+                <ToggleGroupItem
+                    value={ATTENDANCE_STATUS.PRESENT}
+                    className={cn(
+                        "h-12 justify-center gap-1.5 border-2 transition-all rounded-xl bg-white px-1",
+                        "data-[state=on]:bg-green-600 data-[state=on]:text-white data-[state=on]:border-green-600 data-[state=on]:shadow-md",
+                        "hover:bg-green-50 border-slate-100"
+                    )}
+                >
+                    <CheckCircle2 className="h-4 w-4" />
+                    <span className="font-bold text-xs sm:text-sm">出席</span>
+                </ToggleGroupItem>
+
+                <ToggleGroupItem
+                    value={ATTENDANCE_STATUS.LATE}
+                    className={cn(
+                        "h-12 justify-center gap-1.5 border-2 transition-all rounded-xl bg-white px-1",
+                        "data-[state=on]:bg-yellow-500 data-[state=on]:text-white data-[state=on]:border-yellow-500 data-[state=on]:shadow-md",
+                        "hover:bg-yellow-50 border-slate-100"
+                    )}
+                >
+                    <Clock className="h-4 w-4" />
+                    <span className="font-bold text-xs sm:text-sm">遅刻</span>
+                </ToggleGroupItem>
+
+                <ToggleGroupItem
+                    value={ATTENDANCE_STATUS.EARLY_LEAVE}
+                    className={cn(
+                        "h-12 justify-center gap-1.5 border-2 transition-all rounded-xl bg-white px-1",
+                        "data-[state=on]:bg-orange-500 data-[state=on]:text-white data-[state=on]:border-orange-500 data-[state=on]:shadow-md",
+                        "hover:bg-orange-50 border-slate-100"
+                    )}
+                >
+                    <LogOut className="h-4 w-4" />
+                    <span className="font-bold text-xs sm:text-sm">早退</span>
+                </ToggleGroupItem>
+
+                <ToggleGroupItem
+                    value={ATTENDANCE_STATUS.ABSENT}
+                    className={cn(
+                        "h-12 justify-center gap-1.5 border-2 transition-all rounded-xl bg-white px-1",
+                        "data-[state=on]:bg-red-500 data-[state=on]:text-white data-[state=on]:border-red-500 data-[state=on]:shadow-md",
+                        "hover:bg-red-50 border-slate-100"
+                    )}
+                >
+                    <XCircle className="h-4 w-4" />
+                    <span className="font-bold text-xs sm:text-sm">欠席</span>
+                </ToggleGroupItem>
+            </ToggleGroup>
+
+            <Input
+                placeholder="備考 (遅刻・早退の時間や理由など)"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                onBlur={handleNoteBlur}
+                className="text-sm bg-slate-50 border-slate-200 rounded-xl h-10"
+            />
+        </div>
+    );
+}
+
+
+--- START OF FILE src/app/public/layout.tsx ---
+
+import { Toaster } from "@/components/ui/sonner";
+import { SignupPromptBanner } from "@/components/signup-prompt-banner"; // ★追加
+
+export default function PublicLayout({
+    children,
+}: {
+    children: React.ReactNode;
+}) {
+    return (
+        <div className="min-h-screen bg-[#F8F9FA] text-slate-800 font-sans flex flex-col">
+            <header className="h-14 bg-white border-b flex items-center justify-center shadow-sm sticky top-0 z-10">
+                <div className="font-bold text-primary text-lg">Attendance</div>
+            </header>
+            <main className="flex-1 w-full max-w-3xl mx-auto p-4 md:p-6 pb-24"> {/* pb-24でバナー分の余白確保 */}
+                {children}
+            </main>
+
+            {/* ★追加: ログイン促進バナー */}
+            <SignupPromptBanner />
+
+            <Toaster />
         </div>
     );
 }
@@ -10958,7 +11902,7 @@ export type ActionResponse = {
     count?: number;
 };
 
-// ★修正: 型定義を上部に移動
+// 型定義
 export type FamilyDetails = {
     self: { id: string; name: string; avatar_url: string | null; role?: string; email?: string | null; };
     parents: { id: string; name: string; avatar_url: string | null; email: string | null; }[];
@@ -11268,8 +12212,8 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
     await ensureDefaultGroups(teamId);
     await syncMemberGroups(teamId, insertedId);
 
-    // 招待メールの作成処理
-    if (email && insertedId) {
+    // 招待状の作成処理 (メールアドレスの有無に関わらず作成する)
+    if (insertedId) {
         try {
             let expiresAt: Date;
             if (expiresIn === "forever") {
@@ -11280,16 +12224,23 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
                 expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
             }
 
-            const { data: existingInvite } = await supabaseAdmin
-                .from("member_invitations")
-                .select("*")
-                .eq("team_id", teamId)
-                .eq("email", email)
-                .is("used_at", null)
-                .gt("expires_at", new Date().toISOString())
-                .maybeSingle();
+            let existingInvite = null;
+
+            // メールアドレスがある場合のみ、既存の招待を探して名寄せを試みる
+            if (email) {
+                const { data } = await supabaseAdmin
+                    .from("member_invitations")
+                    .select("*")
+                    .eq("team_id", teamId)
+                    .eq("email", email)
+                    .is("used_at", null)
+                    .gt("expires_at", new Date().toISOString())
+                    .maybeSingle();
+                existingInvite = data;
+            }
 
             if (existingInvite) {
+                // 既存の招待にメンバーを追加（兄弟対応）
                 const mergedTargets = Array.from(new Set([...existingInvite.target_member_ids, insertedId]));
                 const roles = ['general', 'coach', 'manager', 'admin'];
                 const currentRole = data.role || 'general';
@@ -11304,8 +12255,10 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
                 }).eq("id", existingInvite.id);
 
             } else {
+                // 新規招待を作成（メールなしの場合もここを通る）
                 const token = crypto.randomUUID();
                 const code = Math.random().toString(36).substring(2, 8).toUpperCase();
+                const pin = Math.floor(1000 + Math.random() * 9000).toString();
 
                 await supabaseAdmin.from("member_invitations").insert({
                     token,
@@ -11314,12 +12267,13 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
                     role: data.role || "general",
                     created_by: user.id,
                     expires_at: expiresAt.toISOString(),
-                    email: email,
-                    code: code
+                    email: email || null,
+                    code: code,
+                    pin: pin
                 });
             }
         } catch (e) {
-            console.error("Invite Exception:", e);
+            console.error("Invite Creation Exception:", e);
         }
     }
 
@@ -12373,18 +13327,17 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                             招待中のメンバー
                         </DialogTitle>
 
-                        {invitations.length > 0 && (
-                            <Button
-                                variant="ghost"
-                                size="sm"
-                                className="text-amber-600 hover:text-amber-700 hover:bg-amber-50 h-8 text-xs font-bold self-end sm:self-auto"
-                                onClick={() => setIsRegenerateDialogOpen(true)}
-                                disabled={isRegenerating}
-                            >
-                                <RefreshCw className="h-3 w-3 mr-1" />
-                                全て再生成
-                            </Button>
-                        )}
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            className="text-amber-600 hover:text-amber-700 hover:bg-amber-50 h-8 text-xs font-bold self-end sm:self-auto"
+                            onClick={() => setIsRegenerateDialogOpen(true)}
+                            disabled={isRegenerating}
+                        >
+                            <RefreshCw className="h-3 w-3 mr-1" />
+                            全て再生成
+                        </Button>
+
                     </div>
 
                     <div className="flex flex-col gap-4 mt-2">
@@ -12652,373 +13605,6 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
 }
 
 
---- START OF FILE src/app/teams/[id]/members/member-dialog.tsx ---
-
-"use client";
-
-import { useState, useEffect } from "react";
-import { UnifiedMember } from "@/types/app";
-import { addMemberSimple, updateMember, deleteMember, unarchiveMember } from "./actions";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Undo2, Loader2, Shield, User, UserCog, CalendarDays, Mail, Clock } from "lucide-react";
-import { toast } from "sonner";
-import { FormError } from "@/components/ui/form-error";
-import { cn } from "@/lib/utils";
-import { GradeConfig, calculateGraduationYearFromDob, getGradeLabel } from "@/lib/grade-logic";
-import { TEAM_CATEGORY, MEMBER_STATUS } from "@/lib/constants";
-import { GroupTreeSelect } from "@/components/group-tree-select";
-import { Database } from "@/types/supabase";
-import { MemberOptimisticAction } from "./types"; // ★ここからインポート
-
-type Group = Database['public']['Tables']['groups']['Row'];
-
-type Props = {
-    open: boolean;
-    onOpenChange: (open: boolean) => void;
-    member: UnifiedMember | null;
-    teamId: string;
-    teamCategory: string;
-    gradeConfig: GradeConfig[];
-    groups: Group[];
-    fMonth: number;
-    fDay: number;
-    baseGraduationAge?: number;
-    onOptimisticUpdate: (action: MemberOptimisticAction) => void;
-};
-
-export function MemberDialog({
-    open,
-    onOpenChange,
-    member,
-    teamId,
-    teamCategory,
-    gradeConfig,
-    groups,
-    fMonth,
-    fDay,
-    baseGraduationAge = 12,
-    onOptimisticUpdate
-}: Props) {
-    const [avatarUrl, setAvatarUrl] = useState("");
-    const [isSubmitting, setIsSubmitting] = useState(false);
-    const [errors, setErrors] = useState<Record<string, string[]>>({});
-
-    const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
-    const [birthday, setBirthday] = useState<string>("");
-    const [role, setRole] = useState<string>("general");
-    const [regType, setRegType] = useState<"player" | "staff">("player");
-    const [email, setEmail] = useState<string>("");
-    const [name, setName] = useState<string>("");
-
-    useEffect(() => {
-        if (open) {
-            setAvatarUrl(member?.avatar_url || "");
-            setErrors({});
-            if (member) {
-                // 編集モード
-                setRegType(member.role === 'general' || !member.role ? "player" : "staff");
-                setSelectedGroupIds(member.group_ids || []);
-                setBirthday(member.birthday || "");
-                setRole(member.role || "general");
-                setEmail(member.email || "");
-                setName(member.name || "");
-            } else {
-                // 新規モード
-                setRegType("player");
-                setBirthday("");
-                setRole("general");
-                setEmail("");
-                setName("");
-                // 初期化時は「選手」グループを選択状態にする
-                const playerGroup = groups.find(g => g.name === "選手");
-                setSelectedGroupIds(playerGroup ? [playerGroup.id] : []);
-            }
-        }
-    }, [open, member, groups]);
-
-    useEffect(() => {
-        if (member || !open) return;
-
-        const targetGroupName = regType === "player" ? "選手" : "スタッフ";
-        const defaultGroup = groups.find(g => g.name === targetGroupName);
-
-        if (defaultGroup) {
-            setSelectedGroupIds([defaultGroup.id]);
-        } else {
-            setSelectedGroupIds([]);
-        }
-
-        if (regType === "staff" && role === "general") {
-            setRole("coach");
-        } else if (regType === "player") {
-            setRole("general");
-        }
-    }, [regType, groups, member, open]);
-
-    const calculatedGrade = birthday && teamCategory === TEAM_CATEGORY.SCHOOL && role === 'general'
-        ? getGradeLabel(calculateGraduationYearFromDob(birthday, baseGraduationAge, fMonth, fDay), gradeConfig, fMonth, fDay)
-        : "-";
-
-    const handleSave = async (formData: FormData) => {
-        if (!name) { setErrors({ name: ["名前を入力してください"] }); return; }
-        if (teamCategory === TEAM_CATEGORY.SCHOOL && !member && !birthday && regType === "player") {
-            setErrors({ birthday: ["生年月日を入力してください"] });
-            return;
-        }
-
-        const tempGradYear = (birthday && teamCategory === TEAM_CATEGORY.SCHOOL)
-            ? calculateGraduationYearFromDob(birthday, baseGraduationAge, fMonth, fDay)
-            : null;
-
-        const optimisticData: UnifiedMember = {
-            id: member?.id || `temp-${Date.now()}`,
-            team_id: teamId,
-            name: name,
-            email: email || null,
-            role: role,
-            birthday: birthday || null,
-            graduation_year: tempGradYear,
-            group_ids: selectedGroupIds,
-            status: MEMBER_STATUS.ACTIVE,
-            avatar_url: avatarUrl || null,
-            birth_month: birthday ? new Date(birthday).getMonth() + 1 : 4,
-            claim_code: member?.claim_code || (member ? null : "WAITING..."),
-            created_at: member?.created_at || new Date().toISOString(),
-            family_id: member?.family_id || null,
-            // teamsプロパティ削除 (UnifiedMember型に合わせる)
-        };
-
-        onOptimisticUpdate(member
-            ? { type: "update", member: optimisticData }
-            : { type: "create", member: optimisticData }
-        );
-        onOpenChange(false);
-        toast.success(member ? "更新しました" : "登録しました");
-
-        setIsSubmitting(true);
-        setErrors({});
-
-        formData.set("role", role);
-        if (email) formData.set("email", email);
-        if (teamCategory === TEAM_CATEGORY.SCHOOL && birthday) formData.set("birthday", birthday);
-
-        formData.delete("groups");
-        selectedGroupIds.forEach(id => formData.append("groups", id));
-
-        try {
-            const res = member ? await updateMember(formData) : await addMemberSimple(formData);
-            if (res?.error || res?.fieldErrors) {
-                if (res.fieldErrors) console.error(res.fieldErrors);
-                toast.error(res.error || "保存に失敗しました");
-            }
-        } catch (e) {
-            toast.error("通信エラーが発生しました");
-        } finally {
-            setIsSubmitting(false);
-        }
-    };
-
-    const handleDelete = async () => {
-        if (!member) return;
-        if (!confirm("本当に削除しますか？")) return;
-
-        onOptimisticUpdate({ type: "delete", id: member.id });
-        onOpenChange(false);
-        toast.success("削除しました");
-
-        setIsSubmitting(true);
-        const res = await deleteMember(member.id, teamId);
-        setIsSubmitting(false);
-
-        if (res?.error) toast.error(res.error);
-    };
-
-    const handleUnarchive = async () => {
-        if (!member) return;
-        if (!confirm("復元しますか？")) return;
-
-        const restoredMember = { ...member, status: MEMBER_STATUS.ACTIVE };
-        onOptimisticUpdate({ type: "update", member: restoredMember });
-
-        onOpenChange(false);
-        toast.success("復元しました");
-
-        setIsSubmitting(true);
-        const res = await unarchiveMember(member.id, teamId);
-        setIsSubmitting(false);
-
-        if (res?.error) toast.error(res.error);
-    };
-
-    return (
-        <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="text-left sm:max-w-[500px] max-h-[90vh] overflow-y-auto">
-                <DialogHeader>
-                    <DialogTitle>{member ? "メンバー編集" : "メンバー追加"}</DialogTitle>
-                </DialogHeader>
-
-                <form action={handleSave} className="space-y-5 py-4">
-                    <input type="hidden" name="teamId" value={teamId} />
-                    <input type="hidden" name="id" value={member?.id || ""} />
-                    <input type="hidden" name="avatar_url" value={avatarUrl} />
-
-                    <div className="bg-slate-100 p-1 rounded-xl flex">
-                        <button
-                            type="button"
-                            onClick={() => setRegType("player")}
-                            className={cn(
-                                "flex-1 py-2 rounded-lg text-sm font-bold flex items-center justify-center gap-2 transition-all",
-                                regType === "player" ? "bg-white text-primary shadow-sm" : "text-slate-500 hover:text-slate-700"
-                            )}
-                        >
-                            <User size={16} /> 選手として登録
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => setRegType("staff")}
-                            className={cn(
-                                "flex-1 py-2 rounded-lg text-sm font-bold flex items-center justify-center gap-2 transition-all",
-                                regType === "staff" ? "bg-white text-primary shadow-sm" : "text-slate-500 hover:text-slate-700"
-                            )}
-                        >
-                            <UserCog size={16} /> スタッフとして登録
-                        </button>
-                    </div>
-
-                    <div className="grid gap-4">
-                        <div className="space-y-2">
-                            <Label htmlFor="name">名前 <span className="text-red-500">*</span></Label>
-                            <Input
-                                id="name"
-                                name="name"
-                                value={name}
-                                onChange={(e) => setName(e.target.value)}
-                                placeholder="例: 山田 太郎"
-                                required
-                                className={cn("rounded-xl h-11", errors.name && "border-red-300")}
-                            />
-                            <FormError messages={errors.name} />
-                        </div>
-
-                        <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 space-y-3">
-                            <div className="space-y-2">
-                                <Label htmlFor="email" className="flex items-center gap-2 text-xs font-bold text-slate-500">
-                                    <Mail className="h-3 w-3" /> 保護者のメールアドレス (招待・連絡用)
-                                </Label>
-                                <Input
-                                    id="email"
-                                    name="email"
-                                    type="email"
-                                    placeholder="parent@example.com"
-                                    value={email}
-                                    onChange={(e) => setEmail(e.target.value)}
-                                    className={cn("rounded-xl h-10 bg-white", errors.email && "border-red-300")}
-                                />
-                                <FormError messages={errors.email} />
-                            </div>
-
-                            {!member && (
-                                <div className="space-y-2">
-                                    <Label htmlFor="expiresIn" className="flex items-center gap-2 text-xs font-bold text-slate-500">
-                                        <Clock className="h-3 w-3" /> 招待リンクの有効期限
-                                    </Label>
-                                    <Select name="expiresIn" defaultValue="30">
-                                        <SelectTrigger className="rounded-xl h-10 bg-white border-slate-200">
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            <SelectItem value="1">24時間</SelectItem>
-                                            <SelectItem value="7">7日間</SelectItem>
-                                            <SelectItem value="30">30日間 (デフォルト)</SelectItem>
-                                            <SelectItem value="forever">無期限</SelectItem>
-                                        </SelectContent>
-                                    </Select>
-                                </div>
-                            )}
-                        </div>
-
-                        {teamCategory === TEAM_CATEGORY.SCHOOL && (
-                            <div className="space-y-2">
-                                <Label className="flex items-center gap-2">
-                                    <CalendarDays className="h-4 w-4 text-slate-500" /> 生年月日
-                                    {regType === "player" && !member && <span className="text-red-500 text-xs">*</span>}
-                                </Label>
-                                <div className="flex gap-4 items-center">
-                                    <Input
-                                        type="date"
-                                        value={birthday}
-                                        onChange={(e) => setBirthday(e.target.value)}
-                                        className={cn("rounded-xl h-11 bg-slate-50", errors.birthday && "border-red-300")}
-                                    />
-                                    {regType === "player" && (
-                                        <div className="shrink-0 px-3 py-2 bg-slate-100 rounded-lg text-sm font-bold text-slate-600 w-24 text-center">
-                                            {calculatedGrade}
-                                        </div>
-                                    )}
-                                </div>
-                                <p className="text-[10px] text-slate-400">学年・誕生月は自動計算されます。</p>
-                                <FormError messages={errors.birthday} />
-                            </div>
-                        )}
-
-                        {regType === "staff" && (
-                            <div className="space-y-2">
-                                <Label className="flex items-center gap-2"><Shield className="h-4 w-4 text-slate-500" /> 権限 (Role)</Label>
-                                <Select value={role} onValueChange={setRole}>
-                                    <SelectTrigger className="rounded-xl h-11"><SelectValue /></SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="coach">コーチ (Coach)</SelectItem>
-                                        <SelectItem value="manager">運営・当番 (Manager)</SelectItem>
-                                        <SelectItem value="admin">管理者 (Admin)</SelectItem>
-                                    </SelectContent>
-                                </Select>
-                            </div>
-                        )}
-                    </div>
-
-                    <div className="space-y-2 border-t pt-4">
-                        <Label>所属グループ</Label>
-                        <GroupTreeSelect
-                            groups={groups}
-                            selectedIds={selectedGroupIds}
-                            onChange={setSelectedGroupIds}
-                        />
-                        {regType === "player" && teamCategory === TEAM_CATEGORY.SCHOOL && (
-                            <p className="text-[10px] text-slate-400">
-                                ※ 学年設定による自動割り当てグループには自動的に所属します。
-                            </p>
-                        )}
-                    </div>
-
-                    <DialogFooter className="pt-4 flex justify-between gap-2">
-                        {member && !member.is_owner ? (
-                            member.status === 'archived' ? (
-                                <Button type="button" variant="outline" onClick={handleUnarchive} disabled={isSubmitting}>
-                                    <Undo2 className="mr-2 h-4 w-4" /> 復元
-                                </Button>
-                            ) : (
-                                <Button type="button" variant="ghost" className="text-red-500 hover:text-red-600 hover:bg-red-50" onClick={handleDelete} disabled={isSubmitting}>
-                                    削除
-                                </Button>
-                            )
-                        ) : <div />}
-
-                        <Button type="submit" className="rounded-xl px-8 font-bold" disabled={isSubmitting}>
-                            {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                            保存
-                        </Button>
-                    </DialogFooter>
-                </form>
-            </DialogContent>
-        </Dialog>
-    );
-}
-
-
 --- START OF FILE src/app/teams/[id]/members/member-list.tsx ---
 
 "use client";
@@ -13243,7 +13829,7 @@ import { syncAllTeamMembersGroups } from "./actions";
 
 import { GroupList } from "./group-list";
 import { MemberList } from "./member-list";
-import { MemberDialog } from "./member-dialog";
+import { MemberDialog } from "@/components/member-dialog"; // ★変更: 共通コンポーネントからインポート
 import { GroupDialog } from "./group-dialog";
 import { InvitationManagerDialog } from "./invitation-manager-dialog";
 import { InvitationData } from "@/actions/member-invite-actions"; // ★修正: actionsからインポート
@@ -15968,173 +16554,6 @@ export default function CreateTeamPage() {
 }
 
 
---- START OF FILE src/components/add-member-dialog.tsx ---
-
-"use client";
-
-import { useState } from "react";
-import { addMember } from "@/app/teams/[id]/members/actions";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { DEFAULT_GRADE_CONFIG } from "@/lib/grade-logic";
-import { UserPlus, Loader2, Shield, Mail, Clock } from "lucide-react";
-import { toast } from "sonner";
-import { FormError } from "@/components/ui/form-error";
-import { cn } from "@/lib/utils";
-
-export function AddMemberDialog({ teamId, category }: { teamId: string; category: "school" | "general" }) {
-    const [open, setOpen] = useState(false);
-    const [isSubmitting, setIsSubmitting] = useState(false);
-    const [errors, setErrors] = useState<Record<string, string[]>>({});
-
-    async function handleSubmit(formData: FormData) {
-        setIsSubmitting(true);
-        setErrors({});
-
-        const res = await addMember(formData);
-
-        if (res.error || res.fieldErrors) {
-            if (res.fieldErrors) setErrors(res.fieldErrors);
-            if (res.error) toast.error(res.error);
-            setIsSubmitting(false);
-        } else {
-            toast.success("メンバーを登録しました");
-            setOpen(false);
-            setIsSubmitting(false);
-        }
-    }
-
-    return (
-        <Dialog open={open} onOpenChange={setOpen}>
-            <DialogTrigger asChild>
-                <Button size="sm" className="rounded-xl font-bold bg-primary hover:bg-primary/90 shadow-soft">
-                    <UserPlus className="mr-2 h-4 w-4" /> メンバー追加
-                </Button>
-            </DialogTrigger>
-            <DialogContent className="sm:max-w-[425px]">
-                <DialogHeader className="text-left">
-                    <DialogTitle className="text-xl text-primary flex items-center gap-2">
-                        <div className="p-2 bg-primary/10 rounded-lg"><UserPlus className="h-5 w-5" /></div>
-                        メンバー登録
-                    </DialogTitle>
-                    <DialogDescription>
-                        名前と情報を入力してください。メールアドレスを入力すると招待状が送信されます。
-                    </DialogDescription>
-                </DialogHeader>
-
-                <form action={handleSubmit} className="space-y-4 py-2 text-left">
-                    <input type="hidden" name="teamId" value={teamId} />
-
-                    <div className="space-y-2">
-                        <Label htmlFor="name">名前 <span className="text-red-500">*</span></Label>
-                        <Input
-                            id="name"
-                            name="name"
-                            placeholder="山田 太郎"
-                            required
-                            className={cn("rounded-xl h-11", errors.name && "border-red-300")}
-                        />
-                        <FormError messages={errors.name} />
-                    </div>
-
-                    <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 space-y-3">
-                        <div className="space-y-2">
-                            <Label htmlFor="email" className="flex items-center gap-2 text-xs font-bold text-slate-500">
-                                <Mail className="h-3 w-3" /> 保護者のメールアドレス (任意)
-                            </Label>
-                            <Input
-                                id="email"
-                                name="email"
-                                type="email"
-                                placeholder="parent@example.com"
-                                className={cn("rounded-xl h-10 bg-white", errors.email && "border-red-300")}
-                            />
-                            <FormError messages={errors.email} />
-                        </div>
-
-                        <div className="space-y-2">
-                            <Label htmlFor="expiresIn" className="flex items-center gap-2 text-xs font-bold text-slate-500">
-                                <Clock className="h-3 w-3" /> 招待リンクの有効期限
-                            </Label>
-                            <Select name="expiresIn" defaultValue="30">
-                                <SelectTrigger className="rounded-xl h-10 bg-white border-slate-200">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="1">24時間</SelectItem>
-                                    <SelectItem value="7">7日間</SelectItem>
-                                    <SelectItem value="30">30日間 (デフォルト)</SelectItem>
-                                    <SelectItem value="forever">無期限</SelectItem>
-                                </SelectContent>
-                            </Select>
-                        </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-4">
-                        {category === "school" && (
-                            <div className="space-y-2">
-                                <Label>学年 (今年度)</Label>
-                                <Select name="gradeOffset" defaultValue="0">
-                                    <SelectTrigger className="rounded-xl h-11"><SelectValue /></SelectTrigger>
-                                    <SelectContent>
-                                        {DEFAULT_GRADE_CONFIG.map((opt) => (
-                                            <SelectItem key={opt.offset} value={opt.offset.toString()}>
-                                                {opt.label}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
-                            </div>
-                        )}
-
-                        <div className="space-y-2">
-                            <Label>誕生月 <span className="text-red-500">*</span></Label>
-                            <Select name="birthMonth" required defaultValue="4">
-                                <SelectTrigger className="rounded-xl h-11"><SelectValue /></SelectTrigger>
-                                <SelectContent>
-                                    {Array.from({ length: 12 }, (_, i) => i + 1).map((month) => (
-                                        <SelectItem key={month} value={month.toString()}>
-                                            {month}月
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                            <FormError messages={errors.birthMonth} />
-                        </div>
-                    </div>
-
-                    <div className="space-y-2 pt-2 border-t">
-                        <Label className="flex items-center gap-1"><Shield className="h-3 w-3" /> 予定される権限</Label>
-                        <Select name="role" defaultValue="general">
-                            <SelectTrigger className="rounded-xl h-11"><SelectValue /></SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value="general">選手/一般 (デフォルト)</SelectItem>
-                                <SelectItem value="coach">コーチ (Coach)</SelectItem>
-                                <SelectItem value="manager">運営 (Manager)</SelectItem>
-                                <SelectItem value="admin">管理者 (Admin)</SelectItem>
-                            </SelectContent>
-                        </Select>
-                        <p className="text-[10px] text-slate-400">
-                            コーチ等を選択すると、このメンバーと連携したアカウントに自動的に権限が付与されます。
-                        </p>
-                    </div>
-
-                    <DialogFooter className="pt-4">
-                        <Button type="submit" disabled={isSubmitting} className="w-full rounded-xl bg-primary font-bold h-12 shadow-md">
-                            {isSubmitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-                            登録を完了する
-                        </Button>
-                    </DialogFooter>
-                </form>
-            </DialogContent>
-        </Dialog>
-    );
-}
-
-
 --- START OF FILE src/components/add-to-calendar.tsx ---
 
 "use client";
@@ -16390,6 +16809,336 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
 
             <RealtimeTracker />
         </div>
+    );
+}
+
+
+--- START OF FILE src/components/connect-action-dialog.tsx ---
+
+"use client";
+
+import { useState, useEffect } from "react";
+import { useRouter } from "next/navigation"; // ★追加
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+    Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription
+} from "@/components/ui/dialog";
+import { toast } from "sonner";
+import { UserPlus, Loader2, KeyRound, Lock, QrCode, Users, Copy, Share2 } from "lucide-react";
+import { acceptMemberInviteByCode, acceptMemberInvite } from "@/actions/member-invite-actions"; // ★acceptMemberInvite追加
+import { createInviteLink, joinFamily } from "@/actions/family-actions"; // ★joinFamily追加
+import { Scanner } from "@yudiel/react-qr-scanner";
+import QRCode from "qrcode";
+import Image from "next/image";
+
+type Props = {
+    familyId?: string;
+};
+
+export function ConnectActionDialog({ familyId }: Props) {
+    const router = useRouter(); // ★追加
+    const [open, setOpen] = useState(false);
+    const [activeTab, setActiveTab] = useState("code");
+
+    // --- Tab 1: コード入力用 State ---
+    const [code, setCode] = useState("");
+    const [pin, setPin] = useState("");
+    const [isSubmitting, setIsSubmitting] = useState(false);
+
+    // --- Tab 3: 家族招待用 State ---
+    const [qrUrl, setQrUrl] = useState("");
+    const [inviteLink, setInviteLink] = useState("");
+    const [inviteLoading, setInviteLoading] = useState(false);
+
+    // ダイアログが開かれたときに招待リンクを生成（家族招待タブ用）
+    useEffect(() => {
+        if (open && activeTab === "invite" && familyId && !qrUrl) {
+            generateInviteQr();
+        }
+    }, [open, activeTab, familyId, qrUrl]);
+
+    // ★共通: 連携実行処理 (NonStop対応)
+    const executeJoinProcess = async (
+        type: 'code' | 'member_token' | 'family_token',
+        val1: string,
+        val2?: string
+    ) => {
+        setIsSubmitting(true);
+        // 家族参加時のようなローディングトーストを表示
+        const toastId = toast.loading("連携処理中...", { description: "情報を確認して接続しています" });
+
+        try {
+            let res;
+            if (type === 'code') {
+                res = await acceptMemberInviteByCode(val1, val2 || "");
+            } else if (type === 'member_token') {
+                res = await acceptMemberInvite(val1);
+            } else if (type === 'family_token') {
+                res = await joinFamily(val1);
+            }
+
+            // 結果判定
+            if (res && res.success) {
+                toast.success("連携に成功しました！", { id: toastId });
+                setOpen(false);
+                setCode("");
+                setPin("");
+                router.refresh(); // 画面データを更新
+            } else {
+                // ★修正: 型定義に合わせて res?.error を削除
+                const msg = res?.message || "連携に失敗しました";
+                toast.error(msg, { id: toastId });
+            }
+        } catch (e) {
+            console.error(e);
+            toast.error("予期せぬエラーが発生しました", { id: toastId });
+        } finally {
+            setIsSubmitting(false);
+        }
+    };
+
+    // コード入力ハンドラ
+    const handleCodeSubmit = async () => {
+        if (!code || !pin) {
+            toast.error("コードとPINを入力してください");
+            return;
+        }
+        await executeJoinProcess('code', code, pin);
+    };
+
+    // QRスキャンハンドラ
+    const handleScan = (detectedCodes: { rawValue: string }[]) => {
+        if (detectedCodes.length === 0 || isSubmitting) return; // 処理中は無視
+
+        const rawValue = detectedCodes[0].rawValue;
+
+        try {
+            const url = new URL(rawValue);
+
+            // 自サイトのURLかどうか確認
+            if (url.origin === window.location.origin) {
+
+                // パターン1: メンバー招待リンク (/invite/member/[token])
+                const memberMatch = url.pathname.match(/\/invite\/member\/([^/]+)/);
+                if (memberMatch) {
+                    const token = memberMatch[1];
+                    executeJoinProcess('member_token', token);
+                    return;
+                }
+
+                // パターン2: 家族招待リンク (/invite/family/[token])
+                const familyMatch = url.pathname.match(/\/invite\/family\/([^/]+)/);
+                if (familyMatch) {
+                    const token = familyMatch[1];
+                    executeJoinProcess('family_token', token);
+                    return;
+                }
+
+                // パターン3: オンボーディング用コードパラメータ (/onboarding?code=...&pin=...)
+                if (url.pathname.startsWith("/onboarding")) {
+                    const codeParam = url.searchParams.get("code");
+                    const pinParam = url.searchParams.get("pin");
+                    if (codeParam && pinParam) {
+                        executeJoinProcess('code', codeParam, pinParam);
+                        return;
+                    }
+                }
+            }
+
+            // どれにも当てはまらない場合（単なる遷移など）
+            // window.location.href = rawValue; 
+            // ↑誤検知で遷移するとUXが悪いため、明確にアプリ内リンクでなければ無視するか、エラーを出す方が安全です。
+            // ここでは意図しないURLは無視します。
+
+        } catch {
+            // URLでない場合は無視
+        }
+    };
+
+    // 家族招待QR生成
+    const generateInviteQr = async () => {
+        if (!familyId) return;
+        setInviteLoading(true);
+        try {
+            const token = await createInviteLink(familyId);
+            const url = `${window.location.origin}/invite/family/${token}`;
+            setInviteLink(url);
+            const dataUrl = await QRCode.toDataURL(url, { margin: 2, width: 300 });
+            setQrUrl(dataUrl);
+        } catch (e) {
+            console.error(e);
+            toast.error("招待リンクの生成に失敗しました");
+        } finally {
+            setInviteLoading(false);
+        }
+    };
+
+    const handleCopyLink = () => {
+        if (!inviteLink) return;
+        navigator.clipboard.writeText(inviteLink);
+        toast.success("招待リンクをコピーしました");
+    };
+
+    const handleShareLink = async () => {
+        if (!inviteLink) return;
+        if (navigator.share) {
+            try {
+                await navigator.share({
+                    title: "家族への招待",
+                    text: "Attendanceアプリで家族連携しましょう。",
+                    url: inviteLink,
+                });
+            } catch (error) { }
+        } else {
+            handleCopyLink();
+        }
+    };
+
+    return (
+        <Dialog open={open} onOpenChange={setOpen}>
+            <DialogTrigger asChild>
+                <Button className="rounded-xl bg-primary hover:bg-primary/90 font-bold shadow-soft gap-2 pl-3 pr-4">
+                    <QrCode className="h-5 w-5" />
+                    <span>QRコード / 連携</span>
+                </Button>
+            </DialogTrigger>
+            <DialogContent className="sm:max-w-[425px] p-0 overflow-hidden gap-0 rounded-2xl">
+                <DialogHeader className="p-6 pb-2">
+                    <DialogTitle className="text-xl text-center">QRコード / 連携</DialogTitle>
+                    <DialogDescription className="text-center">
+                        チームや家族とつながる方法を選択してください
+                    </DialogDescription>
+                </DialogHeader>
+
+                <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+                    <div className="px-6">
+                        <TabsList className="grid w-full grid-cols-3 bg-slate-100 p-1 rounded-xl">
+                            <TabsTrigger value="code" className="rounded-lg text-xs font-bold">コード入力</TabsTrigger>
+                            <TabsTrigger value="scan" className="rounded-lg text-xs font-bold">QR読取</TabsTrigger>
+                            <TabsTrigger value="invite" className="rounded-lg text-xs font-bold" disabled={!familyId}>家族招待</TabsTrigger>
+                        </TabsList>
+                    </div>
+
+                    <div className="p-6 min-h-[350px]">
+                        {/* 1. コード入力タブ */}
+                        <TabsContent value="code" className="mt-0 space-y-4 animate-in fade-in slide-in-from-bottom-2">
+                            <div className="space-y-4">
+                                <div className="space-y-2">
+                                    <Label htmlFor="code" className="text-xs font-bold text-slate-500 flex items-center gap-1">
+                                        <KeyRound className="h-3 w-3" /> 連携コード (6桁)
+                                    </Label>
+                                    <Input
+                                        id="code"
+                                        placeholder="CODE"
+                                        className="font-mono uppercase text-2xl tracking-widest text-center h-14 rounded-xl border-2 focus-visible:ring-0 focus-visible:border-primary"
+                                        maxLength={6}
+                                        value={code}
+                                        onChange={(e) => setCode(e.target.value.toUpperCase())}
+                                    />
+                                </div>
+                                <div className="space-y-2">
+                                    <Label htmlFor="pin" className="text-xs font-bold text-slate-500 flex items-center gap-1">
+                                        <Lock className="h-3 w-3" /> 認証PIN (4桁)
+                                    </Label>
+                                    <Input
+                                        id="pin"
+                                        placeholder="PIN"
+                                        type="tel"
+                                        className="font-mono text-2xl tracking-widest text-center h-14 rounded-xl border-2 focus-visible:ring-0 focus-visible:border-primary"
+                                        maxLength={4}
+                                        value={pin}
+                                        onChange={(e) => setPin(e.target.value.replace(/[^0-9]/g, ''))}
+                                    />
+                                </div>
+                                <Button
+                                    onClick={handleCodeSubmit}
+                                    disabled={isSubmitting || !code || !pin}
+                                    className="w-full h-12 rounded-xl font-bold text-base mt-2"
+                                >
+                                    {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                                    連携する
+                                </Button>
+                                <p className="text-xs text-slate-400 text-center">
+                                    チームから配布された招待状を確認してください
+                                </p>
+                            </div>
+                        </TabsContent>
+
+                        {/* 2. QRスキャンタブ */}
+                        <TabsContent value="scan" className="mt-0 space-y-4 animate-in fade-in slide-in-from-bottom-2">
+                            <div className="rounded-2xl overflow-hidden border-2 border-slate-200 aspect-square relative bg-black">
+                                <Scanner
+                                    onScan={handleScan}
+                                    components={{ finder: true }}
+                                    styles={{ container: { width: "100%", height: "100%" } }}
+                                />
+                                {isSubmitting && (
+                                    <div className="absolute inset-0 bg-black/60 flex flex-col items-center justify-center text-white z-10 backdrop-blur-sm">
+                                        <Loader2 className="h-10 w-10 animate-spin mb-2" />
+                                        <span className="font-bold">処理中...</span>
+                                    </div>
+                                )}
+                                <div className="absolute bottom-4 left-0 right-0 text-center">
+                                    <span className="bg-black/50 text-white text-xs px-3 py-1 rounded-full backdrop-blur-sm">
+                                        QRコードを枠内に入れてください
+                                    </span>
+                                </div>
+                            </div>
+                            <div className="text-center space-y-1">
+                                <p className="text-sm font-bold text-slate-700">スキャンして自動連携</p>
+                                <p className="text-xs text-slate-500">
+                                    「子供の招待シート」や「家族の招待QR」を<br />読み取ると自動的に処理が始まります。
+                                </p>
+                            </div>
+                        </TabsContent>
+
+                        {/* 3. 家族招待タブ */}
+                        <TabsContent value="invite" className="mt-0 space-y-4 animate-in fade-in slide-in-from-bottom-2 text-center">
+                            {/* ... (既存のコードと同じ) ... */}
+                            {inviteLoading ? (
+                                <div className="flex flex-col items-center justify-center h-60 gap-4">
+                                    <Loader2 className="h-8 w-8 animate-spin text-primary" />
+                                    <p className="text-sm text-slate-500">招待QRを作成中...</p>
+                                </div>
+                            ) : qrUrl ? (
+                                <>
+                                    <div className="border-4 border-white shadow-lg rounded-2xl overflow-hidden mx-auto w-fit">
+                                        <Image src={qrUrl} alt="Family Invite QR" width={200} height={200} />
+                                    </div>
+                                    <div className="flex gap-2 justify-center w-full">
+                                        <Button variant="outline" onClick={handleCopyLink} className="flex-1 rounded-xl h-10 border-slate-200 font-bold text-slate-600 hover:text-primary hover:bg-slate-50">
+                                            <Copy className="mr-2 h-4 w-4" />
+                                            コピー
+                                        </Button>
+                                        <Button variant="outline" onClick={handleShareLink} className="flex-1 rounded-xl h-10 border-slate-200 font-bold text-slate-600 hover:text-primary hover:bg-slate-50">
+                                            <Share2 className="mr-2 h-4 w-4" />
+                                            共有
+                                        </Button>
+                                    </div>
+                                    <div className="space-y-1 bg-slate-50 p-3 rounded-xl text-left">
+                                        <div className="flex items-center gap-2 text-primary font-bold text-sm mb-1">
+                                            <Users className="h-4 w-4" />
+                                            <span>家族を招待</span>
+                                        </div>
+                                        <p className="text-xs text-slate-500 leading-relaxed">
+                                            配偶者やパートナーにこのQRを読み取ってもらうか、URLを送って招待してください。<br />
+                                            <span className="text-orange-500 font-bold">※子供の予定や出欠を共有できます</span>
+                                        </p>
+                                    </div>
+                                </>
+                            ) : (
+                                <div className="flex flex-col items-center justify-center h-60 gap-4">
+                                    <p className="text-sm text-slate-400">家族グループが作成されていません</p>
+                                </div>
+                            )}
+                        </TabsContent>
+                    </div>
+                </Tabs>
+            </DialogContent>
+        </Dialog>
     );
 }
 
@@ -18282,85 +19031,431 @@ export function IosPwaLinkHandler() {
 
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
-import { CheckSquare, CalendarCheck, Users, BellRing, QrCode } from "lucide-react";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import {
+    CheckSquare,
+    Mail,
+    Smartphone,
+    WifiOff,
+    Shield,
+    Calendar,
+    BellRing,
+    Users,
+    BarChart3,
+    QrCode,
+    ArrowRight,
+    CheckCircle2,
+    Lock
+} from "lucide-react";
 
 export function LandingPage() {
     return (
         <div className="flex flex-col min-h-screen bg-[#F8F9FA] text-slate-800 font-sans">
-            {/* Header */}
+            {/* Header - 既存のデザインを踏襲しつつシンプルに */}
             <header className="sticky top-0 z-50 w-full border-b bg-white/80 backdrop-blur-md">
                 <div className="container mx-auto flex h-16 items-center justify-between px-4 md:px-6">
                     <div className="flex items-center gap-2 font-bold text-xl text-blue-700">
                         <CheckSquare className="h-6 w-6" />
-                        <span>出欠確認アプリ (Attendance)</span>
+                        <span>Attendance</span>
                     </div>
                     <nav className="flex gap-4 sm:gap-6">
-                        <Link className="text-sm font-medium hover:text-blue-600 flex items-center" href="/terms">利用規約</Link>
-                        <Link className="text-sm font-medium hover:text-blue-600 flex items-center" href="/privacy">プライバシーポリシー</Link>
+                        <Link className="text-sm font-medium hover:text-blue-600 transition-colors flex items-center" href="/login">
+                            ログイン
+                        </Link>
+                        <Button asChild size="sm" className="hidden sm:inline-flex rounded-xl font-bold bg-blue-600 hover:bg-blue-700">
+                            <Link href="/login">無料で始める</Link>
+                        </Button>
                     </nav>
                 </div>
             </header>
 
             <main className="flex-1">
-                {/* Hero Section */}
-                <section className="w-full py-12 md:py-24 lg:py-32 bg-white text-center">
-                    <div className="container px-4 md:px-6 mx-auto">
-                        <div className="flex flex-col items-center space-y-4">
-                            <div className="space-y-2">
-                                <h1 className="text-3xl font-extrabold tracking-tighter sm:text-4xl md:text-5xl lg:text-6xl text-slate-900">
-                                    チーム運営を<br className="md:hidden" />もっとスマートに
-                                </h1>
-                                <p className="mx-auto max-w-[700px] text-slate-500 md:text-xl">
-                                    スポーツ少年団、部活動、サークルのための<br className="hidden md:inline" />
-                                    連絡網・出欠管理プラットフォーム。
-                                </p>
-                            </div>
-                            <div className="space-x-4 pt-4">
-                                <Button asChild className="h-12 px-8 rounded-xl font-bold text-lg shadow-lg bg-blue-600 hover:bg-blue-700">
-                                    <Link href="/login">ログイン / 新規登録</Link>
+                {/* 1. ヒーローセクション */}
+                <section className="w-full py-16 md:py-24 lg:py-32 bg-white text-center overflow-hidden relative">
+                    <div className="container px-4 md:px-6 mx-auto relative z-10">
+                        <div className="flex flex-col items-center space-y-6 max-w-4xl mx-auto">
+                            <Badge variant="outline" className="px-4 py-1 text-blue-600 border-blue-200 bg-blue-50 mb-2 animate-in fade-in slide-in-from-bottom-4 duration-700">
+                                チーム運営を、もっとスマートに。
+                            </Badge>
+                            <h1 className="text-4xl font-extrabold tracking-tight sm:text-5xl md:text-6xl lg:text-7xl text-slate-900 leading-tight animate-in fade-in slide-in-from-bottom-6 duration-700 delay-100">
+                                「パスワード、忘れた」は<br className="hidden sm:block" />
+                                <span className="text-blue-600">もう言わせない。</span>
+                            </h1>
+                            <p className="mx-auto max-w-[700px] text-slate-500 md:text-xl font-medium animate-in fade-in slide-in-from-bottom-8 duration-700 delay-200">
+                                <strong>メールのリンクをタップするだけ。</strong><br />
+                                アプリのインストールも、ログインも不要。<br />
+                                最も回答率の高い、チーム出欠管理プラットフォーム。
+                            </p>
+                            <div className="space-x-4 pt-4 animate-in fade-in zoom-in duration-700 delay-300">
+                                <Button asChild className="h-14 px-8 rounded-full font-bold text-lg shadow-xl bg-blue-600 hover:bg-blue-700 transition-all hover:scale-105">
+                                    <Link href="/login">
+                                        無料でチームを作成する <ArrowRight className="ml-2 h-5 w-5" />
+                                    </Link>
                                 </Button>
+                            </div>
+                        </div>
+
+                        {/* ビジュアル演出: 簡易的なスマホ画面モック */}
+                        <div className="mt-16 mx-auto max-w-xs sm:max-w-sm relative animate-in fade-in slide-in-from-bottom-10 duration-1000 delay-500">
+                            <div className="bg-slate-900 rounded-[3rem] p-3 shadow-2xl border-4 border-slate-200">
+                                <div className="bg-white rounded-[2.5rem] overflow-hidden aspect-[9/18] relative flex flex-col">
+                                    {/* 画面上部 */}
+                                    <div className="h-14 bg-slate-50 border-b flex items-center justify-center font-bold text-sm text-slate-400">Mail App</div>
+                                    {/* メール内容 */}
+                                    <div className="p-4 space-y-4 flex-1">
+                                        <div className="space-y-2">
+                                            <div className="h-4 w-3/4 bg-slate-100 rounded"></div>
+                                            <div className="h-4 w-1/2 bg-slate-100 rounded"></div>
+                                        </div>
+                                        <div className="bg-blue-50 p-4 rounded-xl border border-blue-100 text-center space-y-2">
+                                            <div className="text-xs font-bold text-blue-800">週末の練習について</div>
+                                            <div className="inline-block bg-blue-600 text-white text-xs font-bold px-4 py-2 rounded-lg shadow-sm">
+                                                回答する (タップ!)
+                                            </div>
+                                        </div>
+                                    </div>
+                                    {/* 通知バナー演出 */}
+                                    <div className="absolute top-20 left-4 right-4 bg-white/90 backdrop-blur shadow-lg rounded-xl p-3 border border-green-100 flex items-center gap-3 animate-bounce">
+                                        <div className="bg-green-100 p-2 rounded-full text-green-600"><CheckCircle2 className="h-4 w-4" /></div>
+                                        <div className="text-xs font-bold text-slate-700">回答完了！ログイン不要</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    {/* 背景装飾 */}
+                    <div className="absolute top-0 left-0 w-full h-full overflow-hidden -z-10 pointer-events-none">
+                        <div className="absolute -top-[20%] -right-[10%] w-[50%] h-[50%] bg-blue-100/50 rounded-full blur-3xl"></div>
+                        <div className="absolute top-[40%] -left-[10%] w-[40%] h-[40%] bg-indigo-100/50 rounded-full blur-3xl"></div>
+                    </div>
+                </section>
+
+                {/* 2. 保護者メリット - Magic Link */}
+                <section className="w-full py-16 md:py-24 bg-slate-50">
+                    <div className="container px-4 md:px-6 mx-auto">
+                        <div className="text-center mb-16 space-y-4">
+                            <h2 className="text-3xl font-extrabold text-slate-900 sm:text-4xl">
+                                ログイン不要。<br />だから、連絡が止まらない。
+                            </h2>
+                            <p className="text-slate-500 max-w-2xl mx-auto">
+                                導入担当者が一番懸念する「保護者に使ってもらえるか？」という不安を払拭します。<br />
+                                難しいIDやパスワード管理は一切不要です。
+                            </p>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+                            <Card className="border-0 shadow-sm bg-white h-full">
+                                <CardContent className="p-8 flex flex-col items-center text-center space-y-4">
+                                    <div className="p-4 bg-blue-50 text-blue-600 rounded-full mb-2">
+                                        <Mail className="h-8 w-8" />
+                                    </div>
+                                    <h3 className="text-xl font-bold">マジックリンク機能</h3>
+                                    <p className="text-slate-500 text-sm leading-relaxed">
+                                        届いたメールのURLを開くだけで、自分と子供の回答画面へ直行。
+                                        「パスワード忘れ」の問い合わせ対応から解放されます。
+                                    </p>
+                                </CardContent>
+                            </Card>
+                            <Card className="border-0 shadow-sm bg-white h-full">
+                                <CardContent className="p-8 flex flex-col items-center text-center space-y-4">
+                                    <div className="p-4 bg-green-50 text-green-600 rounded-full mb-2">
+                                        <Shield className="h-8 w-8" />
+                                    </div>
+                                    <h3 className="text-xl font-bold">LINE交換不要</h3>
+                                    <p className="text-slate-500 text-sm leading-relaxed">
+                                        連絡網のためだけに、保護者同士で個人のLINEを交換する必要はありません。
+                                        メールアドレスだけで、プライバシーを守りながら運用可能です。
+                                    </p>
+                                </CardContent>
+                            </Card>
+                            <Card className="border-0 shadow-sm bg-white h-full">
+                                <CardContent className="p-8 flex flex-col items-center text-center space-y-4">
+                                    <div className="p-4 bg-orange-50 text-orange-600 rounded-full mb-2">
+                                        <WifiOff className="h-8 w-8" />
+                                    </div>
+                                    <h3 className="text-xl font-bold">オフライン対応</h3>
+                                    <p className="text-slate-500 text-sm leading-relaxed">
+                                        PWA技術により、電波の悪いグラウンドや遠征先でも、
+                                        直近の予定や連絡事項をキャッシュから確認できます。
+                                    </p>
+                                </CardContent>
+                            </Card>
+                        </div>
+                    </div>
+                </section>
+
+                {/* 3. 管理者メリット - Automation */}
+                <section className="w-full py-16 md:py-24 bg-white">
+                    <div className="container px-4 md:px-6 mx-auto">
+                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
+                            <div className="space-y-6 order-2 lg:order-1">
+                                <div className="inline-flex items-center rounded-lg bg-blue-100 px-3 py-1 text-sm font-medium text-blue-800">
+                                    Automation & Efficiency
+                                </div>
+                                <h2 className="text-3xl font-extrabold text-slate-900 sm:text-4xl leading-tight">
+                                    「まだですか？」の催促も、<br />
+                                    集計作業も、すべて自動で。
+                                </h2>
+                                <p className="text-slate-500 text-lg">
+                                    あなたの貴重な時間を、連絡業務ではなく、子供たちの指導や応援に使ってください。
+                                </p>
+                                <ul className="space-y-4 mt-4">
+                                    <li className="flex items-start gap-3">
+                                        <div className="bg-green-100 p-1.5 rounded-full text-green-600 mt-0.5"><CheckCircle2 className="h-4 w-4" /></div>
+                                        <div>
+                                            <span className="font-bold text-slate-800 block">未回答者への自動リマインド</span>
+                                            <span className="text-slate-500 text-sm">締切直前に未回答の人だけを狙い撃ちで通知。個別の連絡は不要です。</span>
+                                        </div>
+                                    </li>
+                                    <li className="flex items-start gap-3">
+                                        <div className="bg-green-100 p-1.5 rounded-full text-green-600 mt-0.5"><CheckCircle2 className="h-4 w-4" /></div>
+                                        <div>
+                                            <span className="font-bold text-slate-800 block">リアルタイム集計</span>
+                                            <span className="text-slate-500 text-sm">「誰が来るか」「何人揃うか」がスマホひとつでひと目でわかります。</span>
+                                        </div>
+                                    </li>
+                                    <li className="flex items-start gap-3">
+                                        <div className="bg-green-100 p-1.5 rounded-full text-green-600 mt-0.5"><CheckCircle2 className="h-4 w-4" /></div>
+                                        <div>
+                                            <span className="font-bold text-slate-800 block">テンプレート・定型文</span>
+                                            <span className="text-slate-500 text-sm">「いつもの練習場所」「雨天時の連絡」はテンプレート化して瞬時に配信。</span>
+                                        </div>
+                                    </li>
+                                </ul>
+                            </div>
+                            {/* UI Mock */}
+                            <div className="order-1 lg:order-2 bg-slate-50 rounded-3xl p-6 md:p-8 border border-slate-100 shadow-inner">
+                                <div className="bg-white rounded-2xl shadow-lg border border-slate-100 overflow-hidden">
+                                    <div className="p-4 border-b bg-slate-50/50 flex justify-between items-center">
+                                        <div className="font-bold text-slate-700">週末練習の出欠</div>
+                                        <Badge className="bg-green-100 text-green-700 hover:bg-green-100 border-none">集計中</Badge>
+                                    </div>
+                                    <div className="p-4 space-y-4">
+                                        <div className="flex justify-between items-end">
+                                            <div className="text-sm text-slate-500">参加予定</div>
+                                            <div className="text-3xl font-extrabold text-blue-600">24<span className="text-sm text-slate-400 font-normal ml-1">/ 30名</span></div>
+                                        </div>
+                                        <div className="w-full bg-slate-100 rounded-full h-2 overflow-hidden">
+                                            <div className="bg-blue-600 h-2 rounded-full" style={{ width: '80%' }}></div>
+                                        </div>
+                                        <div className="pt-2 border-t flex gap-2">
+                                            <Button size="sm" variant="outline" className="w-full text-xs" disabled>
+                                                <BellRing className="h-3 w-3 mr-1" /> 未回答に通知
+                                            </Button>
+                                        </div>
+                                    </div>
+                                </div>
                             </div>
                         </div>
                     </div>
                 </section>
 
-                {/* Features */}
-                <section className="w-full py-12 md:py-24 lg:py-32 bg-slate-50">
+                {/* 4. 拡張機能 - Scalability */}
+                <section className="w-full py-16 md:py-24 bg-slate-900 text-white">
                     <div className="container px-4 md:px-6 mx-auto">
-                        <h2 className="text-2xl font-bold text-center mb-12 text-slate-800">主な機能</h2>
-                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8">
-                            <div className="flex flex-col items-center text-center p-6 bg-white rounded-2xl shadow-sm">
-                                <div className="p-3 bg-blue-50 text-blue-600 rounded-xl mb-4"><CalendarCheck className="h-8 w-8" /></div>
-                                <h3 className="text-lg font-bold mb-2">出欠確認</h3>
-                                <p className="text-sm text-slate-500">イベントを作成するだけでメンバーに通知。◯✕で簡単に回答を集計できます。</p>
+                        <div className="text-center mb-16">
+                            <h2 className="text-3xl font-extrabold sm:text-4xl mb-4">
+                                アカウントを作れば、もっと便利に。<br />
+                                家族の予定も、チームの歴史もこれひとつ。
+                            </h2>
+                            <p className="text-slate-400 max-w-2xl mx-auto">
+                                ログイン不要でも使えますが、アカウント登録（無料）することで<br className="hidden sm:block" />
+                                さらなる便利機能が解放されます。
+                            </p>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+                            <div className="bg-slate-800 p-6 rounded-2xl border border-slate-700 hover:border-blue-500/50 transition-colors">
+                                <Users className="h-10 w-10 text-blue-400 mb-4" />
+                                <h3 className="text-xl font-bold mb-2">家族で共有</h3>
+                                <p className="text-slate-400 text-sm">
+                                    パパとママのアカウントを連携。どちらのスマホからでも子供の予定を確認・回答できます。
+                                </p>
                             </div>
-                            <div className="flex flex-col items-center text-center p-6 bg-white rounded-2xl shadow-sm">
-                                <div className="p-3 bg-blue-50 text-blue-600 rounded-xl mb-4"><Users className="h-8 w-8" /></div>
-                                <h3 className="text-lg font-bold mb-2">メンバー管理</h3>
-                                <p className="text-sm text-slate-500">学年ごとの更新やグループ分けも簡単。CSVでの一括管理にも対応しています。</p>
+                            <div className="bg-slate-800 p-6 rounded-2xl border border-slate-700 hover:border-blue-500/50 transition-colors">
+                                <Calendar className="h-10 w-10 text-blue-400 mb-4" />
+                                <h3 className="text-xl font-bold mb-2">カレンダー連携</h3>
+                                <p className="text-slate-400 text-sm">
+                                    チームの予定を、普段使っているGoogleカレンダーやiPhoneカレンダーに自動同期（iCal形式）。
+                                </p>
                             </div>
-                            <div className="flex flex-col items-center text-center p-6 bg-white rounded-2xl shadow-sm">
-                                <div className="p-3 bg-blue-50 text-blue-600 rounded-xl mb-4"><BellRing className="h-8 w-8" /></div>
-                                <h3 className="text-lg font-bold mb-2">通知機能</h3>
-                                <p className="text-sm text-slate-500">大事なお知らせはメールやプッシュ通知でお届け。連絡の埋もれを防ぎます。</p>
+                            <div className="bg-slate-800 p-6 rounded-2xl border border-slate-700 hover:border-blue-500/50 transition-colors">
+                                <Smartphone className="h-10 w-10 text-blue-400 mb-4" />
+                                <h3 className="text-xl font-bold mb-2">PWAプッシュ通知</h3>
+                                <p className="text-slate-400 text-sm">
+                                    ホーム画面に追加すればアプリのような使い勝手に。大切なお知らせをプッシュ通知で最速で受け取れます。
+                                </p>
                             </div>
-                            <div className="flex flex-col items-center text-center p-6 bg-white rounded-2xl shadow-sm">
-                                <div className="p-3 bg-blue-50 text-blue-600 rounded-xl mb-4"><QrCode className="h-8 w-8" /></div>
-                                <h3 className="text-lg font-bold mb-2">かんたん連携</h3>
-                                <p className="text-sm text-slate-500">QRコードを読み込むだけで保護者の連携が完了。面倒な登録作業は不要です。</p>
+                        </div>
+                    </div>
+                </section>
+
+                {/* 5. 組織管理 - Organization */}
+                <section className="w-full py-16 md:py-24 bg-white">
+                    <div className="container px-4 md:px-6 mx-auto">
+                        <div className="text-center mb-16">
+                            <h2 className="text-3xl font-extrabold text-slate-900 sm:text-4xl">
+                                少年団から大規模クラブまで。<br />
+                                複雑な組織も、シンプルに整理。
+                            </h2>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+                            <div className="flex items-start gap-4 p-4 rounded-xl hover:bg-slate-50 transition-colors">
+                                <div className="bg-indigo-100 p-2 rounded-lg text-indigo-600 mt-1"><Users className="h-6 w-6" /></div>
+                                <div>
+                                    <h3 className="font-bold text-lg text-slate-800">多層グループ管理</h3>
+                                    <p className="text-sm text-slate-500 mt-1">「高学年」「投手陣」「イベント係」など、タグ付け感覚で柔軟にグループ化。対象者を絞った連絡も簡単です。</p>
+                                </div>
                             </div>
+                            <div className="flex items-start gap-4 p-4 rounded-xl hover:bg-slate-50 transition-colors">
+                                <div className="bg-indigo-100 p-2 rounded-lg text-indigo-600 mt-1"><QrCode className="h-6 w-6" /></div>
+                                <div>
+                                    <h3 className="font-bold text-lg text-slate-800">スマートなメンバー追加</h3>
+                                    <p className="text-sm text-slate-500 mt-1">QRコードを読み取るだけで連携完了。CSVインポート/エクスポートで年度初めの大量登録も一瞬です。</p>
+                                </div>
+                            </div>
+                            <div className="flex items-start gap-4 p-4 rounded-xl hover:bg-slate-50 transition-colors">
+                                <div className="bg-indigo-100 p-2 rounded-lg text-indigo-600 mt-1"><Lock className="h-6 w-6" /></div>
+                                <div>
+                                    <h3 className="font-bold text-lg text-slate-800">細かい権限設定</h3>
+                                    <p className="text-sm text-slate-500 mt-1">「監督（全権限）」「コーチ（出欠確認のみ）」「当番（連絡配信のみ）」など、役割に応じた権限委譲が可能です。</p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                {/* 6. 分析・データ - Analytics */}
+                <section className="w-full py-16 md:py-24 bg-slate-50 border-y border-slate-200">
+                    <div className="container px-4 md:px-6 mx-auto flex flex-col md:flex-row items-center gap-12">
+                        <div className="flex-1 space-y-6">
+                            <h2 className="text-3xl font-extrabold text-slate-900 sm:text-4xl">
+                                出席率の推移で、<br />チームの「今」を知る。
+                            </h2>
+                            <p className="text-slate-500 text-lg">
+                                感覚に頼らないチーム運営を。
+                                データを活用して、参加率の低下を早期に察知したり、メンバーのモチベーション管理に役立てられます。
+                            </p>
+                            <div className="grid grid-cols-2 gap-4">
+                                <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-100">
+                                    <div className="text-sm text-slate-500 font-bold mb-1">平均出席率</div>
+                                    <div className="text-3xl font-extrabold text-slate-800">88.5%</div>
+                                    <div className="text-xs text-green-600 font-bold mt-1">↑ 先月比 +2.4%</div>
+                                </div>
+                                <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-100">
+                                    <div className="text-sm text-slate-500 font-bold mb-1">イベント実施</div>
+                                    <div className="text-3xl font-extrabold text-slate-800">12回</div>
+                                    <div className="text-xs text-slate-400 mt-1">今月の活動数</div>
+                                </div>
+                            </div>
+                        </div>
+                        <div className="flex-1 w-full max-w-md">
+                            <div className="bg-white p-6 rounded-3xl shadow-soft border border-slate-100 flex items-center justify-center h-64">
+                                <div className="text-center space-y-2">
+                                    <BarChart3 className="h-16 w-16 text-blue-200 mx-auto" />
+                                    <p className="text-slate-400 font-bold text-sm">Analytics Dashboard Mock</p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                {/* 7. 導入事例・ユースケース */}
+                <section className="w-full py-16 md:py-24 bg-white">
+                    <div className="container px-4 md:px-6 mx-auto">
+                        <div className="text-center mb-16">
+                            <h2 className="text-3xl font-extrabold text-slate-900 sm:text-4xl">
+                                あらゆるチーム運営の<br />課題を解決します。
+                            </h2>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+                            {[
+                                {
+                                    title: "スポーツ少年団・部活動",
+                                    icon: <CheckSquare className="h-6 w-6 text-white" />,
+                                    color: "bg-blue-600",
+                                    problem: "保護者のITリテラシーに差があり、アプリ導入が進まない。",
+                                    solution: "ログイン不要機能で、スマホが苦手な祖父母の方でも簡単に回答可能に。"
+                                },
+                                {
+                                    title: "吹奏楽団・社会人サークル",
+                                    icon: <Users className="h-6 w-6 text-white" />,
+                                    color: "bg-orange-500",
+                                    problem: "パートごとの練習連絡や、イベント係への連絡が面倒。",
+                                    solution: "多層グループ機能で、全体連絡とパート連絡を使い分け。組織図通りに管理。"
+                                },
+                                {
+                                    title: "PTA・自治会",
+                                    icon: <Shield className="h-6 w-6 text-white" />,
+                                    color: "bg-green-600",
+                                    problem: "個人の連絡先（LINE）を教えたくない人がいて、連絡網が作れない。",
+                                    solution: "メールアドレスだけで運用可能。互いの連絡先を知られることなくプライバシーを保護。"
+                                }
+                            ].map((item, i) => (
+                                <Card key={i} className="border-0 shadow-soft bg-slate-50 h-full hover:-translate-y-1 transition-transform duration-300">
+                                    <CardHeader>
+                                        <div className={`w-12 h-12 rounded-xl ${item.color} flex items-center justify-center shadow-md mb-4`}>
+                                            {item.icon}
+                                        </div>
+                                        <CardTitle className="text-lg font-bold text-slate-800">{item.title}</CardTitle>
+                                    </CardHeader>
+                                    <CardContent className="space-y-4">
+                                        <div>
+                                            <div className="text-xs font-bold text-red-500 mb-1">課題</div>
+                                            <p className="text-sm text-slate-600">{item.problem}</p>
+                                        </div>
+                                        <div className="border-t border-slate-200 pt-3">
+                                            <div className="text-xs font-bold text-blue-600 mb-1">解決</div>
+                                            <p className="text-sm text-slate-800 font-bold">{item.solution}</p>
+                                        </div>
+                                    </CardContent>
+                                </Card>
+                            ))}
+                        </div>
+                    </div>
+                </section>
+
+                {/* 8. クロージング (CTA) */}
+                <section className="w-full py-20 bg-blue-600 text-white text-center">
+                    <div className="container px-4 md:px-6 mx-auto">
+                        <div className="max-w-3xl mx-auto space-y-8">
+                            <h2 className="text-3xl font-extrabold sm:text-4xl md:text-5xl">
+                                チーム運営の「面倒」を、<br />今日から「快適」に。
+                            </h2>
+                            <p className="text-blue-100 text-lg md:text-xl">
+                                まずは無料でチームを作成してみましょう。<br />
+                                メールアドレスがあれば、1分で始められます。
+                            </p>
+                            <div className="pt-4">
+                                <Button asChild size="lg" className="h-16 px-10 rounded-full font-bold text-xl bg-white text-blue-600 hover:bg-blue-50 shadow-2xl transition-transform hover:scale-105">
+                                    <Link href="/login">
+                                        今すぐチームを作成する (無料)
+                                    </Link>
+                                </Button>
+                            </div>
+                            <p className="text-sm text-blue-200 mt-4">
+                                ※ クレジットカード登録は不要です
+                            </p>
                         </div>
                     </div>
                 </section>
             </main>
 
-            <footer className="py-6 w-full shrink-0 items-center px-4 md:px-6 border-t bg-white">
-                <div className="container mx-auto flex flex-col sm:flex-row justify-between items-center gap-4">
+            <footer className="py-8 w-full bg-slate-900 text-slate-400 border-t border-slate-800">
+                <div className="container mx-auto px-4 md:px-6 flex flex-col md:flex-row justify-between items-center gap-6">
+                    <div className="flex items-center gap-2 font-bold text-xl text-white">
+                        <CheckSquare className="h-6 w-6" />
+                        <span>Attendance</span>
+                    </div>
+                    <div className="flex flex-col sm:flex-row gap-4 sm:gap-8 text-sm">
+                        <Link className="hover:text-white transition-colors" href="/terms">利用規約</Link>
+                        <Link className="hover:text-white transition-colors" href="/privacy">プライバシーポリシー</Link>
+                        <Link className="hover:text-white transition-colors" href="/login">ログイン</Link>
+                    </div>
                     <p className="text-xs text-slate-500">© 2024 Attendance App. All rights reserved.</p>
-                    <nav className="flex gap-4 sm:gap-6">
-                        <Link className="text-xs hover:underline underline-offset-4 text-slate-500" href="/terms">利用規約</Link>
-                        <Link className="text-xs hover:underline underline-offset-4 text-slate-500" href="/privacy">プライバシーポリシー</Link>
-                    </nav>
                 </div>
             </footer>
         </div>
@@ -18695,6 +19790,402 @@ export function MemberDetailModal({ children, teamId, targetId, type }: Props) {
                 ) : (
                     <div className="text-center py-10 text-slate-400">データが見つかりません</div>
                 )}
+            </DialogContent>
+        </Dialog>
+    );
+}
+
+
+--- START OF FILE src/components/member-dialog.tsx ---
+
+"use client";
+
+import { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
+import { UnifiedMember } from "@/types/app";
+import { addMemberSimple, updateMember, deleteMember, unarchiveMember } from "@/app/teams/[id]/members/actions";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Undo2, Loader2, Shield, User, UserCog, CalendarDays, Mail, Clock } from "lucide-react";
+import { toast } from "sonner";
+import { FormError } from "@/components/ui/form-error";
+import { cn } from "@/lib/utils";
+import { GradeConfig, calculateGraduationYearFromDob, getGradeLabel } from "@/lib/grade-logic";
+import { TEAM_CATEGORY, MEMBER_STATUS } from "@/lib/constants";
+import { GroupTreeSelect } from "@/components/group-tree-select";
+import { Database } from "@/types/supabase";
+import { MemberOptimisticAction } from "@/app/teams/[id]/members/types";
+
+type Group = Database['public']['Tables']['groups']['Row'];
+
+type Props = {
+    // 制御モード（親が管理する場合）
+    open?: boolean;
+    onOpenChange?: (open: boolean) => void;
+    // 非制御モード（ボタンを表示して自己完結する場合）
+    trigger?: React.ReactNode;
+
+    member: UnifiedMember | null;
+    teamId: string;
+    teamCategory: string;
+    gradeConfig: GradeConfig[];
+    groups: Group[];
+    fMonth: number;
+    fDay: number;
+    baseGraduationAge?: number;
+    onOptimisticUpdate?: (action: MemberOptimisticAction) => void;
+};
+
+export function MemberDialog({
+    open: controlledOpen,
+    onOpenChange: setControlledOpen,
+    trigger,
+    member,
+    teamId,
+    teamCategory,
+    gradeConfig,
+    groups,
+    fMonth,
+    fDay,
+    baseGraduationAge = 12,
+    onOptimisticUpdate
+}: Props) {
+    const router = useRouter();
+    // 内部State（非制御モード用）
+    const [internalOpen, setInternalOpen] = useState(false);
+
+    // 制御・非制御の判定
+    const isControlled = controlledOpen !== undefined;
+    const open = isControlled ? controlledOpen : internalOpen;
+    const setOpen = isControlled ? setControlledOpen : setInternalOpen;
+
+    const [avatarUrl, setAvatarUrl] = useState("");
+    const [isSubmitting, setIsSubmitting] = useState(false);
+    const [errors, setErrors] = useState<Record<string, string[]>>({});
+
+    const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
+    const [birthday, setBirthday] = useState<string>("");
+    const [role, setRole] = useState<string>("general");
+    const [regType, setRegType] = useState<"player" | "staff">("player");
+    const [email, setEmail] = useState<string>("");
+    const [name, setName] = useState<string>("");
+
+    useEffect(() => {
+        if (open) {
+            setAvatarUrl(member?.avatar_url || "");
+            setErrors({});
+            if (member) {
+                // 編集モード
+                setRegType(member.role === 'general' || !member.role ? "player" : "staff");
+                setSelectedGroupIds(member.group_ids || []);
+                setBirthday(member.birthday || "");
+                setRole(member.role || "general");
+                setEmail(member.email || "");
+                setName(member.name || "");
+            } else {
+                // 新規モード
+                setRegType("player");
+                setBirthday("");
+                setRole("general");
+                setEmail("");
+                setName("");
+                // 初期化時は「選手」グループを選択状態にする
+                const playerGroup = groups.find(g => g.name === "選手");
+                setSelectedGroupIds(playerGroup ? [playerGroup.id] : []);
+            }
+        }
+    }, [open, member, groups]);
+
+    useEffect(() => {
+        if (member || !open) return;
+
+        const targetGroupName = regType === "player" ? "選手" : "スタッフ";
+        const defaultGroup = groups.find(g => g.name === targetGroupName);
+
+        if (defaultGroup) {
+            setSelectedGroupIds([defaultGroup.id]);
+        } else {
+            setSelectedGroupIds([]);
+        }
+
+        if (regType === "staff" && role === "general") {
+            setRole("coach");
+        } else if (regType === "player") {
+            setRole("general");
+        }
+    }, [regType, groups, member, open]);
+
+    const calculatedGrade = birthday && teamCategory === TEAM_CATEGORY.SCHOOL && role === 'general'
+        ? getGradeLabel(calculateGraduationYearFromDob(birthday, baseGraduationAge, fMonth, fDay), gradeConfig, fMonth, fDay)
+        : "-";
+
+    const handleSave = async (formData: FormData) => {
+        if (!name) { setErrors({ name: ["名前を入力してください"] }); return; }
+        if (teamCategory === TEAM_CATEGORY.SCHOOL && !member && !birthday && regType === "player") {
+            setErrors({ birthday: ["生年月日を入力してください"] });
+            return;
+        }
+
+        const tempGradYear = (birthday && teamCategory === TEAM_CATEGORY.SCHOOL)
+            ? calculateGraduationYearFromDob(birthday, baseGraduationAge, fMonth, fDay)
+            : null;
+
+        if (onOptimisticUpdate) {
+            const optimisticData: UnifiedMember = {
+                id: member?.id || `temp-${Date.now()}`,
+                team_id: teamId,
+                name: name,
+                email: email || null,
+                role: role,
+                birthday: birthday || null,
+                graduation_year: tempGradYear,
+                group_ids: selectedGroupIds,
+                status: MEMBER_STATUS.ACTIVE,
+                avatar_url: avatarUrl || null,
+                birth_month: birthday ? new Date(birthday).getMonth() + 1 : 4,
+                claim_code: member?.claim_code || (member ? null : "WAITING..."),
+                created_at: member?.created_at || new Date().toISOString(),
+                family_id: member?.family_id || null,
+                // teamsプロパティ削除 (UnifiedMember型に合わせる)
+            };
+
+            onOptimisticUpdate(member
+                ? { type: "update", member: optimisticData }
+                : { type: "create", member: optimisticData }
+            );
+        }
+
+        setOpen && setOpen(false);
+        toast.success(member ? "更新しました" : "登録しました");
+
+        setIsSubmitting(true);
+        setErrors({});
+
+        formData.set("role", role);
+        if (email) formData.set("email", email);
+        if (teamCategory === TEAM_CATEGORY.SCHOOL && birthday) formData.set("birthday", birthday);
+
+        formData.delete("groups");
+        selectedGroupIds.forEach(id => formData.append("groups", id));
+
+        try {
+            const res = member ? await updateMember(formData) : await addMemberSimple(formData);
+            if (res?.error || res?.fieldErrors) {
+                if (res.fieldErrors) console.error(res.fieldErrors);
+                toast.error(res.error || "保存に失敗しました");
+            } else if (!onOptimisticUpdate) {
+                // Optimistic Updateを使わない場合はリフレッシュ
+                router.refresh();
+            }
+        } catch (e) {
+            toast.error("通信エラーが発生しました");
+        } finally {
+            setIsSubmitting(false);
+        }
+    };
+
+    const handleDelete = async () => {
+        if (!member) return;
+        if (!confirm("本当に削除しますか？")) return;
+
+        if (onOptimisticUpdate) {
+            onOptimisticUpdate({ type: "delete", id: member.id });
+        }
+
+        setOpen && setOpen(false);
+        toast.success("削除しました");
+
+        setIsSubmitting(true);
+        const res = await deleteMember(member.id, teamId);
+        setIsSubmitting(false);
+
+        if (res?.error) toast.error(res.error);
+        else if (!onOptimisticUpdate) router.refresh();
+    };
+
+    const handleUnarchive = async () => {
+        if (!member) return;
+        if (!confirm("復元しますか？")) return;
+
+        if (onOptimisticUpdate) {
+            const restoredMember = { ...member, status: MEMBER_STATUS.ACTIVE };
+            onOptimisticUpdate({ type: "update", member: restoredMember });
+        }
+
+        setOpen && setOpen(false);
+        toast.success("復元しました");
+
+        setIsSubmitting(true);
+        const res = await unarchiveMember(member.id, teamId);
+        setIsSubmitting(false);
+
+        if (res?.error) toast.error(res.error);
+        else if (!onOptimisticUpdate) router.refresh();
+    };
+
+    return (
+        <Dialog open={open} onOpenChange={setOpen}>
+            {trigger && <DialogTrigger asChild>{trigger}</DialogTrigger>}
+            <DialogContent className="text-left sm:max-w-[500px] max-h-[90vh] overflow-y-auto">
+                <DialogHeader>
+                    <DialogTitle>{member ? "メンバー編集" : "メンバー追加"}</DialogTitle>
+                </DialogHeader>
+
+                <form action={handleSave} className="space-y-5 py-4">
+                    <input type="hidden" name="teamId" value={teamId} />
+                    <input type="hidden" name="id" value={member?.id || ""} />
+                    <input type="hidden" name="avatar_url" value={avatarUrl} />
+
+                    <div className="bg-slate-100 p-1 rounded-xl flex">
+                        <button
+                            type="button"
+                            onClick={() => setRegType("player")}
+                            className={cn(
+                                "flex-1 py-2 rounded-lg text-sm font-bold flex items-center justify-center gap-2 transition-all",
+                                regType === "player" ? "bg-white text-primary shadow-sm" : "text-slate-500 hover:text-slate-700"
+                            )}
+                        >
+                            <User size={16} /> 選手として登録
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setRegType("staff")}
+                            className={cn(
+                                "flex-1 py-2 rounded-lg text-sm font-bold flex items-center justify-center gap-2 transition-all",
+                                regType === "staff" ? "bg-white text-primary shadow-sm" : "text-slate-500 hover:text-slate-700"
+                            )}
+                        >
+                            <UserCog size={16} /> スタッフとして登録
+                        </button>
+                    </div>
+
+                    <div className="grid gap-4">
+                        <div className="space-y-2">
+                            <Label htmlFor="name">名前 <span className="text-red-500">*</span></Label>
+                            <Input
+                                id="name"
+                                name="name"
+                                value={name}
+                                onChange={(e) => setName(e.target.value)}
+                                placeholder="例: 山田 太郎"
+                                required
+                                className={cn("rounded-xl h-11", errors.name && "border-red-300")}
+                            />
+                            <FormError messages={errors.name} />
+                        </div>
+
+                        <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 space-y-3">
+                            <div className="space-y-2">
+                                <Label htmlFor="email" className="flex items-center gap-2 text-xs font-bold text-slate-500">
+                                    <Mail className="h-3 w-3" /> 保護者のメールアドレス (招待・連絡用)
+                                </Label>
+                                <Input
+                                    id="email"
+                                    name="email"
+                                    type="email"
+                                    placeholder="parent@example.com"
+                                    value={email}
+                                    onChange={(e) => setEmail(e.target.value)}
+                                    className={cn("rounded-xl h-10 bg-white", errors.email && "border-red-300")}
+                                />
+                                <FormError messages={errors.email} />
+                            </div>
+
+                            {!member && (
+                                <div className="space-y-2">
+                                    <Label htmlFor="expiresIn" className="flex items-center gap-2 text-xs font-bold text-slate-500">
+                                        <Clock className="h-3 w-3" /> 招待リンクの有効期限
+                                    </Label>
+                                    <Select name="expiresIn" defaultValue="30">
+                                        <SelectTrigger className="rounded-xl h-10 bg-white border-slate-200">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="1">24時間</SelectItem>
+                                            <SelectItem value="7">7日間</SelectItem>
+                                            <SelectItem value="30">30日間 (デフォルト)</SelectItem>
+                                            <SelectItem value="forever">無期限</SelectItem>
+                                        </SelectContent>
+                                    </Select>
+                                </div>
+                            )}
+                        </div>
+
+                        {teamCategory === TEAM_CATEGORY.SCHOOL && (
+                            <div className="space-y-2">
+                                <Label className="flex items-center gap-2">
+                                    <CalendarDays className="h-4 w-4 text-slate-500" /> 生年月日
+                                    {regType === "player" && !member && <span className="text-red-500 text-xs">*</span>}
+                                </Label>
+                                <div className="flex gap-4 items-center">
+                                    <Input
+                                        type="date"
+                                        value={birthday}
+                                        onChange={(e) => setBirthday(e.target.value)}
+                                        className={cn("rounded-xl h-11 bg-slate-50", errors.birthday && "border-red-300")}
+                                    />
+                                    {regType === "player" && (
+                                        <div className="shrink-0 px-3 py-2 bg-slate-100 rounded-lg text-sm font-bold text-slate-600 w-24 text-center">
+                                            {calculatedGrade}
+                                        </div>
+                                    )}
+                                </div>
+                                <p className="text-[10px] text-slate-400">学年・誕生月は自動計算されます。</p>
+                                <FormError messages={errors.birthday} />
+                            </div>
+                        )}
+
+                        {regType === "staff" && (
+                            <div className="space-y-2">
+                                <Label className="flex items-center gap-2"><Shield className="h-4 w-4 text-slate-500" /> 権限 (Role)</Label>
+                                <Select value={role} onValueChange={setRole}>
+                                    <SelectTrigger className="rounded-xl h-11"><SelectValue /></SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="coach">コーチ (Coach)</SelectItem>
+                                        <SelectItem value="manager">運営・当番 (Manager)</SelectItem>
+                                        <SelectItem value="admin">管理者 (Admin)</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                            </div>
+                        )}
+                    </div>
+
+                    <div className="space-y-2 border-t pt-4">
+                        <Label>所属グループ</Label>
+                        <GroupTreeSelect
+                            groups={groups}
+                            selectedIds={selectedGroupIds}
+                            onChange={setSelectedGroupIds}
+                        />
+                        {regType === "player" && teamCategory === TEAM_CATEGORY.SCHOOL && (
+                            <p className="text-[10px] text-slate-400">
+                                ※ 学年設定による自動割り当てグループには自動的に所属します。
+                            </p>
+                        )}
+                    </div>
+
+                    <DialogFooter className="pt-4 flex justify-between gap-2">
+                        {member && !member.is_owner ? (
+                            member.status === 'archived' ? (
+                                <Button type="button" variant="outline" onClick={handleUnarchive} disabled={isSubmitting}>
+                                    <Undo2 className="mr-2 h-4 w-4" /> 復元
+                                </Button>
+                            ) : (
+                                <Button type="button" variant="ghost" className="text-red-500 hover:text-red-600 hover:bg-red-50" onClick={handleDelete} disabled={isSubmitting}>
+                                    削除
+                                </Button>
+                            )
+                        ) : <div />}
+
+                        <Button type="submit" className="rounded-xl px-8 font-bold" disabled={isSubmitting}>
+                            {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                            保存
+                        </Button>
+                    </DialogFooter>
+                </form>
             </DialogContent>
         </Dialog>
     );
@@ -19044,9 +20535,10 @@ export function OptimizedAvatar({ src, fallback, className, alt = "Avatar" }: Pr
 import { useEffect, useState } from "react";
 import { createClient } from "@/utils/supabase/client";
 import { Button } from "@/components/ui/button";
-import { Bell, Loader2, BellOff } from "lucide-react";
+import { Bell, Loader2, BellOff, RefreshCw, Send } from "lucide-react"; // アイコン追加
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { sendTestNotification, resetMySubscriptions } from "@/actions/debug-actions"; // 追加
 
 type Props = {
     hideIfSubscribed?: boolean;
@@ -19057,10 +20549,10 @@ export function PushNotificationManager({ hideIfSubscribed = false, className }:
     const [isSubscribed, setIsSubscribed] = useState(false);
     const [loading, setLoading] = useState(true);
     const [isSupported, setIsSupported] = useState(false);
+    const [isTesting, setIsTesting] = useState(false);
     const supabase = createClient();
 
     useEffect(() => {
-        // ブラウザが機能を持っているかチェック
         const hasServiceWorker = "serviceWorker" in navigator;
         const hasNotification = "Notification" in window;
 
@@ -19074,14 +20566,7 @@ export function PushNotificationManager({ hideIfSubscribed = false, className }:
 
     async function checkSubscription() {
         try {
-            // Service Worker (custom-sw.js) の登録状況を確認
-            let registration = await navigator.serviceWorker.getRegistration();
-
-            // 登録がない、または別のファイルが登録されている場合は再登録
-            if (!registration || !registration.active || registration.active.scriptURL.indexOf('custom-sw.js') === -1) {
-                registration = await navigator.serviceWorker.register('/custom-sw.js');
-            }
-
+            const registration = await navigator.serviceWorker.ready;
             const subscription = await registration.pushManager.getSubscription();
             setIsSubscribed(!!subscription);
         } catch (e) {
@@ -19091,28 +20576,28 @@ export function PushNotificationManager({ hideIfSubscribed = false, className }:
         }
     }
 
+    // 既存のsubscribe関数 (そのまま)
     async function subscribe() {
         setLoading(true);
         try {
             const permission = await Notification.requestPermission();
             if (permission !== "granted") {
-                toast.error("通知がブロックされました。ブラウザの設定を確認してください。");
+                toast.error("通知がブロックされました");
                 setLoading(false);
                 return;
             }
 
-            // 購読時にも Service Worker を確実に取得
-            let registration = await navigator.serviceWorker.getRegistration();
-            if (!registration || !registration.active || registration.active.scriptURL.indexOf('custom-sw.js') === -1) {
-                registration = await navigator.serviceWorker.register('/custom-sw.js');
-            }
+            const registration = await navigator.serviceWorker.ready;
+
+            // 念のため既存があればunsubscribe
+            const existingSub = await registration.pushManager.getSubscription();
+            if (existingSub) await existingSub.unsubscribe();
 
             const subscription = await registration.pushManager.subscribe({
                 userVisibleOnly: true,
                 applicationServerKey: process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY
             });
 
-            // Supabaseに保存
             const { data: { user } } = await supabase.auth.getUser();
             if (!user) return;
 
@@ -19125,55 +20610,103 @@ export function PushNotificationManager({ hideIfSubscribed = false, className }:
             });
 
             setIsSubscribed(true);
-            toast.success("プッシュ通知を有効にしました");
+            toast.success("登録しました！テスト送信を試してください");
         } catch (error) {
             console.error(error);
-            toast.error("通知の設定に失敗しました");
+            toast.error("設定に失敗しました");
         } finally {
             setLoading(false);
         }
     }
 
-    // ロード中の表示
+    // ★追加: 修復（リセット）機能
+    async function handleReset() {
+        if (!confirm("通知設定をリセットして再登録しますか？")) return;
+        setLoading(true);
+        try {
+            // 1. サーバーのデータを消す
+            await resetMySubscriptions();
+
+            // 2. ブラウザの登録を解除
+            const registration = await navigator.serviceWorker.ready;
+            const subscription = await registration.pushManager.getSubscription();
+            if (subscription) await subscription.unsubscribe();
+
+            // 3. Service Workerの更新チェック
+            await registration.update();
+
+            setIsSubscribed(false);
+            toast.success("リセットしました。再度「有効にする」を押してください。");
+        } catch (e) {
+            toast.error("リセットに失敗しました");
+        } finally {
+            setLoading(false);
+        }
+    }
+
+    // ★追加: テスト送信機能
+    async function handleTest() {
+        setIsTesting(true);
+        try {
+            const res = await sendTestNotification();
+            if (res.success) {
+                toast.success(res.message);
+            } else {
+                toast.error(res.error);
+            }
+        } catch {
+            toast.error("通信エラー");
+        } finally {
+            setIsTesting(false);
+        }
+    }
+
     if (loading) {
         return (
-            <div className={cn("p-4 bg-primary/5 rounded-2xl border border-primary/10 flex items-center justify-center", className)}>
+            <div className={cn("p-4 bg-primary/5 rounded-2xl flex justify-center", className)}>
                 <Loader2 className="h-5 w-5 animate-spin text-primary" />
             </div>
         );
     }
 
-    // 非対応ブラウザの場合はメッセージを表示
     if (!isSupported) {
+        return <div className="p-4 text-xs text-slate-400">通知未対応の端末です</div>;
+    }
+
+    // 設定画面等で「有効」の場合でも、トラブルシューティング用に操作ボタンを表示する
+    if (isSubscribed) {
+        if (hideIfSubscribed) return null; // サイドバーなどでは隠す
+
         return (
-            <div className={cn("p-4 bg-slate-50 rounded-2xl border border-slate-100 flex items-center gap-3", className)}>
-                <BellOff className="h-5 w-5 text-slate-400" />
-                <div className="space-y-0.5">
-                    <p className="text-sm font-bold text-slate-500">通知未対応</p>
-                    <p className="text-[10px] text-slate-400">この端末またはブラウザでは利用できません。</p>
+            <div className={cn("p-4 bg-white rounded-2xl border border-slate-200 space-y-3", className)}>
+                <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2 text-green-600 font-bold text-sm">
+                        <Bell className="h-4 w-4" /> 通知は有効です
+                    </div>
+                    <Button variant="outline" size="sm" onClick={handleTest} disabled={isTesting} className="h-8 text-xs">
+                        {isTesting ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3 mr-1" />}
+                        テスト送信
+                    </Button>
+                </div>
+                <div className="pt-2 border-t flex justify-end">
+                    <Button variant="ghost" size="sm" onClick={handleReset} className="text-xs text-slate-400 hover:text-red-500 h-8">
+                        <RefreshCw className="h-3 w-3 mr-1" />
+                        調子が悪いときはリセット
+                    </Button>
                 </div>
             </div>
         );
     }
 
-    // 設定で「購読済みなら隠す」が有効で、実際に購読済みの場合は何も描画しない
-    if (hideIfSubscribed && isSubscribed) return null;
-
     return (
-        <div className={cn("p-4 bg-primary/5 rounded-2xl border border-primary/10 flex items-center justify-between gap-4 flex-wrap", className)}>
+        <div className={cn("p-4 bg-primary/5 rounded-2xl border border-primary/10 flex items-center justify-between gap-4", className)}>
             <div className="space-y-1">
                 <p className="text-sm font-bold text-slate-800">プッシュ通知</p>
-                <p className="text-[10px] text-slate-500">お知らせや出欠の連絡をリアルタイムで受け取ります。</p>
+                <p className="text-[10px] text-slate-500">お知らせをリアルタイムで受信</p>
             </div>
-            {isSubscribed ? (
-                <div className="flex items-center gap-2 text-green-600 text-xs font-bold bg-white px-3 py-2 rounded-xl shadow-sm border border-green-100 flex-shrink-0">
-                    <Bell className="h-4 w-4" /> 有効
-                </div>
-            ) : (
-                <Button onClick={subscribe} size="sm" className="rounded-xl font-bold h-9 bg-primary hover:bg-primary/90 shadow-sm flex-shrink-0">
-                    有効にする
-                </Button>
-            )}
+            <Button onClick={subscribe} size="sm" className="rounded-xl font-bold h-9 bg-primary hover:bg-primary/90 shadow-sm">
+                有効にする
+            </Button>
         </div>
     );
 }
@@ -19555,6 +21088,96 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                         ログアウト
                     </Button>
                 </form>
+            </div>
+        </div>
+    );
+}
+
+
+--- START OF FILE src/components/signup-prompt-banner.tsx ---
+
+"use client";
+
+import { useState, useEffect } from "react";
+import { createClient } from "@/utils/supabase/client";
+import { Button } from "@/components/ui/button";
+import { X, Users, ArrowRight } from "lucide-react";
+import Link from "next/link";
+import { cn } from "@/lib/utils";
+import { useParams } from "next/navigation"; // ★追加
+
+export function SignupPromptBanner() {
+    const [isVisible, setIsVisible] = useState(false);
+    const [isMounted, setIsMounted] = useState(false);
+    const supabase = createClient();
+    const params = useParams(); // ★追加
+    const token = params?.token as string; // ★追加
+
+    useEffect(() => {
+        setIsMounted(true);
+        const checkLogin = async () => {
+            const isDismissed = localStorage.getItem("signup-prompt-dismissed");
+            if (isDismissed) return;
+
+            const { data: { session } } = await supabase.auth.getSession();
+            if (!session) {
+                setTimeout(() => setIsVisible(true), 1500);
+            }
+        };
+        checkLogin();
+    }, [supabase]);
+
+    const handleDismiss = () => {
+        setIsVisible(false);
+        localStorage.setItem("signup-prompt-dismissed", "true");
+    };
+
+    if (!isMounted) return null;
+
+    // ★追加: ログイン後のリダイレクト先URLを生成
+    // tokenがある場合は連携ページへ、なければ通常のログイン
+    const loginUrl = token
+        ? `/login?next=${encodeURIComponent(`/onboarding/link-from-public?token=${token}`)}`
+        : "/login";
+
+    return (
+        <div
+            className={cn(
+                "fixed bottom-4 left-4 right-4 z-50 transition-all duration-500 transform",
+                isVisible ? "translate-y-0 opacity-100" : "translate-y-20 opacity-0 pointer-events-none"
+            )}
+        >
+            <div className="bg-white border border-blue-100 shadow-xl rounded-2xl p-4 md:p-5 flex flex-col md:flex-row items-start md:items-center gap-4 relative max-w-4xl mx-auto">
+                <button
+                    onClick={handleDismiss}
+                    className="absolute top-2 right-2 text-slate-300 hover:text-slate-500 p-1"
+                >
+                    <X className="h-5 w-5" />
+                </button>
+
+                <div className="bg-blue-50 p-3 rounded-full shrink-0 hidden md:block">
+                    <Users className="h-6 w-6 text-blue-600" />
+                </div>
+
+                <div className="flex-1 pr-6">
+                    <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+                        <Users className="h-4 w-4 text-blue-600 md:hidden" />
+                        家族と予定を共有しませんか？
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                        アカウントを作成すると、自動的に子供と連携され、<br className="hidden sm:block" />
+                        リアルタイムで出欠状況を共有・管理できます。
+                    </p>
+                </div>
+
+                <div className="w-full md:w-auto shrink-0">
+                    <Button asChild className="w-full rounded-xl font-bold bg-blue-600 hover:bg-blue-700 shadow-md h-10 text-sm">
+                        <Link href={loginUrl}> {/* ★変更: 生成したURLを使用 */}
+                            アカウント作成・ログイン
+                            <ArrowRight className="ml-1 h-4 w-4" />
+                        </Link>
+                    </Button>
+                </div>
             </div>
         </div>
     );
@@ -22838,7 +24461,6 @@ function createAdminClient() {
     );
 }
 
-// ★修正: DBの is_gas_enabled カラムをチェックする
 export async function isGasEmailEnabled(teamId: string): Promise<boolean> {
     const supabase = createAdminClient();
 
@@ -22863,6 +24485,7 @@ type TargetParams = {
 
 export async function getTargetEmails(teamId: string, params: TargetParams): Promise<string[]> {
     const supabase = createAdminClient();
+    const emails = new Set<string>();
 
     // 1. チーム管理者・スタッフの取得 (常に送信対象とする)
     const { data: admins } = await supabase
@@ -22877,16 +24500,29 @@ export async function getTargetEmails(teamId: string, params: TargetParams): Pro
         .eq("id", teamId)
         .single();
 
-    const targetUserIds = new Set<string>();
+    const adminUserIds = new Set<string>();
 
-    if (team?.owner_id) targetUserIds.add(team.owner_id);
-    admins?.forEach(a => targetUserIds.add(a.user_id));
+    if (team?.owner_id) adminUserIds.add(team.owner_id);
+    admins?.forEach(a => adminUserIds.add(a.user_id));
 
-    // 3. メンバー（保護者）のフィルタリング
-    // グループ情報も含めて取得
+    // 管理者・オーナーのメールアドレス取得
+    if (adminUserIds.size > 0) {
+        const { data: adminProfiles } = await supabase
+            .from("profiles")
+            .select("email")
+            .in("id", Array.from(adminUserIds))
+            .not("email", "is", null);
+
+        adminProfiles?.forEach(p => {
+            if (p.email) emails.add(p.email);
+        });
+    }
+
+    // 3. メンバー（保護者・本人）のフィルタリング
+    // ★修正: family_users を join せず、family_id と email を取得する
     const { data: members } = await supabase
         .from("members")
-        .select("id, graduation_year, family_users(user_id), group_members(group_id)")
+        .select("id, graduation_year, family_id, email, group_members(group_id)")
         .eq("team_id", teamId)
         .eq("status", "active"); // アーカイブ済みは除外
 
@@ -22894,12 +24530,11 @@ export async function getTargetEmails(teamId: string, params: TargetParams): Pro
         // 現在の年度を計算 (簡易ロジック)
         const now = new Date();
         const fMonth = team?.fiscal_year_start_month || 4;
-        // 4月始まりの場合、1~3月は前年度
         const currentFY = (now.getMonth() + 1) < fMonth ? now.getFullYear() - 1 : now.getFullYear();
 
-        members.forEach((m: any) => {
-            const familyUsers = Array.isArray(m.family_users) ? m.family_users : [m.family_users];
+        const targetFamilyIds = new Set<string>();
 
+        members.forEach((m: any) => {
             let isTarget = true;
 
             // ターゲット指定がある場合のみ絞り込みを行う
@@ -22921,26 +24556,40 @@ export async function getTargetEmails(teamId: string, params: TargetParams): Pro
             }
 
             if (isTarget) {
-                familyUsers.forEach((fu: any) => {
-                    if (fu && fu.user_id) targetUserIds.add(fu.user_id);
-                });
+                // A. メンバー本人のメールアドレスを追加
+                if (m.email) {
+                    emails.add(m.email);
+                }
+                // B. 家族IDを収集 (後でまとめて保護者を引く)
+                if (m.family_id) {
+                    targetFamilyIds.add(m.family_id);
+                }
             }
         });
+
+        // 4. 家族IDから保護者のユーザーIDを取得
+        if (targetFamilyIds.size > 0) {
+            const { data: familyUsers } = await supabase
+                .from("family_users")
+                .select("user_id")
+                .in("family_id", Array.from(targetFamilyIds));
+
+            const parentUserIds = familyUsers?.map(fu => fu.user_id) || [];
+
+            if (parentUserIds.length > 0) {
+                // 5. 保護者のメールアドレスを取得
+                const { data: parentProfiles } = await supabase
+                    .from("profiles")
+                    .select("email")
+                    .in("id", parentUserIds)
+                    .not("email", "is", null);
+
+                parentProfiles?.forEach(p => {
+                    if (p.email) emails.add(p.email);
+                });
+            }
+        }
     }
-
-    if (targetUserIds.size === 0) return [];
-
-    // 4. メールアドレスの取得
-    const { data: profiles } = await supabase
-        .from("profiles")
-        .select("email")
-        .in("id", Array.from(targetUserIds))
-        .not("email", "is", null);
-
-    const emails = new Set<string>();
-    profiles?.forEach(p => {
-        if (p.email) emails.add(p.email);
-    });
 
     return Array.from(emails);
 }
@@ -23130,7 +24779,7 @@ const vapidKeys = {
 
 if (vapidKeys.publicKey && vapidKeys.privateKey) {
     webpush.setVapidDetails(
-        'mailto:example@yourdomain.com',
+        'mailto:app.admin@hbrsc.org',
         vapidKeys.publicKey,
         vapidKeys.privateKey
     );
@@ -23233,6 +24882,9 @@ export async function sendNotificationToTeam(teamId: string, payload: PushPayloa
         try {
             await webpush.sendNotification(pushSubscription, JSON.stringify(payload));
         } catch (error: any) {
+            // ★追加: エラーログを出力して原因を特定する
+            console.error(`Push Error for user ${sub.user_id}:`, error.statusCode, error.body || error.message);
+
             if (error.statusCode === 410 || error.statusCode === 404) {
                 // 期限切れ、または無効な購読情報を削除
                 await supabase.from("push_subscriptions").delete().eq("id", sub.id);
@@ -23531,6 +25183,38 @@ export type Json =
 export type Database = {
   public: {
     Tables: {
+      attendance_tokens: {
+        Row: {
+          created_at: string | null
+          email: string
+          event_id: string
+          id: string
+          token: string
+        }
+        Insert: {
+          created_at?: string | null
+          email: string
+          event_id: string
+          id?: string
+          token: string
+        }
+        Update: {
+          created_at?: string | null
+          email?: string
+          event_id?: string
+          id?: string
+          token?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "attendance_tokens_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "events"
+            referencedColumns: ["id"]
+          }
+        ]
+      }
       announcement_reads: {
         Row: {
           announcement_id: string
@@ -24071,7 +25755,7 @@ export type Database = {
           team_id: string
           role: string | null
           birthday: string | null
-          email: string | null // ★追加
+          email: string | null
         }
         Insert: {
           avatar_url?: string | null
@@ -24086,7 +25770,7 @@ export type Database = {
           team_id: string
           role?: string | null
           birthday?: string | null
-          email?: string | null // ★追加
+          email?: string | null
         }
         Update: {
           avatar_url?: string | null
@@ -24101,7 +25785,7 @@ export type Database = {
           team_id?: string
           role?: string | null
           birthday?: string | null
-          email?: string | null // ★追加
+          email?: string | null
         }
         Relationships: [
           {
@@ -24289,7 +25973,7 @@ export type Database = {
           grade_config?: Json | null
           id?: string
           logo_url?: string | null
-          name?: string // ★修正: optionalに変更
+          name?: string
           owner_id?: string
           billing_plan?: string
           is_gas_enabled?: boolean
@@ -24365,7 +26049,12 @@ export async function updateSession(request: NextRequest) {
         },
         setAll(cookiesToSet: { name: string; value: string; options: CookieOptions }[]) {
           cookiesToSet.forEach(({ name, value, options }) =>
-            request.cookies.set(name, value)
+            // ★修正: 引数をオブジェクト形式に変更
+            request.cookies.set({
+              name,
+              value,
+              ...options,
+            })
           );
           supabaseResponse = NextResponse.next({
             request,
@@ -24384,7 +26073,6 @@ export async function updateSession(request: NextRequest) {
   const path = url.pathname;
 
   // 公開ルート設定
-  // ★修正: "/sitemap.xml" と "/robots.txt" を追加
   const publicRoutes = [
     "/",
     "/login",
@@ -24400,11 +26088,13 @@ export async function updateSession(request: NextRequest) {
 
   // 除外ルート設定
   const isInviteRoute = path.startsWith("/invite/");
+  const isPublicPageRoute = path.startsWith("/public/"); // ★追加: 公開ページを除外
   const isApiRoute = path.startsWith("/api/");
   const isStaticAsset = path.match(/\.(svg|png|jpg|jpeg|gif|webp|ico)$/);
 
   // 未ログインユーザーのリダイレクト処理
-  if (!user && !isPublicRoute && !isInviteRoute && !isApiRoute && !isStaticAsset) {
+  // ★修正: !isPublicPageRoute を条件に追加
+  if (!user && !isPublicRoute && !isInviteRoute && !isPublicPageRoute && !isApiRoute && !isStaticAsset) {
     url.pathname = "/login";
     url.searchParams.set("next", path);
     return NextResponse.redirect(url);

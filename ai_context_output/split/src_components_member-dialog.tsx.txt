@@ -1,12 +1,13 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import { UnifiedMember } from "@/types/app";
-import { addMemberSimple, updateMember, deleteMember, unarchiveMember } from "./actions";
+import { addMemberSimple, updateMember, deleteMember, unarchiveMember } from "@/app/teams/[id]/members/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Undo2, Loader2, Shield, User, UserCog, CalendarDays, Mail, Clock } from "lucide-react";
 import { toast } from "sonner";
@@ -16,13 +17,17 @@ import { GradeConfig, calculateGraduationYearFromDob, getGradeLabel } from "@/li
 import { TEAM_CATEGORY, MEMBER_STATUS } from "@/lib/constants";
 import { GroupTreeSelect } from "@/components/group-tree-select";
 import { Database } from "@/types/supabase";
-import { MemberOptimisticAction } from "./types"; // ★ここからインポート
+import { MemberOptimisticAction } from "@/app/teams/[id]/members/types";
 
 type Group = Database['public']['Tables']['groups']['Row'];
 
 type Props = {
-    open: boolean;
-    onOpenChange: (open: boolean) => void;
+    // 制御モード（親が管理する場合）
+    open?: boolean;
+    onOpenChange?: (open: boolean) => void;
+    // 非制御モード（ボタンを表示して自己完結する場合）
+    trigger?: React.ReactNode;
+
     member: UnifiedMember | null;
     teamId: string;
     teamCategory: string;
@@ -31,12 +36,13 @@ type Props = {
     fMonth: number;
     fDay: number;
     baseGraduationAge?: number;
-    onOptimisticUpdate: (action: MemberOptimisticAction) => void;
+    onOptimisticUpdate?: (action: MemberOptimisticAction) => void;
 };
 
 export function MemberDialog({
-    open,
-    onOpenChange,
+    open: controlledOpen,
+    onOpenChange: setControlledOpen,
+    trigger,
     member,
     teamId,
     teamCategory,
@@ -47,6 +53,15 @@ export function MemberDialog({
     baseGraduationAge = 12,
     onOptimisticUpdate
 }: Props) {
+    const router = useRouter();
+    // 内部State（非制御モード用）
+    const [internalOpen, setInternalOpen] = useState(false);
+
+    // 制御・非制御の判定
+    const isControlled = controlledOpen !== undefined;
+    const open = isControlled ? controlledOpen : internalOpen;
+    const setOpen = isControlled ? setControlledOpen : setInternalOpen;
+
     const [avatarUrl, setAvatarUrl] = useState("");
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [errors, setErrors] = useState<Record<string, string[]>>({});
@@ -118,29 +133,32 @@ export function MemberDialog({
             ? calculateGraduationYearFromDob(birthday, baseGraduationAge, fMonth, fDay)
             : null;
 
-        const optimisticData: UnifiedMember = {
-            id: member?.id || `temp-${Date.now()}`,
-            team_id: teamId,
-            name: name,
-            email: email || null,
-            role: role,
-            birthday: birthday || null,
-            graduation_year: tempGradYear,
-            group_ids: selectedGroupIds,
-            status: MEMBER_STATUS.ACTIVE,
-            avatar_url: avatarUrl || null,
-            birth_month: birthday ? new Date(birthday).getMonth() + 1 : 4,
-            claim_code: member?.claim_code || (member ? null : "WAITING..."),
-            created_at: member?.created_at || new Date().toISOString(),
-            family_id: member?.family_id || null,
-            // teamsプロパティ削除 (UnifiedMember型に合わせる)
-        };
+        if (onOptimisticUpdate) {
+            const optimisticData: UnifiedMember = {
+                id: member?.id || `temp-${Date.now()}`,
+                team_id: teamId,
+                name: name,
+                email: email || null,
+                role: role,
+                birthday: birthday || null,
+                graduation_year: tempGradYear,
+                group_ids: selectedGroupIds,
+                status: MEMBER_STATUS.ACTIVE,
+                avatar_url: avatarUrl || null,
+                birth_month: birthday ? new Date(birthday).getMonth() + 1 : 4,
+                claim_code: member?.claim_code || (member ? null : "WAITING..."),
+                created_at: member?.created_at || new Date().toISOString(),
+                family_id: member?.family_id || null,
+                // teamsプロパティ削除 (UnifiedMember型に合わせる)
+            };
 
-        onOptimisticUpdate(member
-            ? { type: "update", member: optimisticData }
-            : { type: "create", member: optimisticData }
-        );
-        onOpenChange(false);
+            onOptimisticUpdate(member
+                ? { type: "update", member: optimisticData }
+                : { type: "create", member: optimisticData }
+            );
+        }
+
+        setOpen && setOpen(false);
         toast.success(member ? "更新しました" : "登録しました");
 
         setIsSubmitting(true);
@@ -158,6 +176,9 @@ export function MemberDialog({
             if (res?.error || res?.fieldErrors) {
                 if (res.fieldErrors) console.error(res.fieldErrors);
                 toast.error(res.error || "保存に失敗しました");
+            } else if (!onOptimisticUpdate) {
+                // Optimistic Updateを使わない場合はリフレッシュ
+                router.refresh();
             }
         } catch (e) {
             toast.error("通信エラーが発生しました");
@@ -170,8 +191,11 @@ export function MemberDialog({
         if (!member) return;
         if (!confirm("本当に削除しますか？")) return;
 
-        onOptimisticUpdate({ type: "delete", id: member.id });
-        onOpenChange(false);
+        if (onOptimisticUpdate) {
+            onOptimisticUpdate({ type: "delete", id: member.id });
+        }
+
+        setOpen && setOpen(false);
         toast.success("削除しました");
 
         setIsSubmitting(true);
@@ -179,16 +203,19 @@ export function MemberDialog({
         setIsSubmitting(false);
 
         if (res?.error) toast.error(res.error);
+        else if (!onOptimisticUpdate) router.refresh();
     };
 
     const handleUnarchive = async () => {
         if (!member) return;
         if (!confirm("復元しますか？")) return;
 
-        const restoredMember = { ...member, status: MEMBER_STATUS.ACTIVE };
-        onOptimisticUpdate({ type: "update", member: restoredMember });
+        if (onOptimisticUpdate) {
+            const restoredMember = { ...member, status: MEMBER_STATUS.ACTIVE };
+            onOptimisticUpdate({ type: "update", member: restoredMember });
+        }
 
-        onOpenChange(false);
+        setOpen && setOpen(false);
         toast.success("復元しました");
 
         setIsSubmitting(true);
@@ -196,10 +223,12 @@ export function MemberDialog({
         setIsSubmitting(false);
 
         if (res?.error) toast.error(res.error);
+        else if (!onOptimisticUpdate) router.refresh();
     };
 
     return (
-        <Dialog open={open} onOpenChange={onOpenChange}>
+        <Dialog open={open} onOpenChange={setOpen}>
+            {trigger && <DialogTrigger asChild>{trigger}</DialogTrigger>}
             <DialogContent className="text-left sm:max-w-[500px] max-h-[90vh] overflow-y-auto">
                 <DialogHeader>
                     <DialogTitle>{member ? "メンバー編集" : "メンバー追加"}</DialogTitle>

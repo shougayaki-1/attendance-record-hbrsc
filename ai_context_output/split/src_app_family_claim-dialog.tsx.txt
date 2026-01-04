@@ -36,19 +36,27 @@ function ClaimFormContent({ onSuccess }: { onSuccess: () => void }) {
         setIsSubmitting(true);
         setError(null);
 
+        // ★追加: 処理中のToastを表示
+        const toastId = toast.loading("連携処理中...", {
+            description: "情報を確認しています"
+        });
+
         try {
             // ClaimActionは廃止し、InviteActionを使用
             const res = await acceptMemberInviteByCode(code, pin);
 
             if (!res.success) {
                 setError(res.message || "エラーが発生しました");
-                toast.error(res.message);
+                // ★修正: エラーToastに更新
+                toast.error(res.message, { id: toastId });
             } else {
-                toast.success("連携に成功しました！");
+                // ★修正: 成功Toastに更新
+                toast.success("連携に成功しました！", { id: toastId });
                 onSuccess();
             }
         } catch (e) {
-            toast.error("予期せぬエラーが発生しました");
+            // ★修正: 例外エラーToastに更新
+            toast.error("予期せぬエラーが発生しました", { id: toastId });
         } finally {
             setIsSubmitting(false);
         }

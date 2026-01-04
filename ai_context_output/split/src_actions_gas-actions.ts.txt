@@ -1,10 +1,10 @@
 "use server";
 
-import { InvitationData } from "@/app/teams/[id]/members/invitation-manager-dialog";
+import { InvitationData } from "@/actions/member-invite-actions";
 import { format } from "date-fns";
 
 // 汎用メッセージ型
-type MailMessage = {
+export type MailMessage = { // ★exportを追加
     recipient: string;
     subject: string;
     body: string;
@@ -12,13 +12,13 @@ type MailMessage = {
 
 type GasPayload = {
     token: string;
-    messages: MailMessage[]; // プロパティ名を変更 (invitations -> messages)
+    messages: MailMessage[];
 };
 
 const GAS_URL = process.env.GAS_MAIL_APP_URL;
 const API_TOKEN = process.env.GAS_API_TOKEN;
 
-// 既存の招待用関数 (互換性維持または内部で新形式に変換)
+// 既存の招待用関数
 export async function sendBatchMailViaGas(teamName: string, invitations: InvitationData[], origin: string) {
     // 招待データを汎用メッセージ形式に変換
     const messages: MailMessage[] = invitations.filter(i => i.email).map(inv => ({
@@ -29,7 +29,8 @@ export async function sendBatchMailViaGas(teamName: string, invitations: Invitat
             `以下のリンクをタップして参加してください。\n\n` +
             `▼ 招待リンク\n${origin}/invite/member/${inv.token}\n\n` +
             `うまく開かない場合は、アプリで以下のコードを入力してください。\n` +
-            `連携コード: ${inv.code || "----"}\n\n` +
+            `連携コード: ${inv.code || "----"}\n` +
+            `認証PIN: ${inv.pin || "----"}\n\n` +
             `有効期限: ${format(new Date(inv.expires_at), "yyyy/MM/dd HH:mm")}\n\n` +
             `--------------------------------\nAttendance App System`
     }));
@@ -37,21 +38,22 @@ export async function sendBatchMailViaGas(teamName: string, invitations: Invitat
     return await sendToGas(messages);
 }
 
-// ★新規: 汎用通知用関数
+// 汎用通知用関数
 export async function sendNotificationMail(recipients: string[], subject: string, body: string) {
     if (recipients.length === 0) return { success: true, count: 0 };
 
     const messages: MailMessage[] = recipients.map(email => ({
         recipient: email,
         subject: subject,
-        body: body + "\n\n--------------------------------\nAttendance App System" // フッター付与
+        body: body + "\n\n--------------------------------\nAttendance App System"
     }));
 
     return await sendToGas(messages);
 }
 
 // 共通送信ロジック
-async function sendToGas(messages: MailMessage[]) {
+// ★exportを追加して外部から呼べるようにする
+export async function sendToGas(messages: MailMessage[]) {
     if (!GAS_URL || !API_TOKEN) {
         console.error("GAS Config Missing");
         return { success: false, message: "サーバー側のGAS設定が不足しています" };

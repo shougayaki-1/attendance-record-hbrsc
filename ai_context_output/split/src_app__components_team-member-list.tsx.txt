@@ -2,8 +2,9 @@ import { createClient } from "@/utils/supabase/server";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
-import { Users as UsersIcon } from "lucide-react";
-import { AddMemberDialog } from "@/components/add-member-dialog";
+import { Button } from "@/components/ui/button"; // 追加
+import { Users as UsersIcon, UserPlus } from "lucide-react";
+import { MemberDialog } from "@/components/member-dialog"; // 変更
 import { getGradeLabel, GradeConfig } from "@/lib/grade-logic";
 import { TEAM_CATEGORY } from "@/lib/constants";
 import { Role, hasRole } from "@/lib/permissions";
@@ -21,15 +22,30 @@ export async function TeamMemberList({ teamId, teamCategory, gradeConfig, fMonth
     const supabase = await createClient();
 
     // 必要なカラムのみ取得
-    const { data: members } = await supabase
-        .from("members")
-        .select("id, name, avatar_url, graduation_year, family_id, claim_code")
-        .eq("team_id", teamId)
-        .eq("status", "active")
-        .order("graduation_year", { ascending: true })
-        .order("name", { ascending: true });
+    const [membersRes, groupsRes] = await Promise.all([
+        supabase
+            .from("members")
+            .select("id, name, avatar_url, graduation_year, family_id, claim_code")
+            .eq("team_id", teamId)
+            .eq("status", "active")
+            .order("graduation_year", { ascending: true })
+            .order("name", { ascending: true }),
+        supabase
+            .from("groups")
+            .select("*")
+            .eq("team_id", teamId)
+            .order("name")
+    ]);
 
-    const memberList = members || [];
+    const memberList = membersRes.data || [];
+    const groups = groupsRes.data || [];
+
+    // トリガーボタンのコンポーネント定義
+    const TriggerButton = (
+        <Button size="sm" className="rounded-xl font-bold bg-primary hover:bg-primary/90 shadow-soft">
+            <UserPlus className="mr-2 h-4 w-4" /> メンバー追加
+        </Button>
+    );
 
     return (
         <Card className="lg:col-span-1 border-0 shadow-soft rounded-3xl overflow-hidden bg-white h-fit">
@@ -37,7 +53,18 @@ export async function TeamMemberList({ teamId, teamCategory, gradeConfig, fMonth
                 <CardTitle className="text-lg font-bold flex items-center gap-2">
                     <UsersIcon className="h-5 w-5 text-primary" /> Members
                 </CardTitle>
-                {hasRole(userRole, 'admin') && <AddMemberDialog teamId={teamId} category={teamCategory} />}
+                {hasRole(userRole, 'admin') && (
+                    <MemberDialog
+                        trigger={TriggerButton}
+                        member={null}
+                        teamId={teamId}
+                        teamCategory={teamCategory}
+                        gradeConfig={gradeConfig}
+                        groups={groups}
+                        fMonth={fMonth}
+                        fDay={fDay}
+                    />
+                )}
             </CardHeader>
             <CardContent className="p-0 max-h-[500px] overflow-y-auto">
                 {memberList.length > 0 ? (

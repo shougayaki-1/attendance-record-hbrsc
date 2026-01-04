@@ -14,7 +14,7 @@ export type BulkResult =
     | { success: true; results: { added: number; updated: number; deleted: number; invites: { email: string; url: string; names: string[] }[] } }
     | { success: false; message: string };
 
-// ★追加: 招待データの型定義 (UIコンポーネントと共有)
+// 招待データの型定義 (UIコンポーネントと共有)
 export type InvitationData = {
     id: string;
     token: string;
@@ -267,6 +267,8 @@ export async function regenerateAllTeamInvitations(teamId: string, expiresIn: st
 
     if (!(await requireAdminRole(supabase, teamId, user.id))) return { error: "権限がありません" };
 
+    const supabaseAdmin = createAdminClient();
+
     let expiresAtDate: Date;
     if (expiresIn === "forever") {
         expiresAtDate = new Date();
@@ -278,31 +280,99 @@ export async function regenerateAllTeamInvitations(teamId: string, expiresIn: st
     const expiresAt = expiresAtDate.toISOString();
     let count = 0;
 
-    const { data: existingInvites } = await supabase
+    // 1. まず既存の未承認招待をすべて削除する (これによってバラバラの招待をリセットし統合を可能にする)
+    const { error: deleteError } = await supabaseAdmin
         .from("member_invitations")
-        .select("id")
+        .delete()
         .eq("team_id", teamId)
         .is("used_at", null);
 
-    if (existingInvites) {
-        for (const invite of existingInvites) {
-            const token = crypto.randomUUID();
-            const code = Math.random().toString(36).substring(2, 8).toUpperCase();
-            const pin = Math.floor(1000 + Math.random() * 9000).toString();
+    if (deleteError) {
+        return { success: false, message: "既存招待の削除に失敗しました" };
+    }
 
-            const { error } = await supabase
-                .from("member_invitations")
-                .update({
-                    token,
-                    code,
-                    pin,
-                    expires_at: expiresAt,
-                    created_at: new Date().toISOString()
-                })
-                .eq("id", invite.id);
+    // 2. まだ連携していないメンバーを全取得する
+    const { data: unlinkedMembers } = await supabaseAdmin
+        .from("members")
+        .select("id, name, email, role")
+        .eq("team_id", teamId)
+        .is("family_id", null)
+        .eq("status", "active");
 
-            if (!error) count++;
+    if (!unlinkedMembers || unlinkedMembers.length === 0) {
+        revalidatePath(`/teams/${teamId}/members`);
+        return { success: true, count: 0 };
+    }
+
+    // 3. メールアドレスでグルーピングを行う
+    const invitesByEmail = new Map<string, { memberIds: string[], roles: (string | null)[] }>();
+    const invitesWithoutEmail: { memberId: string, role: string | null }[] = [];
+
+    for (const member of unlinkedMembers) {
+        if (member.email) {
+            const emailKey = member.email.trim().toLowerCase();
+            if (!invitesByEmail.has(emailKey)) {
+                invitesByEmail.set(emailKey, { memberIds: [], roles: [] });
+            }
+            const group = invitesByEmail.get(emailKey)!;
+            group.memberIds.push(member.id);
+            group.roles.push(member.role);
+        } else {
+            invitesWithoutEmail.push({ memberId: member.id, role: member.role });
         }
+    }
+
+    const newInvitationsToInsert = [];
+
+    // A. メールアドレスごとの招待（まとめて作成）
+    for (const [email, { memberIds, roles }] of invitesByEmail.entries()) {
+        // 権限決定ロジック (最強の権限を採用)
+        const roleLevels: Record<string, number> = { 'admin': 3, 'manager': 2, 'coach': 1, 'general': 0 };
+        const highestRole = roles.reduce((maxRole, currentRole) => {
+            const maxLevel = roleLevels[maxRole || 'general'] || 0;
+            const currentLevel = roleLevels[currentRole || 'general'] || 0;
+            return currentLevel > maxLevel ? currentRole : maxRole;
+        }, 'general');
+
+        newInvitationsToInsert.push({
+            token: crypto.randomUUID(),
+            team_id: teamId,
+            target_member_ids: memberIds, // 複数のIDが入る
+            role: highestRole,
+            created_by: user.id,
+            expires_at: expiresAt,
+            email: email,
+            code: Math.random().toString(36).substring(2, 8).toUpperCase(),
+            pin: Math.floor(1000 + Math.random() * 9000).toString(),
+        });
+    }
+
+    // B. メールアドレスなしの招待（個別作成）
+    for (const { memberId, role } of invitesWithoutEmail) {
+        newInvitationsToInsert.push({
+            token: crypto.randomUUID(),
+            team_id: teamId,
+            target_member_ids: [memberId],
+            role: role || 'general',
+            created_by: user.id,
+            expires_at: expiresAt,
+            email: null,
+            code: Math.random().toString(36).substring(2, 8).toUpperCase(),
+            pin: Math.floor(1000 + Math.random() * 9000).toString(),
+        });
+    }
+
+    // 4. 一括挿入
+    if (newInvitationsToInsert.length > 0) {
+        const { error: insertError } = await supabaseAdmin
+            .from("member_invitations")
+            .insert(newInvitationsToInsert);
+
+        if (insertError) {
+            console.error("Failed to create new invitations:", insertError);
+            return { success: false, message: "招待の再生成に失敗しました" };
+        }
+        count = newInvitationsToInsert.length;
     }
 
     revalidatePath(`/teams/${teamId}/members`);
