@@ -11,6 +11,7 @@ export const config = {
     // updateSession 内でパスに応じたリダイレクト制御を行うため、
     // ここは全リクエストをマッチさせてOK。
     // 静的ファイルだけ除外する。
-    "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|sw.js|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    // ★修正: custom-sw.js を除外リストに追加
+    "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|sw.js|custom-sw.js|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
 };

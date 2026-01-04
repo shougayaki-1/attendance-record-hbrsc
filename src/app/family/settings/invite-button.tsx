@@ -1,16 +1,23 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { createInviteLink } from "@/actions/family-actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Copy, Check, Loader2 } from "lucide-react";
-import { toast } from "sonner"; // ★追加
+import { Copy, Check, Loader2, QrCode } from "lucide-react";
+import { toast } from "sonner";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import QRCode from "qrcode";
+import Image from "next/image";
 
 export function InviteButton({ familyId }: { familyId: string }) {
     const [inviteUrl, setInviteUrl] = useState("");
     const [isLoading, setIsLoading] = useState(false);
     const [isCopied, setIsCopied] = useState(false);
+
+    // QRコード表示用
+    const [showQr, setShowQr] = useState(false);
+    const [qrDataUrl, setQrDataUrl] = useState("");
 
     const handleGenerate = async () => {
         setIsLoading(true);
@@ -18,9 +25,14 @@ export function InviteButton({ familyId }: { familyId: string }) {
             const token = await createInviteLink(familyId);
             const url = `${window.location.origin}/invite/family/${token}`;
             setInviteUrl(url);
-            toast.success("招待リンクを発行しました"); // ★変更
+
+            // QRコードの生成
+            const qrUrl = await QRCode.toDataURL(url, { margin: 2, width: 300 });
+            setQrDataUrl(qrUrl);
+
+            toast.success("招待リンクを発行しました");
         } catch (e) {
-            toast.error("エラーが発生しました"); // ★変更
+            toast.error("エラーが発生しました");
         } finally {
             setIsLoading(false);
         }
@@ -29,7 +41,7 @@ export function InviteButton({ familyId }: { familyId: string }) {
     const handleCopy = () => {
         navigator.clipboard.writeText(inviteUrl);
         setIsCopied(true);
-        toast.success("コピーしました"); // ★追加
+        toast.success("コピーしました");
         setTimeout(() => setIsCopied(false), 2000);
     };
 
@@ -41,16 +53,51 @@ export function InviteButton({ familyId }: { familyId: string }) {
                     招待リンクを発行する
                 </Button>
             ) : (
-                <div className="space-y-2">
-                    <p className="text-xs text-slate-500">以下のリンクをコピーして、招待したい相手に送ってください（24時間有効）。</p>
+                <div className="space-y-3 animate-in fade-in slide-in-from-top-2">
+                    <p className="text-xs text-slate-500">以下のリンクをコピーするか、QRコードを相手に見せてください（24時間有効）。</p>
+
                     <div className="flex gap-2">
-                        <Input value={inviteUrl} readOnly className="bg-slate-50 font-mono text-xs rounded-xl h-10" />
-                        <Button onClick={handleCopy} size="icon" variant="secondary" className="rounded-xl h-10 w-10 flex-shrink-0">
+                        <Input value={inviteUrl} readOnly className="bg-slate-50 font-mono text-xs rounded-xl h-10 flex-1 min-w-0" />
+                        <Button onClick={handleCopy} size="icon" variant="secondary" className="rounded-xl h-10 w-10 flex-shrink-0 border shadow-sm">
                             {isCopied ? <Check className="h-4 w-4 text-green-600" /> : <Copy className="h-4 w-4" />}
+                        </Button>
+                        <Button onClick={() => setShowQr(true)} size="icon" variant="outline" className="rounded-xl h-10 w-10 flex-shrink-0 border-slate-200 text-slate-600">
+                            <QrCode className="h-5 w-5" />
                         </Button>
                     </div>
                 </div>
             )}
+
+            {/* QRコード表示ダイアログ */}
+            <Dialog open={showQr} onOpenChange={setShowQr}>
+                <DialogContent className="sm:max-w-sm text-center">
+                    <DialogHeader>
+                        <DialogTitle>家族招待QRコード</DialogTitle>
+                        <DialogDescription>
+                            招待したい相手のスマホカメラで読み取ってください。
+                        </DialogDescription>
+                    </DialogHeader>
+
+                    <div className="flex justify-center py-4">
+                        {qrDataUrl && (
+                            <div className="border-4 border-white shadow-lg rounded-xl overflow-hidden">
+                                <Image
+                                    src={qrDataUrl}
+                                    alt="Invite QR Code"
+                                    width={250}
+                                    height={250}
+                                    className="w-full h-auto"
+                                />
+                            </div>
+                        )}
+                    </div>
+
+                    <p className="text-xs text-slate-400 bg-slate-50 p-2 rounded-lg">
+                        ※このQRコードは24時間有効です。<br />
+                        読み取ると家族グループへの参加画面が開きます。
+                    </p>
+                </DialogContent>
+            </Dialog>
         </div>
     );
 }

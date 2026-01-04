@@ -39,9 +39,8 @@ export default async function MembersPage({ params }: { params: Promise<{ id: st
 
     const allGroups: Group[] = groupsRes.data || [];
 
-    // --- メールアドレス解決ロジック ---
+    // --- メールアドレス・招待コード・PIN・トークン解決ロジック ---
 
-    // 1. 連携済み家族の保護者メールを取得
     const familyIds = Array.from(new Set(membersRaw.data?.map((m: any) => m.family_id).filter(Boolean))) as string[];
     const familyEmailMap = new Map<string, string>();
 
@@ -59,44 +58,58 @@ export default async function MembersPage({ params }: { params: Promise<{ id: st
         });
     }
 
-    // 2. 招待中のメールアドレスをマッピング
-    const inviteEmailMap = new Map<string, string>();
-    invitations.forEach((inv: any) => {
-        if (inv.email && inv.target_member_ids) {
+    // 招待情報をマッピング (tokenも追加)
+    const inviteInfoMap = new Map<string, { email: string | null; code: string | null; pin: string | null; token: string }>();
+
+    invitations.forEach((inv) => {
+        if (inv.target_member_ids) {
             inv.target_member_ids.forEach((mid: string) => {
-                inviteEmailMap.set(mid, inv.email);
+                if (!inviteInfoMap.has(mid)) {
+                    inviteInfoMap.set(mid, {
+                        email: inv.email,
+                        code: inv.code,
+                        pin: inv.pin,
+                        token: inv.token // ★追加
+                    });
+                }
             });
         }
     });
 
-    // 3. Membersテーブルのデータを整形
     const membersMap = new Map<string, UnifiedMember>();
 
     membersRaw.data?.forEach((m: any) => {
         const groupIds = m.group_members.map((gm: any) => gm.group_id);
+        const inviteInfo = inviteInfoMap.get(m.id);
 
-        // ★修正: メールの決定ロジック
-        // 優先度1: membersテーブルに直接保存されたメール (今回追加機能・編集対象)
         let email = m.email;
-
-        // 優先度2: それがなく、招待中なら招待状のメール
-        if (!email) {
-            email = inviteEmailMap.get(m.id);
+        if (!email && inviteInfo?.email) {
+            email = inviteInfo.email;
         }
-
-        // 優先度3: それもなく、連携済みなら保護者のメール (表示用フォールバック)
         if (!email && m.family_id) {
             email = familyEmailMap.get(m.family_id);
+        }
+
+        let displayCode = m.claim_code;
+        let displayPin = null;
+        let inviteToken = null;
+
+        if (!m.family_id && inviteInfo) {
+            displayCode = inviteInfo.code;
+            displayPin = inviteInfo.pin;
+            inviteToken = inviteInfo.token; // ★追加
         }
 
         membersMap.set(m.id, {
             ...m,
             group_ids: groupIds,
             email: email,
+            claim_code: displayCode,
+            pin: displayPin,
+            invite_token: inviteToken // ★追加
         });
     });
 
-    // オーナーをリストに追加
     if (team.owner_id) {
         const { data: ownerProfile } = await supabase.from("profiles").select("name, email").eq("id", team.owner_id).single();
 
@@ -111,11 +124,13 @@ export default async function MembersPage({ params }: { params: Promise<{ id: st
             status: 'active',
             birth_month: 4,
             claim_code: "OWNER",
+            pin: null,
             created_at: new Date().toISOString(),
             avatar_url: null,
             family_id: null,
             graduation_year: null,
             birthday: null,
+            invite_token: null
         } as unknown as UnifiedMember);
     }
 
@@ -136,7 +151,7 @@ export default async function MembersPage({ params }: { params: Promise<{ id: st
             fMonth={team?.fiscal_year_start_month || 4}
             fDay={team?.fiscal_year_start_day || 1}
             baseGraduationAge={team.base_graduation_age ?? 12}
-            invitations={invitations}
+            invitations={invitations as any}
         />
     );
 }

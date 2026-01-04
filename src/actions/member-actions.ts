@@ -10,6 +10,7 @@ import { requireAdminRole } from "@/lib/auth-check";
 import { Database } from "@/types/supabase";
 import { z } from "zod";
 
+// ★ここが欠落していた型定義です
 export type ActionResponse = {
     success?: boolean;
     error?: string;
@@ -17,6 +18,7 @@ export type ActionResponse = {
     count?: number;
 };
 
+// ★ここが欠落していた型定義です
 export type FamilyDetails = {
     self: { id: string; name: string; avatar_url: string | null; role?: string; email?: string | null; };
     parents: { id: string; name: string; avatar_url: string | null; email: string | null; }[];
@@ -235,7 +237,7 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
     const rawBirthday = formData.get("birthday") as string;
     const rawRole = formData.get("role") as string;
     const email = formData.get("email") as string;
-    const expiresIn = formData.get("expiresIn") as string || "30";
+    const expiresIn = formData.get("expiresIn") as string || "forever";
 
     let calculatedBirthMonth = 4;
     if (rawBirthday) {
@@ -287,7 +289,6 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
         graduationYear = calculateGraduationYearFromDob(data.birthday, baseAge, fMonth, fDay);
     }
 
-    // AdminClientを作成 (RLS回避)
     const supabaseAdmin = createAdminClient();
 
     let retryCount = 0;
@@ -326,59 +327,59 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
     await ensureDefaultGroups(teamId);
     await syncMemberGroups(teamId, insertedId);
 
-    // 招待メールの作成処理
-    if (email && insertedId) {
-        try {
-            let expiresAt: Date;
-            if (expiresIn === "forever") {
-                expiresAt = new Date();
-                expiresAt.setFullYear(expiresAt.getFullYear() + 100);
-            } else {
-                const days = parseInt(expiresIn);
-                expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
-            }
-
-            const { data: existingInvite } = await supabaseAdmin
-                .from("member_invitations")
-                .select("*")
-                .eq("team_id", teamId)
-                .eq("email", email)
-                .is("used_at", null)
-                .gt("expires_at", new Date().toISOString())
-                .maybeSingle();
-
-            if (existingInvite) {
-                const mergedTargets = Array.from(new Set([...existingInvite.target_member_ids, insertedId]));
-                const roles = ['general', 'coach', 'manager', 'admin'];
-                const currentRole = data.role || 'general';
-                const existingRoleIdx = roles.indexOf(existingInvite.role || 'general');
-                const newRoleIdx = roles.indexOf(currentRole);
-                const finalRole = newRoleIdx > existingRoleIdx ? currentRole : existingInvite.role;
-
-                await supabaseAdmin.from("member_invitations").update({
-                    target_member_ids: mergedTargets,
-                    role: finalRole,
-                    expires_at: expiresAt.toISOString()
-                }).eq("id", existingInvite.id);
-
-            } else {
-                const token = crypto.randomUUID();
-                const code = Math.random().toString(36).substring(2, 8).toUpperCase();
-
-                await supabaseAdmin.from("member_invitations").insert({
-                    token,
-                    team_id: teamId,
-                    target_member_ids: [insertedId],
-                    role: data.role || "general",
-                    created_by: user.id,
-                    expires_at: expiresAt.toISOString(),
-                    email: email,
-                    code: code
-                });
-            }
-        } catch (e) {
-            console.error("Invite Exception:", e);
+    // 自動招待作成 (Code + PIN)
+    try {
+        let expiresAt: Date;
+        if (expiresIn === "forever") {
+            expiresAt = new Date();
+            expiresAt.setFullYear(expiresAt.getFullYear() + 100);
+        } else {
+            const days = parseInt(expiresIn);
+            expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
         }
+
+        const { data: existingInvite } = await supabaseAdmin
+            .from("member_invitations")
+            .select("*")
+            .eq("team_id", teamId)
+            .eq("email", email)
+            .is("used_at", null)
+            .gt("expires_at", new Date().toISOString())
+            .maybeSingle();
+
+        if (existingInvite && email) {
+            const mergedTargets = Array.from(new Set([...existingInvite.target_member_ids, insertedId]));
+            const roles = ['general', 'coach', 'manager', 'admin'];
+            const currentRole = data.role || 'general';
+            const existingRoleIdx = roles.indexOf(existingInvite.role || 'general');
+            const newRoleIdx = roles.indexOf(currentRole);
+            const finalRole = newRoleIdx > existingRoleIdx ? currentRole : existingInvite.role;
+
+            await supabaseAdmin.from("member_invitations").update({
+                target_member_ids: mergedTargets,
+                role: finalRole,
+                expires_at: expiresAt.toISOString()
+            }).eq("id", existingInvite.id);
+
+        } else {
+            const token = crypto.randomUUID();
+            const code = Math.random().toString(36).substring(2, 8).toUpperCase();
+            const pin = Math.floor(1000 + Math.random() * 9000).toString();
+
+            await supabaseAdmin.from("member_invitations").insert({
+                token,
+                team_id: teamId,
+                target_member_ids: [insertedId],
+                role: data.role || "general",
+                created_by: user.id,
+                expires_at: expiresAt.toISOString(),
+                email: email || null,
+                code: code,
+                pin: pin
+            });
+        }
+    } catch (e) {
+        console.error("Invite Creation Exception:", e);
     }
 
     revalidatePath(`/teams/${teamId}/members`);
@@ -449,7 +450,6 @@ export async function updateMember(formData: FormData): Promise<ActionResponse> 
         graduationYear = calculateGraduationYearFromDob(data.birthday, baseAge, fMonth, fDay);
     }
 
-    // AdminClientを作成 (RLS回避)
     const supabaseAdmin = createAdminClient();
 
     if (data.role) {
@@ -674,7 +674,7 @@ export async function getMemberFamilyDetails(teamId: string, targetId: string, t
             .eq("family_id", familyId);
 
         if (parents) {
-            result.parents = parents.map((p) => {
+            result.parents = parents.map((p: any) => {
                 const profile = Array.isArray(p.profiles) ? p.profiles[0] : p.profiles;
                 const safeProfile = profile || { name: null, avatar_url: null, email: null };
                 return {
@@ -683,7 +683,7 @@ export async function getMemberFamilyDetails(teamId: string, targetId: string, t
                     avatar_url: safeProfile.avatar_url || null,
                     email: safeProfile.email || null
                 };
-            }).filter((p) => p.id !== (type === 'user' ? targetId : ''));
+            }).filter((p: any) => p.id !== (type === 'user' ? targetId : ''));
         }
 
         const { data: children } = await adminClient

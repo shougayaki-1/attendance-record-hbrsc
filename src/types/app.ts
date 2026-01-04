@@ -47,6 +47,8 @@ export type UnifiedMember = Member & {
     group_ids: string[];
     is_owner?: boolean;
     email?: string | null;
+    pin?: string | null;
+    invite_token?: string | null; // ★追加: 招待リンク用トークン
 };
 
 export type GlobalData = {

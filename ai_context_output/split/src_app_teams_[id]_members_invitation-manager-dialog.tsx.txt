@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useMemo, useOptimistic, startTransition } from "react";
-import { cancelInvitation, regenerateAllTeamInvitations } from "@/actions/member-invite-actions";
+import { cancelInvitation, regenerateAllTeamInvitations, InvitationData } from "@/actions/member-invite-actions"; // 型インポート
 import { sendBatchMailViaGas } from "@/actions/gas-actions";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -27,15 +27,7 @@ import { toast } from "sonner";
 import { generateInvitationPdf } from "@/lib/pdf-generator";
 import { useRouter } from "next/navigation";
 
-export type InvitationData = {
-    id: string;
-    email: string | null;
-    code: string | null;
-    role: string | null;
-    expires_at: string;
-    target_names: string;
-    token: string;
-};
+// InvitationData のローカル定義を削除
 
 type Props = {
     teamId: string;
@@ -43,15 +35,14 @@ type Props = {
     invitations: InvitationData[];
 };
 
-// Optimistic Action
 type InviteOptimisticAction =
     | { type: "delete"; id: string }
-    | { type: "regenerate" }; // 再生成時はリストをクリア
+    | { type: "regenerate" };
 
 export function InvitationManagerDialog({ teamId, teamName, invitations }: Props) {
     const router = useRouter();
     const [open, setOpen] = useState(false);
-    const [isDeleting, setIsDeleting] = useState(false); // ID管理不要(Optimisticで消えるため)
+    const [isDeleting, setIsDeleting] = useState(false);
     const [copiedId, setCopiedId] = useState<string | null>(null);
 
     const [processingId, setProcessingId] = useState<string | null>(null);
@@ -67,7 +58,6 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
     const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
     const [searchQuery, setSearchQuery] = useState("");
 
-    // --- Optimistic UI ---
     const [optimisticInvitations, setOptimisticInvitations] = useOptimistic(
         invitations,
         (state, action: InviteOptimisticAction) => {
@@ -75,7 +65,7 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                 case "delete":
                     return state.filter(inv => inv.id !== action.id);
                 case "regenerate":
-                    return []; // 一旦空にする
+                    return [];
                 default:
                     return state;
             }
@@ -91,7 +81,6 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
             (inv.target_names && inv.target_names.toLowerCase().includes(lowerQuery))
         );
     }, [optimisticInvitations, searchQuery]);
-    // --------------------
 
     const selectedInvitations = useMemo(() => {
         return filteredInvitations.filter(inv => selectedIds.has(inv.id));
@@ -142,8 +131,8 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
             `${teamName} の連絡網・出欠管理アプリ「Attendance」への招待です。\n` +
             `以下のリンクをタップして参加してください。\n\n` +
             `招待リンク: ${url}\n\n` +
-            `うまく開かない場合は、アプリで以下のコードを入力してください。\n` +
-            `連携コード: ${inv.code}\n\n` +
+            `連携コード: ${inv.code}\n` +
+            `認証PIN: ${inv.pin}\n\n` +
             `有効期限: ${format(new Date(inv.expires_at), "yyyy/MM/dd HH:mm")}`
         );
         window.location.href = `mailto:${inv.email}?subject=${subject}&body=${body}`;
@@ -151,15 +140,12 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
 
     const executeDelete = async () => {
         if (!deleteTargetId) return;
-
         const targetId = deleteTargetId;
 
-        // 1. Optimistic Update
         startTransition(() => {
             setOptimisticInvitations({ type: "delete", id: targetId });
         });
 
-        // 選択状態からも削除
         const newSet = new Set(selectedIds);
         newSet.delete(targetId);
         setSelectedIds(newSet);
@@ -167,26 +153,23 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
         setDeleteTargetId(null);
         toast.success("招待を取り消しました");
 
-        // 2. Server Action
         setIsDeleting(true);
         const res = await cancelInvitation(targetId, teamId);
         setIsDeleting(false);
 
         if (res?.error) {
             toast.error(res.error);
-            router.refresh(); // エラー時は復帰
+            router.refresh();
         }
     };
 
     const executeRegenerate = async () => {
-        // 1. Optimistic Update
         startTransition(() => {
             setOptimisticInvitations({ type: "regenerate" });
         });
         setIsRegenerateDialogOpen(false);
         toast.success("再生成リクエストを送信しました");
 
-        // 2. Server Action
         setIsRegenerating(true);
         try {
             const res = await regenerateAllTeamInvitations(teamId, regenerateExpiresIn);
@@ -208,7 +191,7 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
             teamName,
             memberName: inv.target_names || "Guest",
             code: inv.code || "----",
-            birthMonth: 0,
+            pin: inv.pin || "----",
             url: `${window.location.origin}/invite/member/${inv.token}`
         }));
     };
@@ -299,7 +282,7 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
         if (selectedInvitations.length === 0) return;
         const text = selectedInvitations.map(inv => {
             const url = `${window.location.origin}/invite/member/${inv.token}`;
-            return `【${inv.target_names} 様】\n${url}\n(コード: ${inv.code})`;
+            return `【${inv.target_names} 様】\n${url}\n(コード: ${inv.code} / PIN: ${inv.pin})`;
         }).join("\n\n----------------\n\n");
         navigator.clipboard.writeText(text);
         toast.success(`${selectedInvitations.length}件のリンクをコピーしました`);
@@ -326,7 +309,6 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                 </Button>
             </DialogTrigger>
 
-            {/* 幅制限とスクロール設定を修正 */}
             <DialogContent className="w-full max-w-[95vw] sm:max-w-6xl max-h-[90vh] flex flex-col p-4 sm:p-6 rounded-2xl">
                 <DialogHeader>
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -350,7 +332,6 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                     </div>
 
                     <div className="flex flex-col gap-4 mt-2">
-                        {/* 検索フォーム */}
                         <div className="relative">
                             <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
                             <Input
@@ -361,7 +342,6 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                             />
                         </div>
 
-                        {/* 一括操作ボタン - flex-wrap でスマホ対応 */}
                         <div className="flex flex-col sm:flex-row justify-between items-center gap-3">
                             <DialogDescription>
                                 選択: {selectedIds.size} / {filteredInvitations.length} 件
@@ -405,7 +385,6 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                     </div>
                 </DialogHeader>
 
-                {/* テーブルコンテナ: 横スクロールを強制 */}
                 <div className="flex-1 overflow-auto border rounded-xl bg-white mt-2 relative">
                     {filteredInvitations.length === 0 ? (
                         <div className="text-center py-12 text-slate-400 text-sm">
@@ -457,9 +436,13 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                                                     )}
                                                 </div>
                                                 <div className="flex items-center gap-2">
-                                                    <Badge variant="outline" className="font-mono text-xs bg-slate-50 text-slate-600 border-slate-200">
-                                                        {inv.code}
-                                                    </Badge>
+                                                    <div className="flex flex-col bg-slate-50 border border-slate-200 rounded px-2 py-1">
+                                                        <div className="flex gap-2">
+                                                            <span className="font-mono text-xs font-bold text-slate-600">{inv.code}</span>
+                                                            <span className="text-xs text-slate-300">/</span>
+                                                            <span className="font-mono text-xs text-slate-500">PIN: {inv.pin}</span>
+                                                        </div>
+                                                    </div>
                                                     <Button
                                                         variant="ghost"
                                                         size="sm"
@@ -543,7 +526,7 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                             </AlertDialogTitle>
                             <AlertDialogDescription className="text-slate-600">
                                 現在リストにある招待、および<span className="font-bold text-black">未連携のメンバー</span>の招待リンクを全て新しく発行します。<br />
-                                ※古いリンクは無効になります。
+                                PINも新しく生成されます。※古いリンクは無効になります。
                             </AlertDialogDescription>
                         </AlertDialogHeader>
                         <div className="my-4">

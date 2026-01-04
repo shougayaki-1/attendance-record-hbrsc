@@ -18,7 +18,8 @@ function OnboardingContent() {
     // URLパラメータの取得
     const modeParam = searchParams.get("mode");
     const codeParam = searchParams.get("code");
-    const monthParam = searchParams.get("month");
+    // monthParam -> pinParam へ変更
+    const pinParam = searchParams.get("pin");
 
     // 初期モードの設定: URLパラメータで create が指定されていなければ join (連携入力)
     const [mode, setMode] = useState<"create" | "join">(
@@ -117,7 +118,7 @@ function OnboardingContent() {
             {/* 参加・連携フォーム（下に家族利用の案内含む） */}
             <JoinTeamForm
                 initialCode={codeParam || ""}
-                initialMonth={monthParam || ""}
+                initialPin={pinParam || ""} // PINを渡す
             />
 
             {/* チーム作成への切り替え（控えめに） */}

@@ -1,17 +1,15 @@
 "use client";
 
 import { useState, Suspense } from "react";
-import { claimMemberAction } from "@/actions/family-actions";
+import { acceptMemberInviteByCode } from "@/actions/member-invite-actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
     Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
 } from "@/components/ui/dialog";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
-import { UserPlus, Loader2, KeyRound, Calendar } from "lucide-react";
-import { FormError } from "@/components/ui/form-error";
+import { UserPlus, Loader2, KeyRound, Lock } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useSearchParams } from "next/navigation";
 import { QrScannerDialog } from "@/components/qr-scanner-dialog";
@@ -19,43 +17,53 @@ import { QrScannerDialog } from "@/components/qr-scanner-dialog";
 function ClaimFormContent({ onSuccess }: { onSuccess: () => void }) {
     const searchParams = useSearchParams();
     const [isSubmitting, setIsSubmitting] = useState(false);
-    const [errors, setErrors] = useState<Record<string, string[]>>({});
+    const [error, setError] = useState<string | null>(null);
 
-    // URLパラメータから初期値を取得 (QRコードからの遷移用)
+    // URLパラメータから初期値を取得
     const defaultCode = searchParams.get("code") || "";
-    const defaultMonth = searchParams.get("month") || "";
+    // month パラメータは廃止、pin パラメータがあれば取得（QRコード移行期用）
+    const defaultPin = searchParams.get("pin") || "";
 
-    // Stateで管理
     const [code, setCode] = useState(defaultCode);
+    const [pin, setPin] = useState(defaultPin);
 
-    const handleAction = async (formData: FormData) => {
-        setIsSubmitting(true);
-        setErrors({});
-
-        // フォームデータの上書き（Stateの値を優先）
-        if (code) {
-            formData.set("code", code);
+    const handleAction = async () => {
+        if (!code || !pin) {
+            setError("コードとPINを入力してください");
+            return;
         }
 
-        try {
-            const res = await claimMemberAction(formData);
+        setIsSubmitting(true);
+        setError(null);
 
-            if (res.error || res.fieldErrors) {
-                if (res.fieldErrors) setErrors(res.fieldErrors);
-                if (res.error) toast.error(res.error);
+        // ★追加: 処理中のToastを表示
+        const toastId = toast.loading("連携処理中...", {
+            description: "情報を確認しています"
+        });
+
+        try {
+            // ClaimActionは廃止し、InviteActionを使用
+            const res = await acceptMemberInviteByCode(code, pin);
+
+            if (!res.success) {
+                setError(res.message || "エラーが発生しました");
+                // ★修正: エラーToastに更新
+                toast.error(res.message, { id: toastId });
             } else {
-                toast.success("連携に成功しました！");
+                // ★修正: 成功Toastに更新
+                toast.success("連携に成功しました！", { id: toastId });
                 onSuccess();
             }
         } catch (e) {
-            toast.error("予期せぬエラーが発生しました");
+            // ★修正: 例外エラーToastに更新
+            toast.error("予期せぬエラーが発生しました", { id: toastId });
         } finally {
             setIsSubmitting(false);
         }
     };
 
     return (
-        <form action={handleAction} className="grid gap-6 py-4">
+        <div className="grid gap-6 py-4">
             <div className="space-y-2">
                 <Label htmlFor="code" className="text-left font-bold text-slate-700 flex items-center gap-2">
                     <KeyRound className="h-4 w-4" /> 連携コード
@@ -64,53 +72,53 @@ function ClaimFormContent({ onSuccess }: { onSuccess: () => void }) {
                 <div className="flex gap-2">
                     <Input
                         id="code"
-                        name="code"
-                        placeholder="コードを入力"
+                        placeholder="コード"
                         className={cn(
                             "font-mono uppercase text-xl sm:text-2xl tracking-widest rounded-xl h-14 text-center font-bold",
-                            "placeholder:text-slate-300 placeholder:text-base placeholder:tracking-normal placeholder:font-normal",
-                            errors.code && "border-red-300"
+                            error && "border-red-300"
                         )}
                         maxLength={6}
                         value={code}
                         onChange={(e) => setCode(e.target.value.toUpperCase())}
-                        required
                     />
                     <QrScannerDialog onScan={setCode} />
                 </div>
-
-                <FormError messages={errors.code} />
                 <p className="text-xs text-slate-400 text-center">
                     ※大文字・小文字は区別されません
                 </p>
             </div>
 
             <div className="space-y-2">
-                <Label htmlFor="birthMonth" className="text-left font-bold text-slate-700 flex items-center gap-2">
-                    <Calendar className="h-4 w-4" /> お子様の誕生月
+                <Label htmlFor="pin" className="text-left font-bold text-slate-700 flex items-center gap-2">
+                    <Lock className="h-4 w-4" /> 認証PIN
                 </Label>
-                <Select name="birthMonth" defaultValue={defaultMonth}>
-                    <SelectTrigger className={cn("rounded-xl h-12", errors.birthMonth && "border-red-300")}>
-                        <SelectValue placeholder="選択してください" />
-                    </SelectTrigger>
-                    <SelectContent>
-                        {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
-                            <SelectItem key={m} value={m.toString()}>
-                                {m}月生まれ
-                            </SelectItem>
-                        ))}
-                    </SelectContent>
-                </Select>
-                <FormError messages={errors.birthMonth} />
+                <Input
+                    id="pin"
+                    placeholder="PIN"
+                    className={cn(
+                        "font-mono text-xl sm:text-2xl tracking-widest rounded-xl h-14 text-center font-bold",
+                        error && "border-red-300"
+                    )}
+                    maxLength={4}
+                    inputMode="numeric"
+                    value={pin}
+                    onChange={(e) => setPin(e.target.value.replace(/[^0-9]/g, ''))}
+                />
             </div>
 
+            {error && (
+                <p className="text-sm font-bold text-red-500 text-center bg-red-50 p-2 rounded-lg">
+                    {error}
+                </p>
+            )}
+
             <DialogFooter>
-                <Button type="submit" disabled={isSubmitting} className="w-full rounded-xl bg-primary hover:bg-primary/90 font-bold h-12">
+                <Button onClick={handleAction} disabled={isSubmitting} className="w-full rounded-xl bg-primary hover:bg-primary/90 font-bold h-12">
                     {isSubmitting ? <Loader2 className="animate-spin mr-2 h-4 w-4" /> : null}
                     連携する
                 </Button>
             </DialogFooter>
-        </form>
+        </div>
     );
 }
 
@@ -130,7 +138,7 @@ export function ClaimMemberDialog({ children }: { children?: React.ReactNode }) 
                 <DialogHeader>
                     <DialogTitle>メンバー連携</DialogTitle>
                     <DialogDescription>
-                        チームから配布されたコードと誕生月を入力してください。
+                        チームから配布されたコードとPINを入力してください。
                     </DialogDescription>
                 </DialogHeader>
 

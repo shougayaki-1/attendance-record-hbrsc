@@ -21,8 +21,9 @@ import { GroupList } from "./group-list";
 import { MemberList } from "./member-list";
 import { MemberDialog } from "./member-dialog";
 import { GroupDialog } from "./group-dialog";
-import { InvitationManagerDialog, InvitationData } from "./invitation-manager-dialog";
-import { MemberOptimisticAction, GroupOptimisticAction } from "./types"; // ★ここからインポート
+import { InvitationManagerDialog } from "./invitation-manager-dialog";
+import { InvitationData } from "@/actions/member-invite-actions"; // ★修正: actionsからインポート
+import { MemberOptimisticAction, GroupOptimisticAction } from "./types";
 
 type Group = Database['public']['Tables']['groups']['Row'];
 

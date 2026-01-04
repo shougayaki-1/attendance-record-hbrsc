@@ -7,22 +7,24 @@ import {
     Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription, DialogTrigger
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { FileUp, Loader2, Download, Copy, Info, AlertTriangle, FileSpreadsheet, Check, Upload, Trash2, AlertCircle, Clock } from "lucide-react";
-import { bulkManageMembers } from "@/actions/member-invite-actions";
+import { FileUp, Loader2, Download, Copy, FileSpreadsheet, Check, Upload, Trash2, Clock } from "lucide-react";
+import { bulkManageMembers, BulkResult } from "@/actions/member-invite-actions"; // ★ここが重要
 import { toast } from "sonner";
 import { Member } from "@/types/app";
 import { cn } from "@/lib/utils";
-import { calculateGraduationYearFromDob, getGradeLabel, GradeConfig } from "@/lib/grade-logic";
-import { TEAM_CATEGORY } from "@/lib/constants";
+import { GradeConfig } from "@/lib/grade-logic";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 
 type ExportableMember = Member & {
     email?: string | null;
 };
+
+// ... (残りのコードは前回提示したものと同じですが、インポートパスが解決された状態です)
+// コンパイルを通すために全量出力を求められているため、以下に続きます。
 
 type Props = {
     teamId: string;
@@ -331,7 +333,6 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
                                     </DialogDescription>
                                 </DialogHeader>
 
-                                {/* テーブルコンテナ: 横スクロールを強制 */}
                                 <div className="flex-1 overflow-auto border rounded-lg bg-white my-2 relative">
                                     <Table style={{ minWidth: "800px" }}>
                                         <TableHeader className="bg-slate-50 sticky top-0 z-10">

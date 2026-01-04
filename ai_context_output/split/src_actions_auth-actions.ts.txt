@@ -20,22 +20,28 @@ const getBaseUrl = () => {
 const BASE_URL = getBaseUrl();
 
 // --- Googleログイン ---
-// ★修正: FormDataを受け取り、nextパラメータを処理するように変更
 export async function loginWithGoogle(formData: FormData) {
     const supabase = await createClient();
 
-    // フォームから next パラメータを取得（なければデフォルト '/'）
     const next = formData.get("next") as string || "/";
+
+    // redirectTo は必ず絶対パスにする
+    const callbackUrl = new URL("/auth/callback", BASE_URL);
+    callbackUrl.searchParams.set("next", next);
 
     const { data, error } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: {
-            // コールバックURLに next パラメータを含める
-            redirectTo: `${BASE_URL}/auth/callback?next=${encodeURIComponent(next)}`,
+            redirectTo: callbackUrl.toString(),
             queryParams: { access_type: 'offline', prompt: 'consent' },
         },
     });
-    if (error) { console.error("Google Login Error:", error); redirect("/login?error=google_auth_failed"); }
+
+    if (error) {
+        console.error("Google Login Error:", error);
+        redirect("/login?error=google_auth_failed");
+    }
+
     if (data.url) redirect(data.url);
 }
 
@@ -170,7 +176,6 @@ export async function updateProfile(formData: FormData): Promise<ActionResponse>
         return { fieldErrors: validated.error.flatten().fieldErrors as Record<string, string[]> };
     }
 
-    // 古いアバターの削除用
     const { data: currentProfile } = await supabase.from("profiles").select("avatar_url").eq("id", user.id).single();
 
     const updates = {
@@ -187,7 +192,6 @@ export async function updateProfile(formData: FormData): Promise<ActionResponse>
         return { error: "更新に失敗しました: " + error.message };
     }
 
-    // 画像差し替え時の削除処理
     if (currentProfile?.avatar_url && currentProfile.avatar_url !== avatarUrl) {
         try {
             const match = currentProfile.avatar_url.match(/\/images\/(.+)$/);

@@ -1,12 +1,11 @@
 "use client";
 
 import { UnifiedMember } from "@/types/app";
-// import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"; // 削除
-import { OptimizedAvatar } from "@/components/optimized-avatar"; // 追加
+import { OptimizedAvatar } from "@/components/optimized-avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { CheckCircle2, Edit2, Copy, Shield, Crown } from "lucide-react";
+import { CheckCircle2, Edit2, Copy, Shield, Crown, Link as LinkIcon } from "lucide-react";
 import { GradeConfig, getGradeLabel } from "@/lib/grade-logic";
 import { TEAM_CATEGORY } from "@/lib/constants";
 import { MemberDetailModal } from "@/components/member-detail-modal";
@@ -49,6 +48,12 @@ export function MemberList({
         toast.success("連携コードをコピーしました");
     };
 
+    const copyInviteLink = (token: string) => {
+        const url = `${window.location.origin}/invite/member/${token}`;
+        navigator.clipboard.writeText(url);
+        toast.success("招待リンクをコピーしました");
+    };
+
     return (
         <div className="bg-white min-w-[800px]">
             <Table>
@@ -59,7 +64,7 @@ export function MemberList({
                         <TableHead className="w-[120px]">生年月日</TableHead>
                         <TableHead className="w-[80px]">学年</TableHead>
                         <TableHead className="w-[200px]">グループ</TableHead>
-                        <TableHead className="w-[120px]">連携状態</TableHead>
+                        <TableHead className="w-[160px]">連携状態</TableHead>
                         <TableHead className="w-[100px]"></TableHead>
                     </TableRow>
                 </TableHeader>
@@ -70,7 +75,6 @@ export function MemberList({
                                 <div className="flex items-center gap-3">
                                     <MemberDetailModal teamId={m.team_id} targetId={m.id} type="member">
                                         <div className="cursor-pointer hover:opacity-80 transition-opacity">
-                                            {/* ★OptimizedAvatar に置換 */}
                                             <OptimizedAvatar
                                                 src={m.avatar_url}
                                                 fallback={m.name[0]}
@@ -136,25 +140,38 @@ export function MemberList({
                                         <span>連携済</span>
                                     </div>
                                 ) : (
-                                    <div className="flex items-center gap-2">
-                                        <span className="font-mono text-xs bg-slate-100 text-slate-600 px-2 py-1 rounded border border-slate-200">
-                                            {m.claim_code}
-                                        </span>
-                                        <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => copyCode(m.claim_code!)}>
-                                            <Copy size={12} className="text-slate-400" />
-                                        </Button>
+                                    <div className="flex items-center gap-1">
+                                        {m.claim_code && (
+                                            <div className="flex items-center bg-slate-50 border border-slate-200 rounded px-2 py-1 gap-2" title="連携コード">
+                                                <span className="font-mono text-xs text-slate-600">{m.claim_code}</span>
+                                                <button onClick={() => copyCode(m.claim_code!)} className="text-slate-400 hover:text-primary">
+                                                    <Copy size={12} />
+                                                </button>
+                                            </div>
+                                        )}
+                                        {m.invite_token && (
+                                            <Button
+                                                variant="ghost"
+                                                size="icon"
+                                                className="h-7 w-7 text-blue-500 hover:text-blue-700 hover:bg-blue-50"
+                                                onClick={() => copyInviteLink(m.invite_token!)}
+                                                title="招待リンクをコピー"
+                                            >
+                                                <LinkIcon size={14} />
+                                            </Button>
+                                        )}
                                     </div>
                                 )}
                             </TableCell>
 
                             <TableCell>
-                                <div className="flex items-center gap-1">
-                                    {!m.family_id && !m.is_owner && m.claim_code && (
+                                <div className="flex items-center gap-1 justify-end">
+                                    {!m.family_id && !m.is_owner && m.claim_code && m.pin && (
                                         <MemberClaimSheetButton
                                             teamName={teamName}
                                             memberName={m.name}
                                             claimCode={m.claim_code}
-                                            birthMonth={m.birth_month}
+                                            pin={m.pin}
                                         />
                                     )}
 

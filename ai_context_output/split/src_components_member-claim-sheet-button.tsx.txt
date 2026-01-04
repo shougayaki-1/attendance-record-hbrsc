@@ -10,24 +10,26 @@ type Props = {
     teamName: string;
     memberName: string;
     claimCode: string;
-    birthMonth: number;
+    pin: string | null; // birthMonth -> pin に変更
     className?: string;
 };
 
-export function MemberClaimSheetButton({ teamName, memberName, claimCode, birthMonth, className }: Props) {
+export function MemberClaimSheetButton({ teamName, memberName, claimCode, pin, className }: Props) {
     const [isGenerating, setIsGenerating] = useState(false);
 
     const handleGenerate = async () => {
         setIsGenerating(true);
         try {
-            // URLパラメータとしてコードと誕生月を埋め込む
-            const url = `${window.location.origin}/onboarding?code=${claimCode}&month=${birthMonth}&mode=join`;
+            // URLパラメータとしてコードとPINを埋め込む
+            // PINがない（古いデータなど）場合はQRには含めないが、基本必須とする
+            const pinParam = pin ? `&pin=${pin}` : "";
+            const url = `${window.location.origin}/onboarding?code=${claimCode}${pinParam}&mode=join`;
 
             const doc = await generateInvitationPdf([{
                 teamName,
                 memberName,
                 code: claimCode,
-                birthMonth,
+                pin: pin || "----",
                 url
             }]);
 
@@ -42,6 +44,8 @@ export function MemberClaimSheetButton({ teamName, memberName, claimCode, birthM
             setIsGenerating(false);
         }
     };
+
+    if (!pin) return null; // PINがない（連携済み等）場合はボタンを出さない
 
     return (
         <Button
