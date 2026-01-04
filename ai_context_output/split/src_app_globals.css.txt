@@ -34,9 +34,6 @@
 
     --radius: 0.75rem;
   }
-}
-
-@layer base {
 
   html,
   body {
@@ -46,6 +43,8 @@
 
   body {
     @apply bg-background text-foreground antialiased;
+    /* bodyに設定すれば p, span, div などは継承されるため個別の指定は不要 */
+    font-family: var(--font-inter), var(--font-noto-sans-jp), sans-serif;
   }
 
   /* 見出し用フォント */
@@ -58,14 +57,12 @@
     font-family: var(--font-poppins), sans-serif;
   }
 
-  /* 本文用フォント */
-  body,
-  p,
-  span,
-  div,
+  /* フォーム要素は継承されない場合があるため明示的に継承させる */
   input,
+  textarea,
+  select,
   button {
-    font-family: var(--font-inter), var(--font-noto-sans-jp), sans-serif;
+    font-family: inherit;
   }
 }
 

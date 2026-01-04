@@ -218,12 +218,15 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                         </div>
                     </div>
                 </div>
-                <form action={signOut}>
-                    <Button variant="outline" size="sm" className="w-full gap-2 text-text-sub hover:text-red-600 hover:bg-red-50 border-slate-200">
-                        <LogOut className="h-3 w-3" />
-                        ログアウト
-                    </Button>
-                </form>
+                <Button
+                    variant="outline"
+                    size="sm"
+                    className="w-full gap-2 text-text-sub hover:text-red-600 hover:bg-red-50 border-slate-200"
+                    onClick={() => signOut()}
+                >
+                    <LogOut className="h-3 w-3" />
+                    ログアウト
+                </Button>
             </div>
         </div>
     );

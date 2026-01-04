@@ -8,9 +8,9 @@ import { ja } from "date-fns/locale";
 import { PublicAttendanceToggle } from "./public-attendance-toggle";
 import { PublicAttendanceList } from "./public-attendance-list";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { AttendanceStats } from "@/app/events/[id]/attendance-stats"; // 既存の統計コンポーネントを再利用
+import { AttendanceStats } from "@/app/events/[id]/attendance-stats";
 import { safeParseGradeConfig } from "@/lib/type-guards";
-import { MemberForList } from "@/app/events/[id]/attendance-list"; // 型定義
+import { MemberForList } from "@/app/events/[id]/attendance-list";
 
 function createAdminClient() {
     return createClient<Database>(
@@ -43,7 +43,6 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
     if (!event) notFound();
 
     const teamData = Array.isArray(event.teams) ? event.teams[0] : event.teams;
-    // チーム設定のパース
     const gradeConfig = safeParseGradeConfig(teamData?.grade_config);
     const fMonth = teamData?.fiscal_year_start_month || 4;
     const fDay = teamData?.fiscal_year_start_day || 1;
@@ -90,8 +89,8 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
         }
     }
 
-    // 4. 全メンバーと回答状況を取得（統計用）
-    // まずチームの全メンバーを取得 (ターゲット絞り込みがある場合は考慮)
+    // 4. 全メンバーを取得 (統計用)
+    // ★重要: 回答済みのメンバーも含めるため、ターゲット絞り込みの前に全量取得しておく
     const { data: allMembersRaw } = await supabase
         .from("members")
         .select(`
@@ -101,29 +100,37 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
         .eq("team_id", event.team_id)
         .eq("status", "active");
 
-    // ターゲットによるフィルタリング
-    const targetMembers = (allMembersRaw || []).filter(m => {
-        if (!event.target_grad_years && !event.target_group_ids) return true;
+    // 全メンバーのマップ作成 (ID -> Member)
+    const allMembersMap = new Map();
+    const membersForStats: MemberForList[] = [];
 
-        let isTarget = false;
-        if (event.target_grad_years && m.graduation_year) {
-            if (event.target_grad_years.includes(m.graduation_year)) isTarget = true;
+    (allMembersRaw || []).forEach((m: any) => {
+        const formattedMember: MemberForList = {
+            ...m,
+            teams: { category: teamCategory },
+            groups: m.group_members?.map((gm: any) => gm.groups).filter(Boolean) || []
+        };
+        allMembersMap.set(m.id, formattedMember);
+
+        // 統計対象のフィルタリング (ターゲット設定がある場合のみ絞り込む)
+        let isTarget = true;
+        if ((event.target_grad_years && event.target_grad_years.length > 0) || (event.target_group_ids && event.target_group_ids.length > 0)) {
+            isTarget = false;
+            if (event.target_grad_years && m.graduation_year) {
+                if (event.target_grad_years.includes(m.graduation_year)) isTarget = true;
+            }
+            if (!isTarget && event.target_group_ids && m.group_members) {
+                const groupIds = m.group_members.map((gm: any) => gm.group_id);
+                if (groupIds.some((gid: string) => event.target_group_ids!.includes(gid))) isTarget = true;
+            }
         }
-        if (!isTarget && event.target_group_ids && m.group_members) {
-            const groupIds = m.group_members.map((gm: any) => gm.group_id);
-            if (groupIds.some((gid: string) => event.target_group_ids!.includes(gid))) isTarget = true;
+
+        if (isTarget) {
+            membersForStats.push(formattedMember);
         }
-        return isTarget;
     });
 
-    // 統計コンポーネント用に整形
-    const membersForStats: MemberForList[] = targetMembers.map((m: any) => ({
-        ...m,
-        teams: { category: teamCategory },
-        groups: m.group_members?.map((gm: any) => gm.groups).filter(Boolean) || []
-    }));
-
-    // 回答データの取得
+    // 5. 回答データの取得
     const { data: attendances } = await supabase
         .from("attendances")
         .select("*")
@@ -136,13 +143,14 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
     });
 
     // リスト表示用データ作成
+    // ★修正: membersForStats ではなく allMembersMap から引くことで、ターゲット外でも回答済みのメンバーを表示できるようにする
     const formattedAttendances = (attendances || []).map((a: any) => {
-        const member = membersForStats.find(m => m.id === a.member_id);
+        const member = allMembersMap.get(a.member_id);
         return {
             status: a.status,
             note: a.note,
             member: {
-                name: member?.name || "不明",
+                name: member?.name || "不明", // マップにあれば名前が入る
                 avatar_url: member?.avatar_url || null
             }
         };
@@ -195,7 +203,7 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
                                 <div className="bg-primary/5 px-4 py-3 flex items-center gap-3 border-b border-primary/10">
                                     <Avatar className="h-8 w-8">
                                         <AvatarImage src={child.avatar_url || ""} />
-                                        <AvatarFallback>{child.name[0]}</AvatarFallback>
+                                        <AvatarFallback className="bg-white text-slate-500 font-bold">{child.name[0]}</AvatarFallback>
                                     </Avatar>
                                     <span className="font-bold text-sm text-primary">{child.name}</span>
                                 </div>
@@ -218,7 +226,7 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
                 </div>
             )}
 
-            {/* 集計レポート (ログイン画面と同じコンポーネントを使用) */}
+            {/* 集計レポート */}
             <div className="space-y-4 pt-4 border-t">
                 <h2 className="text-lg font-bold text-slate-700 px-2">集計レポート</h2>
                 <AttendanceStats
