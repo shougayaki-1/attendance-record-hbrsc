@@ -10,8 +10,8 @@ self.addEventListener('push', function (event) {
         const options = {
             body: data.body || '新しいお知らせがあります',
             icon: '/icon-192x192.png',
-            // badge: '/icon-192x192.png', // ★削除: Androidでの表示不具合回避のため一旦コメントアウト
-            vibrate: [200, 100, 200],    // ★追加: バイブレーションで着信を確認しやすくする
+            badge: '/icon-192x192.png', // : Androidでの表示不具合回避のため一旦コメントアウト
+            vibrate: [200, 100, 200],    // : バイブレーションで着信を確認しやすくする
             data: { url: data.url || '/' },
             tag: 'attendance-notification',
             renotify: true
