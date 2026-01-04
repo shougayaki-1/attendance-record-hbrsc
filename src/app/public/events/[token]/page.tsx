@@ -8,6 +8,9 @@ import { ja } from "date-fns/locale";
 import { PublicAttendanceToggle } from "./public-attendance-toggle";
 import { PublicAttendanceList } from "./public-attendance-list";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { AttendanceStats } from "@/app/events/[id]/attendance-stats"; // 既存の統計コンポーネントを再利用
+import { safeParseGradeConfig } from "@/lib/type-guards";
+import { MemberForList } from "@/app/events/[id]/attendance-list"; // 型定義
 
 function createAdminClient() {
     return createClient<Database>(
@@ -30,17 +33,23 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
 
     if (!tokenData) notFound();
 
-    // 2. イベント情報
+    // 2. イベント情報とチーム設定を取得
     const { data: event } = await supabase
         .from("events")
-        .select("*, teams(name)")
+        .select("*, teams(name, category, fiscal_year_start_month, fiscal_year_start_day, grade_config)")
         .eq("id", tokenData.event_id)
         .single();
 
     if (!event) notFound();
 
+    const teamData = Array.isArray(event.teams) ? event.teams[0] : event.teams;
+    // チーム設定のパース
+    const gradeConfig = safeParseGradeConfig(teamData?.grade_config);
+    const fMonth = teamData?.fiscal_year_start_month || 4;
+    const fDay = teamData?.fiscal_year_start_day || 1;
+    const teamCategory = teamData?.category || "general";
+
     // 3. この親の子供（回答対象）を取得
-    // emailに一致するメンバー、またはその親の家族に属するメンバー
     const { data: profiles } = await supabase.from("profiles").select("id").eq("email", tokenData.email);
     const userIds = profiles?.map(p => p.id) || [];
 
@@ -72,7 +81,6 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
                 .eq("team_id", event.team_id);
 
             if (familyMembers) {
-                // 重複排除して追加
                 familyMembers.forEach(m => {
                     if (!myChildren.some(c => c.id === m.id)) {
                         myChildren.push(m);
@@ -82,25 +90,62 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
         }
     }
 
-    // 4. 全回答状況
+    // 4. 全メンバーと回答状況を取得（統計用）
+    // まずチームの全メンバーを取得 (ターゲット絞り込みがある場合は考慮)
+    const { data: allMembersRaw } = await supabase
+        .from("members")
+        .select(`
+            id, name, graduation_year, avatar_url, status,
+            group_members(groups(id, name))
+        `)
+        .eq("team_id", event.team_id)
+        .eq("status", "active");
+
+    // ターゲットによるフィルタリング
+    const targetMembers = (allMembersRaw || []).filter(m => {
+        if (!event.target_grad_years && !event.target_group_ids) return true;
+
+        let isTarget = false;
+        if (event.target_grad_years && m.graduation_year) {
+            if (event.target_grad_years.includes(m.graduation_year)) isTarget = true;
+        }
+        if (!isTarget && event.target_group_ids && m.group_members) {
+            const groupIds = m.group_members.map((gm: any) => gm.group_id);
+            if (groupIds.some((gid: string) => event.target_group_ids!.includes(gid))) isTarget = true;
+        }
+        return isTarget;
+    });
+
+    // 統計コンポーネント用に整形
+    const membersForStats: MemberForList[] = targetMembers.map((m: any) => ({
+        ...m,
+        teams: { category: teamCategory },
+        groups: m.group_members?.map((gm: any) => gm.groups).filter(Boolean) || []
+    }));
+
+    // 回答データの取得
     const { data: attendances } = await supabase
         .from("attendances")
-        .select("status, note, member_id, members(name, avatar_url)")
+        .select("*")
         .eq("event_id", event.id);
-
-    const formattedAttendances = (attendances || []).map((a: any) => ({
-        status: a.status,
-        note: a.note,
-        member: {
-            name: a.members?.name || "不明",
-            avatar_url: a.members?.avatar_url
-        }
-    }));
 
     // 自分の子供の現在の回答を取得
     const myAnswers = new Map();
     attendances?.forEach((a: any) => {
         myAnswers.set(a.member_id, { status: a.status, note: a.note });
+    });
+
+    // リスト表示用データ作成
+    const formattedAttendances = (attendances || []).map((a: any) => {
+        const member = membersForStats.find(m => m.id === a.member_id);
+        return {
+            status: a.status,
+            note: a.note,
+            member: {
+                name: member?.name || "不明",
+                avatar_url: member?.avatar_url || null
+            }
+        };
     });
 
     return (
@@ -172,6 +217,19 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
                     (メールアドレスが一致するメンバー、またはその家族がいません)
                 </div>
             )}
+
+            {/* 集計レポート (ログイン画面と同じコンポーネントを使用) */}
+            <div className="space-y-4 pt-4 border-t">
+                <h2 className="text-lg font-bold text-slate-700 px-2">集計レポート</h2>
+                <AttendanceStats
+                    members={membersForStats}
+                    attendances={attendances || []}
+                    fMonth={fMonth}
+                    fDay={fDay}
+                    gradeConfig={gradeConfig}
+                    teamCategory={teamCategory}
+                />
+            </div>
 
             {/* 一覧 */}
             <div className="space-y-4 pt-4 border-t">
