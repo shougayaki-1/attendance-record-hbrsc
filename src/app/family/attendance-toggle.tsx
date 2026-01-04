@@ -3,7 +3,7 @@
 import { useState, useOptimistic, startTransition } from "react";
 import { updateAttendance } from "@/actions/family-actions";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea"; // Input -> Textarea
 import { CheckCircle2, XCircle, Clock, LogOut } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -21,42 +21,28 @@ export function AttendanceToggle({ eventId, memberId, initialStatus, initialNote
     const router = useRouter();
     const [note, setNote] = useState(initialNote || "");
 
-    // サーバーのデータ更新を待たずにUIを維持するためのローカルState
     const [currentStatus, setCurrentStatus] = useState(initialStatus);
 
-    // Optimistic UI State (currentStatusをベースにする)
     const [optimisticStatus, setOptimisticStatus] = useOptimistic(
         currentStatus,
         (state, newStatus: string) => newStatus
     );
 
     async function handleValueChange(value: string) {
-        // valueが空文字(選択解除)の場合は未回答(UNDECIDED)として扱う
         const nextStatus = value || ATTENDANCE_STATUS.UNDECIDED;
-
         if (nextStatus === optimisticStatus) return;
 
-        // 1. 即座にUIを更新（楽観的更新）
         startTransition(() => {
             setOptimisticStatus(nextStatus);
         });
 
         try {
-            // 2. サーバーアクション実行
             await updateAttendance(eventId, memberId, nextStatus, note);
-
-            // 3. 成功したらローカルStateを更新して、Refresh待ちの間のチラつきを防ぐ
             setCurrentStatus(nextStatus);
-
-            // 4. 念のためサーバーデータを再取得
             router.refresh();
         } catch (error: any) {
-            // 失敗時は自動的にOptimisticStateがロールバックされるが、
-            // currentStatusは変更していないので元の状態に戻る
             console.error("Attendance update failed:", error);
             toast.error(error.message || "更新に失敗しました");
-
-            // エラー時は強制的に元の状態に戻すためにRefresh
             router.refresh();
         }
     }
@@ -64,7 +50,6 @@ export function AttendanceToggle({ eventId, memberId, initialStatus, initialNote
     async function handleNoteBlur() {
         if (note === initialNote) return;
         try {
-            // 備考の更新時はステータスは現在のものを使用
             await updateAttendance(eventId, memberId, optimisticStatus, note);
             toast.success("備考を保存しました");
             router.refresh();
@@ -130,12 +115,12 @@ export function AttendanceToggle({ eventId, memberId, initialStatus, initialNote
                 </ToggleGroupItem>
             </ToggleGroup>
 
-            <Input
+            <Textarea
                 placeholder="備考 (遅刻・早退の時間や理由など)"
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 onBlur={handleNoteBlur}
-                className="text-sm bg-slate-50 border-slate-200 rounded-xl h-10"
+                className="text-sm bg-slate-50 border-slate-200 rounded-xl min-h-[60px] resize-y"
             />
         </div>
     );

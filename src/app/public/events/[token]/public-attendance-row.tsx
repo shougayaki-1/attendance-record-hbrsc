@@ -48,10 +48,10 @@ export function PublicAttendanceRow({
     };
 
     return (
-        <TableRow className="h-16 hover:bg-slate-50/50 border-b border-slate-100">
-            <TableCell className="pl-4 w-[200px]">
+        <TableRow className="hover:bg-slate-50/50 border-b border-slate-100">
+            <TableCell className="pl-4 w-[200px] align-top py-4">
                 <div className="flex items-center gap-3">
-                    <Avatar className="h-9 w-9 border border-slate-100">
+                    <Avatar className="h-9 w-9 border border-slate-100 shrink-0">
                         <AvatarImage src={member.avatar_url || ""} />
                         <AvatarFallback className="bg-slate-100 text-slate-500 font-bold text-xs">
                             {member.name[0]}
@@ -67,14 +67,14 @@ export function PublicAttendanceRow({
                     </div>
                 </div>
             </TableCell>
-            <TableCell className="text-center w-[100px]">
+            <TableCell className="text-center w-[100px] align-top py-4">
                 {renderBadge()}
             </TableCell>
-            <TableCell className="text-xs text-slate-500 min-w-[150px]">
+            <TableCell className="text-xs text-slate-500 min-w-[150px] align-top py-4">
                 {note && (
-                    <div className="bg-yellow-50 p-2 rounded-lg border border-yellow-100 truncate max-w-[200px] text-[10px] font-medium text-yellow-800 flex items-center gap-1">
-                        <MessageSquare size={12} className="flex-shrink-0" />
-                        <span className="truncate">{note}</span>
+                    <div className="bg-yellow-50 p-2 rounded-lg border border-yellow-100 text-[10px] font-medium text-yellow-800 flex items-start gap-1">
+                        <MessageSquare size={12} className="flex-shrink-0 mt-0.5" />
+                        <span className="whitespace-pre-wrap break-all leading-relaxed">{note}</span>
                     </div>
                 )}
             </TableCell>
