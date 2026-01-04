@@ -150,8 +150,10 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
             status: a.status,
             note: a.note,
             member: {
-                name: member?.name || "不明", // マップにあれば名前が入る
-                avatar_url: member?.avatar_url || null
+                name: member?.name || "不明",
+                avatar_url: member?.avatar_url || null,
+                graduation_year: member?.graduation_year || null,
+                teams: member?.teams || null
             }
         };
     });
@@ -242,7 +244,12 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
             {/* 一覧 */}
             <div className="space-y-4 pt-4 border-t">
                 <h2 className="text-lg font-bold text-slate-700 px-2">みんなの回答状況</h2>
-                <PublicAttendanceList attendances={formattedAttendances} />
+                <PublicAttendanceList
+                    attendances={formattedAttendances}
+                    fMonth={fMonth}
+                    fDay={fDay}
+                    gradeConfig={gradeConfig}
+                />
             </div>
         </div>
     );

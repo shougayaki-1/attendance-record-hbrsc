@@ -1,40 +1,28 @@
 "use client";
 
 import { useState } from "react";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Table, TableBody, TableHead, TableHeader, TableRow, TableCell } from "@/components/ui/table";
 import { ATTENDANCE_STATUS } from "@/lib/constants";
-import { cn } from "@/lib/utils";
-import { ListFilter } from "lucide-react";
+import { PublicAttendanceRow, PublicMember } from "./public-attendance-row";
+import { GradeConfig } from "@/lib/grade-logic";
 
 type AttendanceItem = {
     status: string;
     note: string | null;
-    member: {
-        name: string;
-        avatar_url: string | null;
-    };
+    member: PublicMember;
 };
 
-export function PublicAttendanceList({ attendances }: { attendances: AttendanceItem[] }) {
-    const [filterStatus, setFilterStatus] = useState("all");
-    const [sortOrder, setSortOrder] = useState<"name" | "status">("name");
+type Props = {
+    attendances: AttendanceItem[];
+    fMonth: number;
+    fDay: number;
+    gradeConfig: GradeConfig[];
+};
 
-    const getBadge = (status: string) => {
-        switch (status) {
-            case ATTENDANCE_STATUS.PRESENT:
-                return <Badge className="bg-green-100 text-green-700 border-green-200 hover:bg-green-100">出席</Badge>;
-            case ATTENDANCE_STATUS.LATE:
-                return <Badge variant="secondary" className="bg-yellow-100 text-yellow-800 border-yellow-200">遅刻</Badge>;
-            case ATTENDANCE_STATUS.EARLY_LEAVE:
-                return <Badge variant="secondary" className="bg-orange-100 text-orange-800 border-orange-200">早退</Badge>;
-            case ATTENDANCE_STATUS.ABSENT:
-                return <Badge variant="destructive">欠席</Badge>;
-            default:
-                return <Badge variant="outline" className="text-slate-400">未回答</Badge>;
-        }
-    };
+export function PublicAttendanceList({ attendances, fMonth, fDay, gradeConfig }: Props) {
+    const [filterStatus, setFilterStatus] = useState("all");
+    const [sortOrder, setSortOrder] = useState<"name" | "grade">("grade");
 
     // フィルタリングとソート処理
     const filteredAttendances = attendances
@@ -46,24 +34,18 @@ export function PublicAttendanceList({ attendances }: { attendances: AttendanceI
             if (sortOrder === "name") {
                 return a.member.name.localeCompare(b.member.name, "ja");
             }
-            // ステータス順 (出席 -> 遅刻 -> 早退 -> 欠席 -> 未回答)
-            const statusOrder = {
-                [ATTENDANCE_STATUS.PRESENT]: 1,
-                [ATTENDANCE_STATUS.LATE]: 2,
-                [ATTENDANCE_STATUS.EARLY_LEAVE]: 3,
-                [ATTENDANCE_STATUS.ABSENT]: 4,
-                [ATTENDANCE_STATUS.UNDECIDED]: 5,
-            };
-            // @ts-ignore
-            return (statusOrder[a.status] || 99) - (statusOrder[b.status] || 99);
+            // 学年順 (graduation_yearが小さい＝高学年だが、通常は学年順＝年齢順＝graduation_year昇順で並べることが多い)
+            const gradeA = a.member.graduation_year || 9999;
+            const gradeB = b.member.graduation_year || 9999;
+            return gradeA - gradeB;
         });
 
     return (
         <div className="space-y-4">
             {/* フィルター・ソートバー */}
-            <div className="flex gap-2">
+            <div className="flex gap-2 justify-end">
                 <Select value={filterStatus} onValueChange={setFilterStatus}>
-                    <SelectTrigger className="h-9 w-full bg-white rounded-xl text-xs shadow-sm border-slate-200">
+                    <SelectTrigger className="h-9 w-32 bg-white rounded-xl text-xs shadow-sm border-slate-200">
                         <SelectValue placeholder="絞り込み" />
                     </SelectTrigger>
                     <SelectContent>
@@ -76,50 +58,49 @@ export function PublicAttendanceList({ attendances }: { attendances: AttendanceI
                     </SelectContent>
                 </Select>
 
-                <Select value={sortOrder} onValueChange={(v: "name" | "status") => setSortOrder(v)}>
+                <Select value={sortOrder} onValueChange={(v: "name" | "grade") => setSortOrder(v)}>
                     <SelectTrigger className="h-9 w-32 bg-white rounded-xl text-xs shadow-sm border-slate-200 shrink-0">
                         <SelectValue placeholder="並び替え" />
                     </SelectTrigger>
                     <SelectContent>
+                        <SelectItem value="grade">学年順</SelectItem>
                         <SelectItem value="name">名前順</SelectItem>
-                        <SelectItem value="status">回答順</SelectItem>
                     </SelectContent>
                 </Select>
             </div>
 
-            {/* リスト表示 */}
-            <div className="bg-white rounded-xl border shadow-sm overflow-hidden">
-                <div className="divide-y divide-slate-100">
-                    {filteredAttendances.length > 0 ? (
-                        filteredAttendances.map((a, i) => (
-                            <div key={i} className="p-3 flex items-center justify-between hover:bg-slate-50 transition-colors">
-                                <div className="flex items-center gap-3 min-w-0">
-                                    <Avatar className="h-8 w-8 border border-slate-100">
-                                        <AvatarImage src={a.member.avatar_url || ""} />
-                                        <AvatarFallback className="bg-slate-100 text-slate-500 text-xs font-bold">
-                                            {a.member.name[0]}
-                                        </AvatarFallback>
-                                    </Avatar>
-                                    <span className="text-sm font-bold text-slate-700 truncate">
-                                        {a.member.name}
-                                    </span>
-                                </div>
-                                <div className="flex flex-col items-end gap-1 shrink-0 ml-2">
-                                    {getBadge(a.status)}
-                                    {a.note && (
-                                        <span className="text-[10px] text-slate-500 max-w-[120px] truncate bg-slate-50 px-1.5 py-0.5 rounded">
-                                            {a.note}
-                                        </span>
-                                    )}
-                                </div>
-                            </div>
-                        ))
-                    ) : (
-                        <div className="p-8 text-center text-sm text-slate-400">
-                            該当するメンバーはいません
-                        </div>
-                    )}
-                </div>
+            {/* リスト表示 (Tableコンポーネントに変更) */}
+            <div className="rounded-2xl border bg-white overflow-hidden shadow-sm overflow-x-auto">
+                <Table style={{ minWidth: "600px" }}>
+                    <TableHeader className="bg-slate-50/50">
+                        <TableRow>
+                            <TableHead className="pl-4 font-bold text-slate-600 w-[200px]">名前</TableHead>
+                            <TableHead className="text-center font-bold text-slate-600 w-[100px]">回答</TableHead>
+                            <TableHead className="font-bold text-slate-600 min-w-[150px]">備考</TableHead>
+                        </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                        {filteredAttendances.length > 0 ? (
+                            filteredAttendances.map((a, i) => (
+                                <PublicAttendanceRow
+                                    key={i}
+                                    member={a.member}
+                                    status={a.status}
+                                    note={a.note}
+                                    fMonth={fMonth}
+                                    fDay={fDay}
+                                    gradeConfig={gradeConfig}
+                                />
+                            ))
+                        ) : (
+                            <TableRow>
+                                <TableCell colSpan={3} className="text-center py-8 text-slate-400 text-sm">
+                                    該当するメンバーはいません
+                                </TableCell>
+                            </TableRow>
+                        )}
+                    </TableBody>
+                </Table>
             </div>
         </div>
     );
