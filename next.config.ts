@@ -10,8 +10,7 @@ const withPWA = withPWAInit({
   disable: process.env.NODE_ENV === "development",
   workboxOptions: {
     disableDevLogs: true,
-    // ★追加: ここで custom-sw.js を読み込むように指定する
-    importScripts: ["/custom-sw.js"],
+    importScripts: ["/sw-logic.js"],
   },
 });
 
