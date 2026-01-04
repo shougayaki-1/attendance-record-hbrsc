@@ -1,12 +1,13 @@
 "use server";
 
-import { createClient } from "@supabase/supabase-js";
+import { createClient as createSupabaseClient } from "@supabase/supabase-js";
+import { createClient } from "@/utils/supabase/server";
 import { Database } from "@/types/supabase";
 import { revalidatePath } from "next/cache";
 
 // Admin Client Helper
 function createAdminClient() {
-    return createClient<Database>(
+    return createSupabaseClient<Database>(
         process.env.NEXT_PUBLIC_SUPABASE_URL!,
         process.env.SUPABASE_SERVICE_ROLE_KEY!,
         {
@@ -27,7 +28,6 @@ export async function updateAttendanceByToken(
     const supabaseAdmin = createAdminClient();
 
     // 1. トークンからイベントとメールアドレスを特定
-    // 期限(expires_at)はないので存在確認のみ
     const { data: tokenData } = await supabaseAdmin
         .from("attendance_tokens")
         .select("event_id, email")
@@ -37,7 +37,6 @@ export async function updateAttendanceByToken(
     if (!tokenData) throw new Error("無効なリンクです");
 
     // 2. 更新しようとしているメンバーが、このメールアドレス（親）に関連する子供か確認
-    // セキュリティ対策: トークンを知っていても無関係なメンバーの出欠は変えられないようにする
 
     // メールアドレスからユーザーIDを特定
     const { data: profiles } = await supabaseAdmin
@@ -47,7 +46,6 @@ export async function updateAttendanceByToken(
 
     const userIds = profiles?.map(p => p.id) || [];
 
-    // メンバー自体にメールアドレスが設定されている場合も考慮
     let isAuthorized = false;
 
     // パターンA: メンバー自身のメールアドレスと一致
@@ -72,18 +70,7 @@ export async function updateAttendanceByToken(
         if (count && count > 0) isAuthorized = true;
     }
 
-    // パターンC: 暫定的な緩和策（運用を簡単にするため）
-    // 上記の厳密なチェックで漏れる場合（例: メールだけ登録してまだアカウントがない場合など）、
-    // トークンが正しい時点で信頼する運用もあり得るが、ここでは一旦厳密チェックを行う。
-    // もし厳しすぎる場合はここを調整してください。
-
-    // ※ 補足: 初期登録時にメールアドレスだけ登録し、まだユーザー登録していないケースでは
-    // userIdsが空になりパターンBが通らない。
-    // そのため、「招待中メンバー」の概念も含める必要があるが、
-    // 簡易的に「そのチームに所属しているメンバーである」ことだけ確認するレベルに下げる手もある。
-    // 今回は「トークンが正しい＝メール受信者である」とみなし、
-    // 更新対象が「そのイベント（チーム）のメンバー」であれば許可する、というレベルにします。
-
+    // パターンC: 簡易チェック (イベントのチームメンバーであるか)
     const { data: eventMember } = await supabaseAdmin
         .from("members")
         .select("id")
@@ -104,4 +91,87 @@ export async function updateAttendanceByToken(
         }, { onConflict: 'event_id, member_id' });
 
     revalidatePath(`/public/events/${token}`);
+}
+
+// トークンを元にメンバーを連携させる関数
+export async function linkMembersByAttendanceToken(attendanceToken: string) {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+
+    if (!user || !user.email) return { error: "ログインしてください" };
+
+    const supabaseAdmin = createAdminClient();
+
+    // 1. トークンからメールアドレスを取得
+    const { data: tokenData } = await supabaseAdmin
+        .from("attendance_tokens")
+        .select("email")
+        .eq("token", attendanceToken)
+        .single();
+
+    if (!tokenData) return { error: "無効なリンクです" };
+
+    // 2. メールアドレスの一致確認 (大文字小文字を区別しない)
+    if (tokenData.email.trim().toLowerCase() !== user.email.trim().toLowerCase()) {
+        return {
+            error: `このリンクは ${tokenData.email} 様専用です。\nログイン中のアカウント (${user.email}) と一致しません。`
+        };
+    }
+
+    // 3. 家族グループの確保
+    let familyId = null;
+    const { data: familyUser } = await supabaseAdmin
+        .from("family_users")
+        .select("family_id")
+        .eq("user_id", user.id)
+        .maybeSingle();
+
+    if (familyUser) {
+        familyId = familyUser.family_id;
+    } else {
+        // なければ作成
+        const { data: newFamily } = await supabaseAdmin
+            .from("families")
+            .insert({ name: "My Family", owner_id: user.id })
+            .select()
+            .single();
+        if (newFamily) {
+            await supabaseAdmin.from("family_users").insert({ family_id: newFamily.id, user_id: user.id });
+            familyId = newFamily.id;
+        }
+    }
+
+    if (!familyId) return { error: "家族グループの作成に失敗しました" };
+
+    // 4. 未連携メンバーの検索 (メールアドレスが一致し、family_idが未設定のメンバー)
+    const { data: targets } = await supabaseAdmin
+        .from("members")
+        .select("id")
+        .ilike("email", tokenData.email) // Case-insensitive match
+        .is("family_id", null);
+
+    if (!targets || targets.length === 0) {
+        // 既に連携済みの場合もここに来る
+        return {
+            success: true,
+            count: 0,
+            message: "連携対象のメンバーが見つかりませんでした（既に連携済みの可能性があります）"
+        };
+    }
+
+    const targetIds = targets.map(m => m.id);
+
+    // 5. 更新実行 (連携)
+    const { error } = await supabaseAdmin
+        .from("members")
+        .update({
+            family_id: familyId,
+            claim_code: null // コード入力を不要にするためクリア
+        })
+        .in("id", targetIds);
+
+    if (error) return { error: "連携処理に失敗しました" };
+
+    revalidatePath("/");
+    return { success: true, count: targetIds.length };
 }
