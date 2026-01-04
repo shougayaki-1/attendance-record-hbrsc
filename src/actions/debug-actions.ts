@@ -34,7 +34,7 @@ export async function sendTestNotification() {
 
     // VAPID設定
     webpush.setVapidDetails(
-        'mailto:admin@example.com',
+        'mailto:app.admin@hbrsc.org',
         process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY!,
         process.env.VAPID_PRIVATE_KEY!
     );

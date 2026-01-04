@@ -10,7 +10,7 @@ const vapidKeys = {
 
 if (vapidKeys.publicKey && vapidKeys.privateKey) {
     webpush.setVapidDetails(
-        'mailto:example@yourdomain.com',
+        'mailto:app.admin@hbrsc.org',
         vapidKeys.publicKey,
         vapidKeys.privateKey
     );
