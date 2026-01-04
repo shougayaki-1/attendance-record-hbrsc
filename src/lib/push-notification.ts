@@ -113,6 +113,9 @@ export async function sendNotificationToTeam(teamId: string, payload: PushPayloa
         try {
             await webpush.sendNotification(pushSubscription, JSON.stringify(payload));
         } catch (error: any) {
+            // ★追加: エラーログを出力して原因を特定する
+            console.error(`Push Error for user ${sub.user_id}:`, error.statusCode, error.body || error.message);
+
             if (error.statusCode === 410 || error.statusCode === 404) {
                 // 期限切れ、または無効な購読情報を削除
                 await supabase.from("push_subscriptions").delete().eq("id", sub.id);
