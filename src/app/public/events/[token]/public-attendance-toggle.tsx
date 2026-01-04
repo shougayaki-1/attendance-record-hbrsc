@@ -1,0 +1,121 @@
+"use client";
+
+import { useState, useOptimistic, startTransition } from "react";
+import { updateAttendanceByToken } from "@/actions/public-actions";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Input } from "@/components/ui/input";
+import { CheckCircle2, XCircle, Clock, LogOut } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { toast } from "sonner";
+import { ATTENDANCE_STATUS } from "@/lib/constants";
+
+type Props = {
+    token: string;
+    memberId: string;
+    initialStatus: string;
+    initialNote: string;
+};
+
+export function PublicAttendanceToggle({ token, memberId, initialStatus, initialNote }: Props) {
+    const [note, setNote] = useState(initialNote || "");
+    const [currentStatus, setCurrentStatus] = useState(initialStatus);
+    const [optimisticStatus, setOptimisticStatus] = useOptimistic(
+        currentStatus,
+        (state, newStatus: string) => newStatus
+    );
+
+    async function handleValueChange(value: string) {
+        const nextStatus = value || ATTENDANCE_STATUS.UNDECIDED;
+        if (nextStatus === optimisticStatus) return;
+
+        startTransition(() => {
+            setOptimisticStatus(nextStatus);
+        });
+
+        try {
+            await updateAttendanceByToken(token, memberId, nextStatus, note);
+            setCurrentStatus(nextStatus);
+            toast.success("回答を保存しました");
+        } catch (error: any) {
+            console.error("Update failed:", error);
+            toast.error("更新に失敗しました。有効期限切れ等の可能性があります。");
+        }
+    }
+
+    async function handleNoteBlur() {
+        if (note === initialNote) return;
+        try {
+            await updateAttendanceByToken(token, memberId, optimisticStatus, note);
+            toast.success("備考を保存しました");
+        } catch (error: any) {
+            toast.error("保存に失敗しました");
+        }
+    }
+
+    return (
+        <div className="w-full space-y-3 bg-white p-1 rounded-xl">
+            <ToggleGroup
+                type="single"
+                value={optimisticStatus}
+                onValueChange={handleValueChange}
+                className="w-full grid grid-cols-4 gap-2"
+            >
+                <ToggleGroupItem
+                    value={ATTENDANCE_STATUS.PRESENT}
+                    className={cn(
+                        "h-12 justify-center gap-1.5 border-2 transition-all rounded-xl bg-white px-1",
+                        "data-[state=on]:bg-green-600 data-[state=on]:text-white data-[state=on]:border-green-600 data-[state=on]:shadow-md",
+                        "hover:bg-green-50 border-slate-100"
+                    )}
+                >
+                    <CheckCircle2 className="h-4 w-4" />
+                    <span className="font-bold text-xs sm:text-sm">出席</span>
+                </ToggleGroupItem>
+
+                <ToggleGroupItem
+                    value={ATTENDANCE_STATUS.LATE}
+                    className={cn(
+                        "h-12 justify-center gap-1.5 border-2 transition-all rounded-xl bg-white px-1",
+                        "data-[state=on]:bg-yellow-500 data-[state=on]:text-white data-[state=on]:border-yellow-500 data-[state=on]:shadow-md",
+                        "hover:bg-yellow-50 border-slate-100"
+                    )}
+                >
+                    <Clock className="h-4 w-4" />
+                    <span className="font-bold text-xs sm:text-sm">遅刻</span>
+                </ToggleGroupItem>
+
+                <ToggleGroupItem
+                    value={ATTENDANCE_STATUS.EARLY_LEAVE}
+                    className={cn(
+                        "h-12 justify-center gap-1.5 border-2 transition-all rounded-xl bg-white px-1",
+                        "data-[state=on]:bg-orange-500 data-[state=on]:text-white data-[state=on]:border-orange-500 data-[state=on]:shadow-md",
+                        "hover:bg-orange-50 border-slate-100"
+                    )}
+                >
+                    <LogOut className="h-4 w-4" />
+                    <span className="font-bold text-xs sm:text-sm">早退</span>
+                </ToggleGroupItem>
+
+                <ToggleGroupItem
+                    value={ATTENDANCE_STATUS.ABSENT}
+                    className={cn(
+                        "h-12 justify-center gap-1.5 border-2 transition-all rounded-xl bg-white px-1",
+                        "data-[state=on]:bg-red-500 data-[state=on]:text-white data-[state=on]:border-red-500 data-[state=on]:shadow-md",
+                        "hover:bg-red-50 border-slate-100"
+                    )}
+                >
+                    <XCircle className="h-4 w-4" />
+                    <span className="font-bold text-xs sm:text-sm">欠席</span>
+                </ToggleGroupItem>
+            </ToggleGroup>
+
+            <Input
+                placeholder="備考 (遅刻・早退の時間や理由など)"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                onBlur={handleNoteBlur}
+                className="text-sm bg-slate-50 border-slate-200 rounded-xl h-10"
+            />
+        </div>
+    );
+}

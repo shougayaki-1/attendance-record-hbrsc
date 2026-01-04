@@ -1,6 +1,7 @@
 "use server";
 
 import { createClient } from "@/utils/supabase/server";
+import { createClient as createSupabaseClient } from "@supabase/supabase-js"; // 追加
 import { revalidatePath } from "next/cache";
 import { calculateGraduationYear } from "@/lib/grade-logic";
 import { eventSchema } from "@/lib/schemas";
@@ -10,7 +11,7 @@ import { ja } from "date-fns/locale";
 import { z } from "zod";
 import { requireManagerRole } from "@/lib/auth-check";
 import { getTargetEmails, isGasEmailEnabled } from "@/lib/mail-utils";
-import { sendNotificationMail } from "@/actions/gas-actions";
+import { sendToGas, MailMessage } from "@/actions/gas-actions"; // 変更
 import { Database } from "@/types/supabase";
 
 export type ActionResponse = {
@@ -25,6 +26,20 @@ export type ActionResponse = {
 type MemberWithGroups = Database['public']['Tables']['members']['Row'] & {
     group_members: { group_id: string }[] | null;
 };
+
+// Admin Client (トークン保存用)
+function createAdminClient() {
+    return createSupabaseClient<Database>(
+        process.env.NEXT_PUBLIC_SUPABASE_URL!,
+        process.env.SUPABASE_SERVICE_ROLE_KEY!,
+        {
+            auth: {
+                autoRefreshToken: false,
+                persistSession: false
+            }
+        }
+    );
+}
 
 function formatJst(isoString: string, formatStr: string) {
     const date = new Date(isoString);
@@ -120,20 +135,56 @@ export async function createEvent(formData: FormData): Promise<ActionResponse> {
                 });
 
                 if (emails.length > 0) {
+                    const messages: MailMessage[] = [];
+                    const supabaseAdmin = createAdminClient();
                     const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'https://attendance-app.com';
-                    const mailBody =
-                        `${team?.name || "チーム"} に新しい予定が追加されました。
 
-■ ${validatedFields.data.title}
-日時: ${dateStr}
-場所: ${validatedFields.data.location || "未定"}
+                    for (const email of emails) {
+                        // トークン生成
+                        let token = crypto.randomUUID();
 
-詳細・出欠回答はこちら:
-${baseUrl}/events/${insertedEvent.id}`;
+                        // 既存トークン確認 (再送などで重複しないように)
+                        const { data: exist } = await supabaseAdmin
+                            .from("attendance_tokens")
+                            .select("token")
+                            .eq("event_id", insertedEvent.id)
+                            .eq("email", email)
+                            .maybeSingle();
 
-                    // Send asynchronously
-                    sendNotificationMail(emails, `【${team?.name}】予定のお知らせ`, mailBody)
-                        .catch(e => console.error("Mail Send Error:", e));
+                        if (exist) {
+                            token = exist.token;
+                        } else {
+                            await supabaseAdmin.from("attendance_tokens").insert({
+                                event_id: insertedEvent.id,
+                                email: email,
+                                token: token
+                            });
+                        }
+
+                        const magicLink = `${baseUrl}/public/events/${token}`;
+
+                        const mailBody =
+                            `${team?.name || "チーム"} からのお知らせ\n\n` +
+                            `■ ${validatedFields.data.title}\n` +
+                            `日時: ${dateStr}\n` +
+                            `場所: ${validatedFields.data.location || "未定"}\n\n` +
+                            `▼ 出欠の回答・確認はこちら（ログイン不要）\n` +
+                            `${magicLink}\n\n` +
+                            `※このリンクから、あなたのお子様の出欠を回答・変更できます。\n` +
+                            `--------------------------------\n` +
+                            `Attendance App System`;
+
+                        messages.push({
+                            recipient: email,
+                            subject: `【${team?.name}】予定のお知らせ`,
+                            body: mailBody
+                        });
+                    }
+
+                    // 一括送信
+                    if (messages.length > 0) {
+                        sendToGas(messages).catch(e => console.error("Mail Send Error:", e));
+                    }
                 }
             } catch (e) {
                 console.error("Failed to process email notifications:", e);
@@ -270,17 +321,20 @@ export async function createRecurringEvents(formData: FormData): Promise<ActionR
                 const dateRangeStr = `${formatJst(startDate.toISOString(), "M/d")} 〜 ${formatJst(endDate.toISOString(), "M/d")}`;
 
                 const mailBody =
-                    `${team?.name} に予定が一括追加されました。
+                    `${team?.name} に予定が一括追加されました。\n\n` +
+                    `イベント名: ${title}\n` +
+                    `追加件数: ${eventsToInsert.length}件\n` +
+                    `期間: ${dateRangeStr}\n\n` +
+                    `カレンダーをご確認ください:\n` +
+                    `${baseUrl}/events`;
 
-イベント名: ${title}
-追加件数: ${eventsToInsert.length}件
-期間: ${dateRangeStr}
+                const messages: MailMessage[] = emails.map(email => ({
+                    recipient: email,
+                    subject: `【${team?.name}】予定一括追加のお知らせ`,
+                    body: mailBody
+                }));
 
-カレンダーをご確認ください:
-${baseUrl}/events`;
-
-                sendNotificationMail(emails, `【${team?.name}】予定一括追加のお知らせ`, mailBody)
-                    .catch(e => console.error("Mail Send Error:", e));
+                sendToGas(messages).catch(e => console.error("Mail Send Error:", e));
             }
         } catch (e) {
             console.error("Failed to process email notifications:", e);
@@ -394,6 +448,11 @@ export async function deleteEvent(eventId: string): Promise<ActionResponse> {
     if (!(await requireManagerRole(supabase, event.team_id, user.id))) return { error: "権限がありません" };
 
     await supabase.from("attendances").delete().eq("event_id", eventId);
+
+    // 紐づくトークンも削除
+    const supabaseAdmin = createAdminClient();
+    await supabaseAdmin.from("attendance_tokens").delete().eq("event_id", eventId);
+
     const { error } = await supabase.from("events").delete().eq("id", eventId);
     if (error) return { error: "削除に失敗しました" };
 

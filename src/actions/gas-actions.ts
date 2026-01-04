@@ -1,11 +1,10 @@
 "use server";
 
-// ★修正: 型定義のインポート元を変更
 import { InvitationData } from "@/actions/member-invite-actions";
 import { format } from "date-fns";
 
 // 汎用メッセージ型
-type MailMessage = {
+export type MailMessage = { // ★exportを追加
     recipient: string;
     subject: string;
     body: string;
@@ -53,7 +52,8 @@ export async function sendNotificationMail(recipients: string[], subject: string
 }
 
 // 共通送信ロジック
-async function sendToGas(messages: MailMessage[]) {
+// ★exportを追加して外部から呼べるようにする
+export async function sendToGas(messages: MailMessage[]) {
     if (!GAS_URL || !API_TOKEN) {
         console.error("GAS Config Missing");
         return { success: false, message: "サーバー側のGAS設定が不足しています" };

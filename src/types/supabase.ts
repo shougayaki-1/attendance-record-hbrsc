@@ -9,6 +9,38 @@ export type Json =
 export type Database = {
   public: {
     Tables: {
+      attendance_tokens: {
+        Row: {
+          created_at: string | null
+          email: string
+          event_id: string
+          id: string
+          token: string
+        }
+        Insert: {
+          created_at?: string | null
+          email: string
+          event_id: string
+          id?: string
+          token: string
+        }
+        Update: {
+          created_at?: string | null
+          email?: string
+          event_id?: string
+          id?: string
+          token?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "attendance_tokens_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "events"
+            referencedColumns: ["id"]
+          }
+        ]
+      }
       announcement_reads: {
         Row: {
           announcement_id: string
@@ -549,7 +581,7 @@ export type Database = {
           team_id: string
           role: string | null
           birthday: string | null
-          email: string | null // ★追加
+          email: string | null
         }
         Insert: {
           avatar_url?: string | null
@@ -564,7 +596,7 @@ export type Database = {
           team_id: string
           role?: string | null
           birthday?: string | null
-          email?: string | null // ★追加
+          email?: string | null
         }
         Update: {
           avatar_url?: string | null
@@ -579,7 +611,7 @@ export type Database = {
           team_id?: string
           role?: string | null
           birthday?: string | null
-          email?: string | null // ★追加
+          email?: string | null
         }
         Relationships: [
           {
@@ -767,7 +799,7 @@ export type Database = {
           grade_config?: Json | null
           id?: string
           logo_url?: string | null
-          name?: string // ★修正: optionalに変更
+          name?: string
           owner_id?: string
           billing_plan?: string
           is_gas_enabled?: boolean
