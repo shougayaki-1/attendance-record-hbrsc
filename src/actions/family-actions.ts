@@ -286,10 +286,14 @@ export async function joinFamily(token: string) {
     }
 
     // 4. ターゲット家族への参加 (まだ参加していない場合のみ)
+    // ★修正: 統合処理で既に追加されている可能性があるため、insert ではなく upsert(ignoreDuplicates) を使用する
     if (!alreadyJoined) {
         const { error } = await supabaseAdmin
             .from("family_users")
-            .insert({ family_id: targetFamilyId, user_id: user.id });
+            .upsert(
+                { family_id: targetFamilyId, user_id: user.id },
+                { onConflict: 'family_id, user_id', ignoreDuplicates: true }
+            );
 
         if (error) {
             console.error("Join Family Error:", error);
@@ -441,7 +445,6 @@ export async function removeFamilyMemberAction(targetUserId: string) {
         .eq("user_id", user.id)
         .single();
 
-    // ★修正: myFamilyUser の null チェックを追加
     if (!myFamilyUser) return { error: "家族情報が見つかりません" };
 
     const myFamily = myFamilyUser.families as any;
