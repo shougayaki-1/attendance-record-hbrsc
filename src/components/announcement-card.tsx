@@ -6,12 +6,8 @@ import { ja } from "date-fns/locale";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { CheckCircle2, AlertCircle, ChevronRight, Bell, CalendarClock } from "lucide-react";
-// import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"; // 削除
-import { OptimizedAvatar } from "@/components/optimized-avatar"; // 追加
+import { OptimizedAvatar } from "@/components/optimized-avatar";
 import { AnnouncementWithTeam } from "@/types/app";
-import { useState } from "react";
-import { markAsRead } from "@/actions/announcement-actions";
-import { useRouter } from "next/navigation";
 
 type Props = {
     announcement: AnnouncementWithTeam;
@@ -19,23 +15,13 @@ type Props = {
 };
 
 export function AnnouncementCard({ announcement: info, currentUserId }: Props) {
-    const router = useRouter();
-    const initialIsRead = info.announcement_reads?.some((r) => r.user_id === currentUserId);
-    const [isRead, setIsRead] = useState(initialIsRead);
+    // サーバーからのデータのみで判定する（クリック時の即時反映は行わず、遷移を優先）
+    const isRead = info.announcement_reads?.some((r) => r.user_id === currentUserId);
 
     const isImportant = info.importance === "high";
     const now = new Date();
     const scheduledDate = info.scheduled_at ? new Date(info.scheduled_at) : new Date(info.created_at || now);
     const isScheduled = scheduledDate > now;
-
-    const handleClick = () => {
-        if (!isRead && !isScheduled) {
-            setIsRead(true);
-            markAsRead(info.id).then(() => {
-                router.refresh();
-            });
-        }
-    };
 
     const borderClass = isScheduled
         ? "border-l-4 border-l-slate-300 bg-slate-50 opacity-70"
@@ -49,7 +35,6 @@ export function AnnouncementCard({ announcement: info, currentUserId }: Props) {
         <Link
             href={`/information/${info.id}`}
             className="block group w-full"
-            onClick={handleClick}
             prefetch={true}
         >
             <Card className={`border-0 shadow-soft rounded-xl transition-all hover:shadow-md active:scale-[0.99] overflow-hidden ${borderClass} w-full`}>
@@ -67,7 +52,6 @@ export function AnnouncementCard({ announcement: info, currentUserId }: Props) {
                     <div className="space-y-1 flex-1 min-w-0">
                         <div className="flex flex-wrap items-center gap-2 mb-1">
                             <div className="flex items-center gap-1.5 px-2 py-0.5 bg-slate-50 rounded-full border border-slate-100 max-w-[120px]">
-                                {/* 修正: OptimizedAvatarを使用 (サイズは小さめ) */}
                                 <OptimizedAvatar
                                     src={info.teams?.logo_url}
                                     fallback={info.teams?.name?.[0] || "T"}
