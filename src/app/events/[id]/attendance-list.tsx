@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useOptimistic, startTransition } from "react";
+import React, { useState, useOptimistic, startTransition } from "react";
 import { updateAttendance } from "@/actions/family-actions";
 import { Table, TableBody, TableHead, TableHeader, TableRow, TableCell } from "@/components/ui/table";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -11,14 +11,12 @@ import { toast } from "sonner";
 import { AttendanceSummary } from "./attendance-summary";
 import { AttendanceRow } from "./attendance-row";
 import { AttendanceStats } from "./attendance-stats";
-import { Attendance, MemberForList } from "@/types/app"; // ★修正: typesからインポート
+import { Attendance, MemberForList } from "@/types/app";
 import { Database } from "@/types/supabase";
 import { GradeConfig } from "@/lib/grade-logic";
 import { List, PieChart } from "lucide-react";
+import { TableVirtuoso } from "react-virtuoso"; // ★追加
 
-// 型定義は types/app.ts に移動したため削除
-
-// ステータス型
 type AttendanceStatus = Database['public']['Enums']['attendance_status'];
 
 type Props = {
@@ -139,42 +137,47 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
                     userRole={userRole}
                 />
 
-                <div className="rounded-2xl border bg-white overflow-hidden shadow-sm overflow-x-auto">
-                    <Table style={{ minWidth: "600px" }}>
-                        <TableHeader className="bg-slate-50/50">
+                <div className="rounded-2xl border bg-white overflow-hidden shadow-sm">
+                    {/* ★修正: TableVirtuosoを使用 */}
+                    <TableVirtuoso
+                        style={{ height: 500 }}
+                        data={processedMembers}
+                        components={{
+                            // Shadcn UIのTableスタイルを適用
+                            Table: (props) => <table {...props} className="w-full caption-bottom text-sm" />,
+                            TableHead: React.forwardRef((props, ref) => <thead {...props} ref={ref} className="bg-slate-50/50 [&_tr]:border-b" />),
+                            TableRow: (props) => <tr {...props} className="border-b transition-colors hover:bg-muted/50 data-[state=selected]:bg-muted" />,
+                            TableBody: React.forwardRef((props, ref) => <tbody {...props} ref={ref} className="[&_tr:last-child]:border-0" />),
+                        }}
+                        fixedHeaderContent={() => (
                             <TableRow>
-                                <TableHead className="pl-4 font-bold text-slate-600 w-[200px]">名前</TableHead>
-                                <TableHead className="text-center font-bold text-slate-600 w-[100px]">回答</TableHead>
-                                <TableHead className="hidden md:table-cell font-bold text-slate-600 min-w-[150px]">備考</TableHead>
-                                {canVerify && <TableHead className="text-center font-bold text-slate-600 w-[80px]">確認</TableHead>}
-                                {canEdit && <TableHead className="w-10"></TableHead>}
+                                <TableHead className="pl-4 font-bold text-slate-600 w-[200px] bg-slate-50/50">名前</TableHead>
+                                <TableHead className="text-center font-bold text-slate-600 w-[100px] bg-slate-50/50">回答</TableHead>
+                                <TableHead className="hidden md:table-cell font-bold text-slate-600 min-w-[150px] bg-slate-50/50">備考</TableHead>
+                                {canVerify && <TableHead className="text-center font-bold text-slate-600 w-[80px] bg-slate-50/50">確認</TableHead>}
+                                {canEdit && <TableHead className="w-10 bg-slate-50/50"></TableHead>}
                             </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                            {processedMembers.length > 0 ? (
-                                processedMembers.map((m) => {
-                                    const att = optimisticAttendances.find(a => a.member_id === m.id);
-                                    return (
-                                        <AttendanceRow
-                                            key={m.id}
-                                            member={m}
-                                            attendance={att}
-                                            userRole={userRole}
-                                            fMonth={fMonth}
-                                            fDay={fDay}
-                                            onUpdateStatus={handleUpdateStatus}
-                                        />
-                                    );
-                                })
-                            ) : (
-                                <TableRow>
-                                    <TableCell colSpan={5} className="text-center py-8 text-slate-400">
-                                        該当するメンバーはいません
-                                    </TableCell>
-                                </TableRow>
-                            )}
-                        </TableBody>
-                    </Table>
+                        )}
+                        itemContent={(index, m) => {
+                            const att = optimisticAttendances.find(a => a.member_id === m.id);
+                            return (
+                                <AttendanceRow
+                                    key={m.id}
+                                    member={m}
+                                    attendance={att}
+                                    userRole={userRole}
+                                    fMonth={fMonth}
+                                    fDay={fDay}
+                                    onUpdateStatus={handleUpdateStatus}
+                                />
+                            );
+                        }}
+                    />
+                    {processedMembers.length === 0 && (
+                        <div className="text-center py-8 text-slate-400 text-sm">
+                            該当するメンバーはいません
+                        </div>
+                    )}
                 </div>
             </TabsContent>
 

@@ -1,8 +1,8 @@
 "use client";
 
-import { OptimizedAvatar } from "@/components/optimized-avatar"; // 追加
+import { OptimizedAvatar } from "@/components/optimized-avatar";
 import { Badge } from "@/components/ui/badge";
-import { TableCell, TableRow } from "@/components/ui/table";
+import { TableCell } from "@/components/ui/table"; // TableRow削除
 import { MessageSquare } from "lucide-react";
 import { getGradeLabel, GradeConfig } from "@/lib/grade-logic";
 import { ATTENDANCE_STATUS, TEAM_CATEGORY } from "@/lib/constants";
@@ -47,11 +47,11 @@ export function PublicAttendanceRow({
         }
     };
 
+    // ★修正: TableRow (tr) を削除
     return (
-        <TableRow className="hover:bg-slate-50/50 border-b border-slate-100">
+        <>
             <TableCell className="pl-4 w-[200px] align-top py-4">
                 <div className="flex items-center gap-3">
-                    {/* 修正: OptimizedAvatarを使用 */}
                     <OptimizedAvatar
                         src={member.avatar_url}
                         fallback={member.name[0]}
@@ -78,6 +78,6 @@ export function PublicAttendanceRow({
                     </div>
                 )}
             </TableCell>
-        </TableRow>
+        </>
     );
 }

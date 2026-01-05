@@ -4,13 +4,13 @@ import { OptimizedAvatar } from "@/components/optimized-avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { TableCell, TableRow } from "@/components/ui/table";
+import { TableCell } from "@/components/ui/table"; // TableRowは削除
 import { MoreVertical, MessageSquare } from "lucide-react";
 import { CoachCheckButton } from "./coach-check-button";
 import { getGradeLabel } from "@/lib/grade-logic";
 import { ATTENDANCE_STATUS, ROLES, TEAM_CATEGORY } from "@/lib/constants";
 import { Role, hasRole } from "@/lib/permissions";
-import { Attendance, MemberForList } from "@/types/app"; // ★修正: typesからインポート
+import { Attendance, MemberForList } from "@/types/app";
 
 type Props = {
     member: MemberForList;
@@ -49,8 +49,9 @@ export function AttendanceRow({
         }
     };
 
+    // ★修正: TableRow (tr) を削除し、中身のセルだけを返す
     return (
-        <TableRow className="hover:bg-slate-50/50">
+        <>
             <TableCell className="pl-4 align-top py-4">
                 <div className="flex items-center gap-3">
                     <OptimizedAvatar
@@ -116,6 +117,6 @@ export function AttendanceRow({
                     </DropdownMenu>
                 </TableCell>
             )}
-        </TableRow>
+        </>
     );
 }

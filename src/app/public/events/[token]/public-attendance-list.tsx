@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import React, { useState } from "react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Table, TableBody, TableHead, TableHeader, TableRow, TableCell } from "@/components/ui/table";
+import { TableHead, TableRow, TableCell } from "@/components/ui/table"; // Table, TableBody, TableHeader は削除
 import { ATTENDANCE_STATUS } from "@/lib/constants";
 import { PublicAttendanceRow, PublicMember } from "./public-attendance-row";
 import { GradeConfig } from "@/lib/grade-logic";
+import { TableVirtuoso } from "react-virtuoso"; // ★追加
 
 type AttendanceItem = {
     status: string;
@@ -24,7 +25,6 @@ export function PublicAttendanceList({ attendances, fMonth, fDay, gradeConfig }:
     const [filterStatus, setFilterStatus] = useState("all");
     const [sortOrder, setSortOrder] = useState<"name" | "grade">("grade");
 
-    // フィルタリングとソート処理
     const filteredAttendances = attendances
         .filter((a) => {
             if (filterStatus === "all") return true;
@@ -34,7 +34,6 @@ export function PublicAttendanceList({ attendances, fMonth, fDay, gradeConfig }:
             if (sortOrder === "name") {
                 return a.member.name.localeCompare(b.member.name, "ja");
             }
-            // 学年順 (graduation_yearが小さい＝高学年だが、通常は学年順＝年齢順＝graduation_year昇順で並べることが多い)
             const gradeA = a.member.graduation_year || 9999;
             const gradeB = b.member.graduation_year || 9999;
             return gradeA - gradeB;
@@ -42,7 +41,6 @@ export function PublicAttendanceList({ attendances, fMonth, fDay, gradeConfig }:
 
     return (
         <div className="space-y-4">
-            {/* フィルター・ソートバー */}
             <div className="flex gap-2 justify-end">
                 <Select value={filterStatus} onValueChange={setFilterStatus}>
                     <SelectTrigger className="h-9 w-32 bg-white rounded-xl text-xs shadow-sm border-slate-200">
@@ -69,38 +67,41 @@ export function PublicAttendanceList({ attendances, fMonth, fDay, gradeConfig }:
                 </Select>
             </div>
 
-            {/* リスト表示 (Tableコンポーネントに変更) */}
-            <div className="rounded-2xl border bg-white overflow-hidden shadow-sm overflow-x-auto">
-                <Table style={{ minWidth: "600px" }}>
-                    <TableHeader className="bg-slate-50/50">
+            <div className="rounded-2xl border bg-white overflow-hidden shadow-sm">
+                {/* ★修正: TableVirtuosoを使用 */}
+                <TableVirtuoso
+                    style={{ height: 500 }}
+                    data={filteredAttendances}
+                    components={{
+                        Table: (props) => <table {...props} className="w-full caption-bottom text-sm" />,
+                        TableHead: React.forwardRef((props, ref) => <thead {...props} ref={ref} className="bg-slate-50/50 [&_tr]:border-b" />),
+                        TableRow: (props) => <tr {...props} className="hover:bg-slate-50/50 border-b border-slate-100" />,
+                        TableBody: React.forwardRef((props, ref) => <tbody {...props} ref={ref} className="[&_tr:last-child]:border-0" />),
+                    }}
+                    fixedHeaderContent={() => (
                         <TableRow>
-                            <TableHead className="pl-4 font-bold text-slate-600 w-[200px]">名前</TableHead>
-                            <TableHead className="text-center font-bold text-slate-600 w-[100px]">回答</TableHead>
-                            <TableHead className="font-bold text-slate-600 min-w-[150px]">備考</TableHead>
+                            <TableHead className="pl-4 font-bold text-slate-600 w-[200px] bg-slate-50/50">名前</TableHead>
+                            <TableHead className="text-center font-bold text-slate-600 w-[100px] bg-slate-50/50">回答</TableHead>
+                            <TableHead className="font-bold text-slate-600 min-w-[150px] bg-slate-50/50">備考</TableHead>
                         </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                        {filteredAttendances.length > 0 ? (
-                            filteredAttendances.map((a, i) => (
-                                <PublicAttendanceRow
-                                    key={i}
-                                    member={a.member}
-                                    status={a.status}
-                                    note={a.note}
-                                    fMonth={fMonth}
-                                    fDay={fDay}
-                                    gradeConfig={gradeConfig}
-                                />
-                            ))
-                        ) : (
-                            <TableRow>
-                                <TableCell colSpan={3} className="text-center py-8 text-slate-400 text-sm">
-                                    該当するメンバーはいません
-                                </TableCell>
-                            </TableRow>
-                        )}
-                    </TableBody>
-                </Table>
+                    )}
+                    itemContent={(index, a) => (
+                        <PublicAttendanceRow
+                            key={index}
+                            member={a.member}
+                            status={a.status}
+                            note={a.note}
+                            fMonth={fMonth}
+                            fDay={fDay}
+                            gradeConfig={gradeConfig}
+                        />
+                    )}
+                />
+                {filteredAttendances.length === 0 && (
+                    <div className="text-center py-8 text-slate-400 text-sm">
+                        該当するメンバーはいません
+                    </div>
+                )}
             </div>
         </div>
     );
