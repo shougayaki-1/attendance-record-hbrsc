@@ -21560,18 +21560,16 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                                                 onClick={onNavClick}
                                             >
                                                 <Link href={`/teams/${team.id}/dashboard`} title={team.name} className="flex items-center w-full">
-                                                    {/* ★修正: divでラップしてサイズを32px(w-8 h-8)に強制固定 */}
-                                                    <div className="relative w-8 h-8 flex-shrink-0 mr-3">
-                                                        <OptimizedAvatar
-                                                            src={team.logo_url}
-                                                            fallback={team.name.slice(0, 1)}
-                                                            className={cn(
-                                                                "w-full h-full border border-white shadow-sm",
-                                                                isTeamActive && "ring-2 ring-primary/20"
-                                                            )}
-                                                            size={64}
-                                                        />
-                                                    </div>
+                                                    {/* ★修正: divラッパーを削除し、OptimizedAvatarにサイズ強制クラス(!w-8 !h-8)とflex-shrink-0を適用 */}
+                                                    <OptimizedAvatar
+                                                        src={team.logo_url}
+                                                        fallback={team.name.slice(0, 1)}
+                                                        className={cn(
+                                                            "!w-8 !h-8 mr-3 border border-white shadow-sm flex-shrink-0",
+                                                            isTeamActive && "ring-2 ring-primary/20"
+                                                        )}
+                                                        size={64}
+                                                    />
                                                     <div className="flex-1 overflow-hidden text-left">
                                                         <div className={cn("truncate font-bold text-sm", isTeamActive ? "text-primary" : "text-text-main")}>
                                                             {team.name}
@@ -21608,15 +21606,13 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
 
             <div className="flex-none p-6 border-t bg-slate-50/50 z-10">
                 <div className="flex items-center gap-3 mb-3 px-2">
-                    {/* ★修正: こちらもdivでラップしてサイズ固定 */}
-                    <div className="relative w-8 h-8 flex-shrink-0">
-                        <OptimizedAvatar
-                            src={globalData.userAvatarUrl}
-                            fallback={email[0]?.toUpperCase()}
-                            className="w-full h-full border border-white shadow-md"
-                            size={64}
-                        />
-                    </div>
+                    {/* ★修正: こちらもdivラッパーを削除し、サイズ強制クラスを適用 */}
+                    <OptimizedAvatar
+                        src={globalData.userAvatarUrl}
+                        fallback={email[0]?.toUpperCase()}
+                        className="!w-8 !h-8 border border-white shadow-md flex-shrink-0"
+                        size={64}
+                    />
 
                     <div className="flex-1 overflow-hidden">
                         <p className="truncate text-xs font-bold text-text-main">
@@ -25661,7 +25657,9 @@ export function getResizedImageUrl(url: string | null | undefined, width: number
     // ※ プロジェクト設定でImage Transformationが有効になっている必要があります
     const baseUrl = url.replace("/storage/v1/object/public/", "/storage/v1/render/image/public/");
     const separator = baseUrl.includes("?") ? "&" : "?";
-    return `${baseUrl}${separator}width=${width}&quality=${quality}&resize=cover`;
+
+    // ★修正: heightパラメータにもwidthと同じ値を指定し、正方形にクロップされるようにする
+    return `${baseUrl}${separator}width=${width}&height=${width}&quality=${quality}&resize=cover`;
   }
 
   return url;
@@ -27658,39 +27656,58 @@ declare
   v_member_id uuid;
   v_family_id uuid;
   v_user_id uuid;
+  v_failures integer;
 begin
-  -- 螳溯｡後Θ繝ｼ繧ｶ繝ｼ縺ｮID蜿門ｾ・
   v_user_id := auth.uid();
 
-  -- 螳溯｡後Θ繝ｼ繧ｶ繝ｼ縺梧園螻槭☆繧句ｮｶ譌終D繧貞叙蠕・
+  -- 1. レートリミットチェック (直近10分間で5回失敗している場合はロック)
+  SELECT count(*) INTO v_failures
+  FROM public.claim_attempts
+  WHERE user_id = v_user_id
+    AND success = false
+    AND attempted_at > (now() - interval '10 minutes');
+
+  if v_failures >= 5 then
+    raise exception '試行回数が上限を超えました。しばらく待ってから再試行してください。';
+  end if;
+
+  -- 2. 家族IDの取得
   select family_id into v_family_id
   from public.family_users
   where user_id = v_user_id
   limit 1;
 
   if v_family_id is null then
-    raise exception '螳ｶ譌上げ繝ｫ繝ｼ繝励′隕九▽縺九ｊ縺ｾ縺帙ｓ';
+    raise exception '家族グループが見つかりません';
   end if;
 
-  -- 繧ｳ繝ｼ繝峨→隱慕函譛医′荳閾ｴ縺励√∪縺騾｣謳ｺ縺輔ｌ縺ｦ縺・↑縺・Γ繝ｳ繝舌・繧呈爾縺・
+  -- 3. メンバー照合 (コード + 誕生月)
   select id into v_member_id
   from public.members
   where upper(claim_code) = upper(p_claim_code)
     and birth_month = p_birth_month
-    and family_id is null -- 譌｢縺ｫ騾｣謳ｺ貂医∩縺ｮ蝣ｴ蜷医・蟇ｾ雎｡螟・
+    and family_id is null -- 連携済みでないこと
   limit 1;
 
+  -- 4. 結果の記録と処理
   if v_member_id is null then
-    raise exception '繧ｳ繝ｼ繝峨∪縺溘・隱慕函譛医′髢馴＆縺｣縺ｦ縺・ｋ縺九∵里縺ｫ騾｣謳ｺ貂医∩縺ｧ縺・;
+    -- 失敗を記録
+    INSERT INTO public.claim_attempts (user_id, success) VALUES (v_user_id, false);
+    
+    -- 曖昧なエラーメッセージを返す
+    raise exception 'コードまたは誕生月が間違っているか、既に連携済みです。';
+  else
+    -- 成功を記録
+    INSERT INTO public.claim_attempts (user_id, success) VALUES (v_user_id, true);
+
+    -- 連携実行
+    update public.members
+    set family_id = v_family_id,
+        claim_code = null -- コードを無効化（使い捨て）
+    where id = v_member_id;
+    
+    return true;
   end if;
-
-  -- 繝｡繝ｳ繝舌・縺ｫ螳ｶ譌終D繧偵そ繝・ヨ・磯｣謳ｺ螳溯｡鯉ｼ・
-  update public.members
-  set family_id = v_family_id,
-      claim_code = null -- 繧ｳ繝ｼ繝峨・菴ｿ縺・昏縺ｦ縺ｫ縺吶ｋ・医そ繧ｭ繝･繝ｪ繝・ぅ蜷台ｸ奇ｼ・
-  where id = v_member_id;
-
-  return true;
 end;
 $$;
 
@@ -27713,11 +27730,11 @@ CREATE OR REPLACE FUNCTION "public"."get_my_team_ids"() RETURNS SETOF "uuid"
     AS $$
 BEGIN
   RETURN QUERY
-    -- 邂｡逅・・→縺励※謇螻・    SELECT team_id FROM team_admins WHERE user_id = auth.uid()
+    SELECT team_id FROM team_admins WHERE user_id = auth.uid()
     UNION
-    -- 繧ｪ繝ｼ繝翫・縺ｨ縺励※謇螻・    SELECT id FROM teams WHERE owner_id = auth.uid()
+    SELECT id FROM teams WHERE owner_id = auth.uid()
     UNION
-    -- 螳ｶ譌・繝｡繝ｳ繝舌・)縺ｨ縺励※謇螻・    SELECT m.team_id 
+    SELECT m.team_id 
     FROM members m
     JOIN family_users fu ON m.family_id = fu.family_id
     WHERE fu.user_id = auth.uid();
@@ -27735,27 +27752,20 @@ DECLARE
   _role text;
   _user_id UUID := auth.uid();
 BEGIN
-  -- 1. 繧ｪ繝ｼ繝翫・蛻､螳・
   IF EXISTS (SELECT 1 FROM teams WHERE id = _team_id AND owner_id = _user_id) THEN
     RETURN 'owner';
   END IF;
-
-  -- 2. 繧ｹ繧ｿ繝・ヵ讓ｩ髯仙愛螳・(team_admins)
   SELECT role::text INTO _role FROM team_admins WHERE team_id = _team_id AND user_id = _user_id;
   IF _role IS NOT NULL THEN
     RETURN _role;
   END IF;
-
-  -- 3. 菫晁ｭｷ閠・愛螳・(family_users -> members)
   IF EXISTS (
-    SELECT 1 
-    FROM members m
+    SELECT 1 FROM members m
     JOIN family_users fu ON m.family_id = fu.family_id
     WHERE m.team_id = _team_id AND fu.user_id = _user_id
   ) THEN
     RETURN 'general';
   END IF;
-
   RETURN 'none';
 END;
 $$;
@@ -27768,7 +27778,6 @@ CREATE OR REPLACE FUNCTION "public"."handle_new_team"() RETURNS "trigger"
     LANGUAGE "plpgsql" SECURITY DEFINER
     AS $$
 BEGIN
-  -- 菴懈・閠・ｒ繧ｪ繝ｼ繝翫・讓ｩ髯舌〒霑ｽ蜉 (RLS繧偵ヰ繧､繝代せ縺励※螳溯｡後＆繧後ｋ)
   INSERT INTO public.team_admins (team_id, user_id, role)
   VALUES (NEW.id, NEW.owner_id, 'owner');
   RETURN NEW;
@@ -27786,7 +27795,7 @@ BEGIN
   INSERT INTO public.profiles (id, name, email)
   VALUES (
     new.id, 
-    COALESCE(new.raw_user_meta_data->>'name', split_part(new.email, '@', 1)), -- 蜷榊燕縺後↑縺代ｌ縺ｰ繝｡繧｢繝峨・@蜑阪ｒ菴ｿ逕ｨ
+    COALESCE(new.raw_user_meta_data->>'name', split_part(new.email, '@', 1)),
     new.email
   );
   RETURN new;
@@ -27803,6 +27812,9 @@ CREATE OR REPLACE FUNCTION "public"."is_team_admin"("p_team_id" "uuid") RETURNS 
   SELECT EXISTS (
     SELECT 1 FROM team_admins
     WHERE team_id = p_team_id AND user_id = auth.uid()
+  ) OR EXISTS (
+    SELECT 1 FROM teams
+    WHERE id = p_team_id AND owner_id = auth.uid()
   );
 $$;
 
@@ -27843,11 +27855,26 @@ CREATE TABLE IF NOT EXISTS "public"."announcements" (
     "title" "text" NOT NULL,
     "content" "text" NOT NULL,
     "importance" "text" DEFAULT 'normal'::"text",
-    "scheduled_at" timestamp with time zone DEFAULT "now"()
+    "scheduled_at" timestamp with time zone DEFAULT "now"(),
+    "created_by" "uuid",
+    "target_grad_years" integer[],
+    "target_group_ids" "uuid"[]
 );
 
 
 ALTER TABLE "public"."announcements" OWNER TO "postgres";
+
+
+CREATE TABLE IF NOT EXISTS "public"."attendance_tokens" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "event_id" "uuid" NOT NULL,
+    "email" "text" NOT NULL,
+    "token" "text" NOT NULL,
+    "created_at" timestamp with time zone DEFAULT "now"()
+);
+
+
+ALTER TABLE "public"."attendance_tokens" OWNER TO "postgres";
 
 
 CREATE TABLE IF NOT EXISTS "public"."attendances" (
@@ -27863,6 +27890,17 @@ CREATE TABLE IF NOT EXISTS "public"."attendances" (
 
 
 ALTER TABLE "public"."attendances" OWNER TO "postgres";
+
+
+CREATE TABLE IF NOT EXISTS "public"."claim_attempts" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "user_id" "uuid" NOT NULL,
+    "attempted_at" timestamp with time zone DEFAULT "now"(),
+    "success" boolean DEFAULT false
+);
+
+
+ALTER TABLE "public"."claim_attempts" OWNER TO "postgres";
 
 
 CREATE TABLE IF NOT EXISTS "public"."description_templates" (
@@ -27905,9 +27943,10 @@ CREATE TABLE IF NOT EXISTS "public"."events" (
     "location" "text",
     "description" "text",
     "target_grad_years" integer[],
-    "event_type" "text" DEFAULT '邱ｴ鄙・::"text",
+    "event_type" "text" DEFAULT '練習'::"text",
     "location_url" "text",
-    "scheduled_at" timestamp with time zone DEFAULT "now"()
+    "scheduled_at" timestamp with time zone DEFAULT "now"(),
+    "target_group_ids" "uuid"[]
 );
 
 
@@ -27964,7 +28003,8 @@ CREATE TABLE IF NOT EXISTS "public"."groups" (
     "team_id" "uuid" NOT NULL,
     "name" "text" NOT NULL,
     "parent_group_id" "uuid",
-    "created_at" timestamp with time zone DEFAULT "now"()
+    "created_at" timestamp with time zone DEFAULT "now"(),
+    "target_grad_offsets" integer[] DEFAULT '{}'::integer[]
 );
 
 
@@ -27992,7 +28032,10 @@ CREATE TABLE IF NOT EXISTS "public"."member_invitations" (
     "expires_at" timestamp with time zone DEFAULT ("now"() + '7 days'::interval) NOT NULL,
     "used_at" timestamp with time zone,
     "created_at" timestamp with time zone DEFAULT "now"(),
-    "role" "text" DEFAULT 'general'::"text"
+    "role" "text" DEFAULT 'general'::"text",
+    "email" "text",
+    "code" "text",
+    "pin" "text" NOT NULL
 );
 
 
@@ -28007,9 +28050,12 @@ CREATE TABLE IF NOT EXISTS "public"."members" (
     "name" "text" NOT NULL,
     "birth_month" integer NOT NULL,
     "graduation_year" integer,
-    "claim_code" "text" NOT NULL,
+    "claim_code" "text",
     "status" "public"."member_status" DEFAULT 'active'::"public"."member_status" NOT NULL,
     "avatar_url" "text",
+    "role" "text" DEFAULT 'general'::"text",
+    "birthday" "date",
+    "email" "text",
     CONSTRAINT "members_birth_month_check" CHECK ((("birth_month" >= 1) AND ("birth_month" <= 12)))
 );
 
@@ -28026,7 +28072,8 @@ CREATE TABLE IF NOT EXISTS "public"."profiles" (
     "is_agreed" boolean DEFAULT false,
     "agreed_at" timestamp with time zone,
     "email" "text",
-    "calendar_token" "uuid" DEFAULT "gen_random_uuid"()
+    "calendar_token" "uuid" DEFAULT "gen_random_uuid"(),
+    "avatar_url" "text"
 );
 
 
@@ -28046,6 +28093,15 @@ CREATE TABLE IF NOT EXISTS "public"."push_subscriptions" (
 ALTER TABLE "public"."push_subscriptions" OWNER TO "postgres";
 
 
+CREATE TABLE IF NOT EXISTS "public"."super_admins" (
+    "user_id" "uuid" NOT NULL,
+    "created_at" timestamp with time zone DEFAULT "now"()
+);
+
+
+ALTER TABLE "public"."super_admins" OWNER TO "postgres";
+
+
 CREATE TABLE IF NOT EXISTS "public"."team_admins" (
     "team_id" "uuid" NOT NULL,
     "user_id" "uuid" NOT NULL,
@@ -28063,13 +28119,15 @@ CREATE TABLE IF NOT EXISTS "public"."teams" (
     "name" "text" NOT NULL,
     "category" "public"."team_category" DEFAULT 'school'::"public"."team_category" NOT NULL,
     "owner_id" "uuid" NOT NULL,
-    "event_type_config" "text"[] DEFAULT ARRAY['邱ｴ鄙・::"text", '隧ｦ蜷・::"text", '繧､繝吶Φ繝・::"text", '縺昴・莉・::"text"],
+    "event_type_config" "text"[] DEFAULT ARRAY['練習'::"text", '試合'::"text", 'イベント'::"text", 'その他'::"text"],
     "default_event_template_id" "uuid",
     "logo_url" "text",
     "fiscal_year_start_month" integer DEFAULT 4,
     "grade_config" "jsonb",
     "base_graduation_age" integer DEFAULT 12,
-    "fiscal_year_start_day" integer DEFAULT 1
+    "fiscal_year_start_day" integer DEFAULT 1,
+    "billing_plan" "text" DEFAULT 'free'::"text" NOT NULL,
+    "is_gas_enabled" boolean DEFAULT false NOT NULL
 );
 
 
@@ -28091,6 +28149,16 @@ ALTER TABLE ONLY "public"."announcements"
 
 
 
+ALTER TABLE ONLY "public"."attendance_tokens"
+    ADD CONSTRAINT "attendance_tokens_pkey" PRIMARY KEY ("id");
+
+
+
+ALTER TABLE ONLY "public"."attendance_tokens"
+    ADD CONSTRAINT "attendance_tokens_token_key" UNIQUE ("token");
+
+
+
 ALTER TABLE ONLY "public"."attendances"
     ADD CONSTRAINT "attendances_event_id_member_id_key" UNIQUE ("event_id", "member_id");
 
@@ -28098,6 +28166,11 @@ ALTER TABLE ONLY "public"."attendances"
 
 ALTER TABLE ONLY "public"."attendances"
     ADD CONSTRAINT "attendances_pkey" PRIMARY KEY ("id");
+
+
+
+ALTER TABLE ONLY "public"."claim_attempts"
+    ADD CONSTRAINT "claim_attempts_pkey" PRIMARY KEY ("id");
 
 
 
@@ -28186,6 +28259,11 @@ ALTER TABLE ONLY "public"."push_subscriptions"
 
 
 
+ALTER TABLE ONLY "public"."super_admins"
+    ADD CONSTRAINT "super_admins_pkey" PRIMARY KEY ("user_id");
+
+
+
 ALTER TABLE ONLY "public"."team_admins"
     ADD CONSTRAINT "team_admins_pkey" PRIMARY KEY ("team_id", "user_id");
 
@@ -28196,15 +28274,71 @@ ALTER TABLE ONLY "public"."teams"
 
 
 
+CREATE INDEX "idx_anno_templates_team" ON "public"."announcement_templates" USING "btree" ("team_id");
+
+
+
+CREATE INDEX "idx_announcement_reads_user_announcement" ON "public"."announcement_reads" USING "btree" ("user_id", "announcement_id");
+
+
+
+CREATE INDEX "idx_announcements_created_at" ON "public"."announcements" USING "btree" ("created_at");
+
+
+
+CREATE INDEX "idx_announcements_team_created" ON "public"."announcements" USING "btree" ("team_id", "created_at" DESC);
+
+
+
+CREATE INDEX "idx_announcements_team_id" ON "public"."announcements" USING "btree" ("team_id");
+
+
+
+CREATE INDEX "idx_attendance_tokens_event_email" ON "public"."attendance_tokens" USING "btree" ("event_id", "email");
+
+
+
+CREATE INDEX "idx_attendance_tokens_token" ON "public"."attendance_tokens" USING "btree" ("token");
+
+
+
 CREATE INDEX "idx_attendances_event_member" ON "public"."attendances" USING "btree" ("event_id", "member_id");
 
 
 
-CREATE INDEX "idx_events_team_id_start_at" ON "public"."events" USING "btree" ("team_id", "start_at");
+CREATE INDEX "idx_desc_templates_team" ON "public"."description_templates" USING "btree" ("team_id");
+
+
+
+CREATE INDEX "idx_event_templates_team" ON "public"."event_templates" USING "btree" ("team_id");
+
+
+
+CREATE INDEX "idx_events_scheduled_at" ON "public"."events" USING "btree" ("scheduled_at");
+
+
+
+CREATE INDEX "idx_events_start_at" ON "public"."events" USING "btree" ("start_at");
+
+
+
+CREATE INDEX "idx_events_team_id" ON "public"."events" USING "btree" ("team_id");
+
+
+
+CREATE INDEX "idx_events_team_start" ON "public"."events" USING "btree" ("team_id", "start_at");
 
 
 
 CREATE INDEX "idx_family_invitations_token" ON "public"."family_invitations" USING "btree" ("token");
+
+
+
+CREATE INDEX "idx_family_users_family_id" ON "public"."family_users" USING "btree" ("family_id");
+
+
+
+CREATE INDEX "idx_family_users_user_id" ON "public"."family_users" USING "btree" ("user_id");
 
 
 
@@ -28216,7 +28350,15 @@ CREATE INDEX "idx_groups_parent_id" ON "public"."groups" USING "btree" ("parent_
 
 
 
+CREATE INDEX "idx_groups_team" ON "public"."groups" USING "btree" ("team_id");
+
+
+
 CREATE INDEX "idx_groups_team_id" ON "public"."groups" USING "btree" ("team_id");
+
+
+
+CREATE INDEX "idx_location_templates_team" ON "public"."location_templates" USING "btree" ("team_id");
 
 
 
@@ -28228,7 +28370,27 @@ CREATE INDEX "idx_members_family_id" ON "public"."members" USING "btree" ("famil
 
 
 
+CREATE INDEX "idx_members_team_id" ON "public"."members" USING "btree" ("team_id");
+
+
+
+CREATE INDEX "idx_members_team_status" ON "public"."members" USING "btree" ("team_id", "status");
+
+
+
 CREATE INDEX "idx_profiles_calendar_token" ON "public"."profiles" USING "btree" ("calendar_token");
+
+
+
+CREATE INDEX "idx_team_admins_team_id" ON "public"."team_admins" USING "btree" ("team_id");
+
+
+
+CREATE INDEX "idx_team_admins_user_id" ON "public"."team_admins" USING "btree" ("user_id");
+
+
+
+CREATE INDEX "idx_teams_owner_id" ON "public"."teams" USING "btree" ("owner_id");
 
 
 
@@ -28252,7 +28414,17 @@ ALTER TABLE ONLY "public"."announcement_templates"
 
 
 ALTER TABLE ONLY "public"."announcements"
+    ADD CONSTRAINT "announcements_created_by_fkey" FOREIGN KEY ("created_by") REFERENCES "auth"."users"("id") ON DELETE SET NULL;
+
+
+
+ALTER TABLE ONLY "public"."announcements"
     ADD CONSTRAINT "announcements_team_id_fkey" FOREIGN KEY ("team_id") REFERENCES "public"."teams"("id") ON DELETE CASCADE;
+
+
+
+ALTER TABLE ONLY "public"."attendance_tokens"
+    ADD CONSTRAINT "attendance_tokens_event_id_fkey" FOREIGN KEY ("event_id") REFERENCES "public"."events"("id") ON DELETE CASCADE;
 
 
 
@@ -28358,6 +28530,11 @@ ALTER TABLE ONLY "public"."profiles"
 
 ALTER TABLE ONLY "public"."push_subscriptions"
     ADD CONSTRAINT "push_subscriptions_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "auth"."users"("id") ON DELETE CASCADE;
+
+
+
+ALTER TABLE ONLY "public"."super_admins"
+    ADD CONSTRAINT "super_admins_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "auth"."users"("id") ON DELETE CASCADE;
 
 
 
@@ -28507,7 +28684,7 @@ CREATE POLICY "Public events are visible to everyone" ON "public"."events" FOR S
 
 
 
-CREATE POLICY "Public profiles are viewable by everyone." ON "public"."profiles" FOR SELECT USING (true);
+CREATE POLICY "Users can insert own attempts" ON "public"."claim_attempts" FOR INSERT WITH CHECK (("auth"."uid"() = "user_id"));
 
 
 
@@ -28540,6 +28717,10 @@ CREATE POLICY "Users can view events" ON "public"."events" FOR SELECT USING ((("
 
 
 CREATE POLICY "Users can view family members" ON "public"."family_users" FOR SELECT USING (("user_id" = "auth"."uid"()));
+
+
+
+CREATE POLICY "Users can view own super admin status" ON "public"."super_admins" FOR SELECT USING (("auth"."uid"() = "user_id"));
 
 
 
@@ -28581,7 +28762,17 @@ ALTER TABLE "public"."announcement_templates" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "public"."announcements" ENABLE ROW LEVEL SECURITY;
 
 
+ALTER TABLE "public"."attendance_tokens" ENABLE ROW LEVEL SECURITY;
+
+
 ALTER TABLE "public"."attendances" ENABLE ROW LEVEL SECURITY;
+
+
+ALTER TABLE "public"."claim_attempts" ENABLE ROW LEVEL SECURITY;
+
+
+CREATE POLICY "create_teams" ON "public"."teams" FOR INSERT WITH CHECK (("auth"."role"() = 'authenticated'::"text"));
+
 
 
 ALTER TABLE "public"."description_templates" ENABLE ROW LEVEL SECURITY;
@@ -28608,6 +28799,14 @@ ALTER TABLE "public"."group_members" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "public"."groups" ENABLE ROW LEVEL SECURITY;
 
 
+CREATE POLICY "insert_attendances" ON "public"."attendances" FOR INSERT WITH CHECK (true);
+
+
+
+CREATE POLICY "insert_families" ON "public"."families" FOR INSERT WITH CHECK (("auth"."role"() = 'authenticated'::"text"));
+
+
+
 ALTER TABLE "public"."location_templates" ENABLE ROW LEVEL SECURITY;
 
 
@@ -28615,7 +28814,15 @@ CREATE POLICY "manage_admins" ON "public"."team_admins" USING (("public"."get_us
 
 
 
+CREATE POLICY "manage_anno_templates" ON "public"."announcement_templates" USING ("public"."is_team_admin"("team_id"));
+
+
+
 CREATE POLICY "manage_announcements" ON "public"."announcements" USING (("public"."get_user_role_in_team"("team_id") = ANY (ARRAY['owner'::"text", 'admin'::"text", 'manager'::"text"])));
+
+
+
+CREATE POLICY "manage_desc_templates" ON "public"."description_templates" USING ("public"."is_team_admin"("team_id"));
 
 
 
@@ -28623,7 +28830,53 @@ CREATE POLICY "manage_events" ON "public"."events" USING (("public"."get_user_ro
 
 
 
+CREATE POLICY "manage_families" ON "public"."families" USING (("owner_id" = "auth"."uid"()));
+
+
+
+CREATE POLICY "manage_family_users" ON "public"."family_users" USING (("user_id" = "auth"."uid"()));
+
+
+
+CREATE POLICY "manage_group_members" ON "public"."group_members" USING ((EXISTS ( SELECT 1
+   FROM "public"."groups"
+  WHERE (("groups"."id" = "group_members"."group_id") AND "public"."is_team_admin"("groups"."team_id")))));
+
+
+
+CREATE POLICY "manage_groups" ON "public"."groups" USING ("public"."is_team_admin"("team_id"));
+
+
+
+CREATE POLICY "manage_invitations" ON "public"."family_invitations" USING (("family_id" IN ( SELECT "public"."get_my_family_ids"() AS "get_my_family_ids")));
+
+
+
+CREATE POLICY "manage_loc_templates" ON "public"."location_templates" USING ("public"."is_team_admin"("team_id"));
+
+
+
+CREATE POLICY "manage_member_invitations" ON "public"."member_invitations" USING ("public"."is_team_admin"("team_id"));
+
+
+
 CREATE POLICY "manage_members" ON "public"."members" USING (("public"."get_user_role_in_team"("team_id") = ANY (ARRAY['owner'::"text", 'admin'::"text"])));
+
+
+
+CREATE POLICY "manage_profiles" ON "public"."profiles" USING (("auth"."uid"() = "id"));
+
+
+
+CREATE POLICY "manage_push" ON "public"."push_subscriptions" USING (("auth"."uid"() = "user_id"));
+
+
+
+CREATE POLICY "manage_reads" ON "public"."announcement_reads" USING (("user_id" = "auth"."uid"()));
+
+
+
+CREATE POLICY "manage_templates" ON "public"."event_templates" USING ("public"."is_team_admin"("team_id"));
 
 
 
@@ -28637,6 +28890,9 @@ ALTER TABLE "public"."profiles" ENABLE ROW LEVEL SECURITY;
 
 
 ALTER TABLE "public"."push_subscriptions" ENABLE ROW LEVEL SECURITY;
+
+
+ALTER TABLE "public"."super_admins" ENABLE ROW LEVEL SECURITY;
 
 
 ALTER TABLE "public"."team_admins" ENABLE ROW LEVEL SECURITY;
@@ -28654,7 +28910,11 @@ CREATE POLICY "update_attendances" ON "public"."attendances" FOR UPDATE USING ((
 
 
 
-CREATE POLICY "view_admins" ON "public"."team_admins" FOR SELECT USING (("public"."get_user_role_in_team"("team_id") = ANY (ARRAY['owner'::"text", 'admin'::"text", 'manager'::"text", 'coach'::"text", 'general'::"text"])));
+CREATE POLICY "update_teams" ON "public"."teams" FOR UPDATE USING ((("owner_id" = "auth"."uid"()) OR "public"."is_team_admin"("id")));
+
+
+
+CREATE POLICY "view_admins" ON "public"."team_admins" FOR SELECT USING (true);
 
 
 
@@ -28662,9 +28922,14 @@ CREATE POLICY "view_announcements" ON "public"."announcements" FOR SELECT USING 
 
 
 
-CREATE POLICY "view_attendances" ON "public"."attendances" FOR SELECT USING ((EXISTS ( SELECT 1
-   FROM "public"."events" "e"
-  WHERE (("e"."id" = "attendances"."event_id") AND ("public"."get_user_role_in_team"("e"."team_id") = ANY (ARRAY['owner'::"text", 'admin'::"text", 'manager'::"text", 'coach'::"text", 'general'::"text"]))))));
+CREATE POLICY "view_announcements_securely" ON "public"."announcements" FOR SELECT USING (("public"."is_team_admin"("team_id") OR (("team_id" IN ( SELECT "members"."team_id"
+   FROM "public"."members"
+  WHERE ("members"."family_id" IN ( SELECT "public"."get_my_family_ids"() AS "get_my_family_ids")))) AND (("scheduled_at" IS NULL) OR ("scheduled_at" <= "now"())))));
+
+
+
+CREATE POLICY "view_attendances" ON "public"."attendances" FOR SELECT USING (("member_id" IN ( SELECT "members"."id"
+   FROM "public"."members")));
 
 
 
@@ -28672,7 +28937,38 @@ CREATE POLICY "view_events" ON "public"."events" FOR SELECT USING (("public"."ge
 
 
 
-CREATE POLICY "view_members" ON "public"."members" FOR SELECT USING (("public"."get_user_role_in_team"("team_id") = ANY (ARRAY['owner'::"text", 'admin'::"text", 'manager'::"text", 'coach'::"text", 'general'::"text"])));
+CREATE POLICY "view_events_securely" ON "public"."events" FOR SELECT USING (("public"."is_team_admin"("team_id") OR (("team_id" IN ( SELECT "members"."team_id"
+   FROM "public"."members"
+  WHERE ("members"."family_id" IN ( SELECT "public"."get_my_family_ids"() AS "get_my_family_ids")))) AND (("scheduled_at" IS NULL) OR ("scheduled_at" <= "now"())))));
+
+
+
+CREATE POLICY "view_families" ON "public"."families" FOR SELECT USING ((("id" IN ( SELECT "family_users"."family_id"
+   FROM "public"."family_users"
+  WHERE ("family_users"."user_id" = "auth"."uid"()))) OR ("owner_id" = "auth"."uid"())));
+
+
+
+CREATE POLICY "view_family_users" ON "public"."family_users" FOR SELECT USING (("user_id" = "auth"."uid"()));
+
+
+
+CREATE POLICY "view_members" ON "public"."members" FOR SELECT USING (("public"."is_team_admin"("team_id") OR ("family_id" IN ( SELECT "public"."get_my_family_ids"() AS "get_my_family_ids"))));
+
+
+
+CREATE POLICY "view_profiles_securely" ON "public"."profiles" FOR SELECT USING ((("id" = "auth"."uid"()) OR ("id" IN ( SELECT "team_admins"."user_id"
+   FROM "public"."team_admins"
+  WHERE ("team_admins"."team_id" IN ( SELECT "public"."get_my_team_ids"() AS "get_my_team_ids"))
+UNION
+ SELECT "fu"."user_id"
+   FROM ("public"."family_users" "fu"
+     JOIN "public"."members" "m" ON (("fu"."family_id" = "m"."family_id")))
+  WHERE ("m"."team_id" IN ( SELECT "public"."get_my_team_ids"() AS "get_my_team_ids"))))));
+
+
+
+CREATE POLICY "view_teams" ON "public"."teams" FOR SELECT USING (("id" IN ( SELECT "public"."get_my_team_ids"() AS "get_my_team_ids")));
 
 
 
@@ -28682,6 +28978,18 @@ ALTER PUBLICATION "supabase_realtime" OWNER TO "postgres";
 
 
 
+
+
+
+ALTER PUBLICATION "supabase_realtime" ADD TABLE ONLY "public"."announcements";
+
+
+
+ALTER PUBLICATION "supabase_realtime" ADD TABLE ONLY "public"."attendances";
+
+
+
+ALTER PUBLICATION "supabase_realtime" ADD TABLE ONLY "public"."events";
 
 
 
@@ -28918,9 +29226,21 @@ GRANT ALL ON TABLE "public"."announcements" TO "service_role";
 
 
 
+GRANT ALL ON TABLE "public"."attendance_tokens" TO "anon";
+GRANT ALL ON TABLE "public"."attendance_tokens" TO "authenticated";
+GRANT ALL ON TABLE "public"."attendance_tokens" TO "service_role";
+
+
+
 GRANT ALL ON TABLE "public"."attendances" TO "anon";
 GRANT ALL ON TABLE "public"."attendances" TO "authenticated";
 GRANT ALL ON TABLE "public"."attendances" TO "service_role";
+
+
+
+GRANT ALL ON TABLE "public"."claim_attempts" TO "anon";
+GRANT ALL ON TABLE "public"."claim_attempts" TO "authenticated";
+GRANT ALL ON TABLE "public"."claim_attempts" TO "service_role";
 
 
 
@@ -28999,6 +29319,12 @@ GRANT ALL ON TABLE "public"."profiles" TO "service_role";
 GRANT ALL ON TABLE "public"."push_subscriptions" TO "anon";
 GRANT ALL ON TABLE "public"."push_subscriptions" TO "authenticated";
 GRANT ALL ON TABLE "public"."push_subscriptions" TO "service_role";
+
+
+
+GRANT ALL ON TABLE "public"."super_admins" TO "anon";
+GRANT ALL ON TABLE "public"."super_admins" TO "authenticated";
+GRANT ALL ON TABLE "public"."super_admins" TO "service_role";
 
 
 
