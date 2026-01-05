@@ -17,7 +17,9 @@ export function getResizedImageUrl(url: string | null | undefined, width: number
     // ※ プロジェクト設定でImage Transformationが有効になっている必要があります
     const baseUrl = url.replace("/storage/v1/object/public/", "/storage/v1/render/image/public/");
     const separator = baseUrl.includes("?") ? "&" : "?";
-    return `${baseUrl}${separator}width=${width}&quality=${quality}&resize=cover`;
+
+    // ★修正: heightパラメータにもwidthと同じ値を指定し、正方形にクロップされるようにする
+    return `${baseUrl}${separator}width=${width}&height=${width}&quality=${quality}&resize=cover`;
   }
 
   return url;
