@@ -1,6 +1,6 @@
 import { createClient } from "@/utils/supabase/server";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
+import { OptimizedAvatar } from "@/components/optimized-avatar"; // 追加
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Users as UsersIcon, UserPlus } from "lucide-react";
@@ -21,7 +21,6 @@ type Props = {
 export async function TeamMemberList({ teamId, teamCategory, gradeConfig, fMonth, fDay, userRole }: Props) {
     const supabase = await createClient();
 
-    // 必要なカラムのみ取得 (role を追加)
     const [membersRes, groupsRes] = await Promise.all([
         supabase
             .from("members")
@@ -40,7 +39,6 @@ export async function TeamMemberList({ teamId, teamCategory, gradeConfig, fMonth
     const memberList = membersRes.data || [];
     const groups = groupsRes.data || [];
 
-    // トリガーボタンのコンポーネント定義
     const TriggerButton = (
         <Button size="sm" className="rounded-xl font-bold bg-primary hover:bg-primary/90 shadow-soft">
             <UserPlus className="mr-2 h-4 w-4" /> メンバー追加
@@ -72,10 +70,12 @@ export async function TeamMemberList({ teamId, teamCategory, gradeConfig, fMonth
                         {memberList.map((member) => (
                             <li key={member.id} className="p-4 flex justify-between items-center hover:bg-slate-50 transition-colors">
                                 <div className="flex items-center gap-3">
-                                    <Avatar className="h-10 w-10 border shadow-sm">
-                                        <AvatarImage src={member.avatar_url || ""} />
-                                        <AvatarFallback className="text-xs bg-primary/5 text-primary font-bold">{member.name[0]}</AvatarFallback>
-                                    </Avatar>
+                                    {/* 修正: OptimizedAvatarを使用 */}
+                                    <OptimizedAvatar
+                                        src={member.avatar_url}
+                                        fallback={member.name[0]}
+                                        className="h-10 w-10 border shadow-sm"
+                                    />
                                     <div className="min-w-0">
                                         <div className="font-bold text-sm text-slate-800 truncate">{member.name}</div>
                                         <div className="text-[10px] text-slate-400 font-medium">

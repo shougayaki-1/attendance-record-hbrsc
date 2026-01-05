@@ -8,9 +8,9 @@ import { Badge } from "@/components/ui/badge";
 import Link from "next/link";
 import { format } from "date-fns";
 import { ja } from "date-fns/locale";
-import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
+import { OptimizedAvatar } from "@/components/optimized-avatar"; // 追加
 import { ATTENDANCE_STATUS } from "@/lib/constants";
-import { MemberWithTeam, Event } from "@/types/app";
+import { MemberWithTeam } from "@/types/app";
 
 export default async function FamilyPage() {
     const supabase = await createClient();
@@ -18,7 +18,6 @@ export default async function FamilyPage() {
 
     if (!user) redirect("/login");
 
-    // 1. 家族ID取得
     const { data: familyUser } = await supabase
         .from("family_users")
         .select("family_id")
@@ -27,13 +26,11 @@ export default async function FamilyPage() {
 
     if (!familyUser) redirect("/");
 
-    // 2. メンバー取得
     const { data: rawMembers } = await supabase
         .from("members")
         .select("id, name, team_id, avatar_url, teams(name, category), graduation_year, birth_month")
         .eq("family_id", familyUser.family_id);
 
-    // 型安全なマッピング
     const members: MemberWithTeam[] = (rawMembers || []).map((m: any) => {
         const teamData = Array.isArray(m.teams) ? m.teams[0] : m.teams;
         return {
@@ -54,7 +51,6 @@ export default async function FamilyPage() {
         );
     }
 
-    // 3. イベントと出欠状況を取得
     const memberIds = members.map(m => m.id);
     const teamIds = Array.from(new Set(members.map(m => m.team_id)));
 
@@ -93,10 +89,12 @@ export default async function FamilyPage() {
                         <Card key={member.id} className="overflow-hidden border-0 shadow-soft rounded-2xl">
                             <CardHeader className="bg-slate-50/50 py-4 border-b flex flex-row justify-between items-center px-5">
                                 <div className="flex items-center gap-3">
-                                    <Avatar className="h-10 w-10 border shadow-sm">
-                                        <AvatarImage src={member.avatar_url || ""} />
-                                        <AvatarFallback className="bg-white text-slate-500 font-bold">{member.name[0]}</AvatarFallback>
-                                    </Avatar>
+                                    {/* 修正: OptimizedAvatarを使用 */}
+                                    <OptimizedAvatar
+                                        src={member.avatar_url}
+                                        fallback={member.name[0]}
+                                        className="h-10 w-10 border shadow-sm"
+                                    />
                                     <div>
                                         <div className="font-bold text-lg text-slate-800 leading-none mb-1">{member.name}</div>
                                         <Badge variant="outline" className="bg-white text-xs font-normal text-slate-500 border-slate-200">

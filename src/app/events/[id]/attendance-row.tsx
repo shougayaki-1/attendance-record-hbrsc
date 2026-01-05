@@ -1,6 +1,6 @@
 "use client";
 
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { OptimizedAvatar } from "@/components/optimized-avatar"; // 追加
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -54,12 +54,12 @@ export function AttendanceRow({
         <TableRow className="hover:bg-slate-50/50">
             <TableCell className="pl-4 align-top py-4">
                 <div className="flex items-center gap-3">
-                    <Avatar className="h-9 w-9 border border-slate-100 shrink-0">
-                        <AvatarImage src={member.avatar_url || ""} />
-                        <AvatarFallback className="bg-slate-100 text-slate-500 font-bold text-xs">
-                            {member.name[0]}
-                        </AvatarFallback>
-                    </Avatar>
+                    {/* 修正: OptimizedAvatarを使用 */}
+                    <OptimizedAvatar
+                        src={member.avatar_url}
+                        fallback={member.name[0]}
+                        className="h-9 w-9 border border-slate-100 shrink-0"
+                    />
                     <div className="flex flex-col">
                         <span className="font-bold text-sm text-slate-700">{member.name}</span>
                         <span className="text-[10px] text-slate-400 font-bold">

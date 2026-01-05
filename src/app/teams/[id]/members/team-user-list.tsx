@@ -2,15 +2,16 @@
 
 import { TeamUser } from "./types";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { OptimizedAvatar } from "@/components/optimized-avatar"; // 追加
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Settings, Copy } from "lucide-react"; // Copy追加
+import { Settings, Copy } from "lucide-react";
 import { getRoleLabel } from "@/lib/permissions";
 import { ROLES } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { MemberDetailModal } from "@/components/member-detail-modal";
 import { useParams } from "next/navigation";
-import { toast } from "sonner"; // 追加
+import { toast } from "sonner";
 
 type Props = {
     users: TeamUser[];
@@ -34,7 +35,6 @@ export function TeamUserList({ users, currentUserId, onEditRole }: Props) {
             {users.map((u) => {
                 const isMe = u.id === currentUserId;
                 const isOwner = u.role === ROLES.OWNER;
-                // pending状態なら編集させない（連携後に編集）
                 const canEdit = !isMe && !isOwner && !u.is_pending;
 
                 return (
@@ -46,11 +46,14 @@ export function TeamUserList({ users, currentUserId, onEditRole }: Props) {
                                 </Avatar>
                             ) : (
                                 <MemberDetailModal teamId={teamId} targetId={u.id} type="user">
-                                    <Avatar className="h-10 w-10 border shadow-sm cursor-pointer hover:opacity-80">
-                                        <AvatarFallback className="bg-slate-100 text-slate-600 font-bold">
-                                            {u.name[0]}
-                                        </AvatarFallback>
-                                    </Avatar>
+                                    <div className="cursor-pointer hover:opacity-80">
+                                        {/* 修正: OptimizedAvatarを使用 */}
+                                        <OptimizedAvatar
+                                            src={null} // TeamUser型にはavatar_urlがないためnull
+                                            fallback={u.name[0]}
+                                            className="h-10 w-10 border shadow-sm"
+                                        />
+                                    </div>
                                 </MemberDetailModal>
                             )}
 
@@ -77,7 +80,6 @@ export function TeamUserList({ users, currentUserId, onEditRole }: Props) {
                             </div>
                         </div>
 
-                        {/* ... (Role Badge & Edit Button) */}
                         <div className="flex items-center gap-2 self-end sm:self-auto">
                             <Badge
                                 variant="outline"

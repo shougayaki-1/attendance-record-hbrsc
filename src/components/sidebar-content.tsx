@@ -6,7 +6,8 @@ import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
+// import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar"; // 削除
+import { OptimizedAvatar } from "@/components/optimized-avatar"; // 追加
 import {
     LayoutDashboard, Calendar, Bell, Settings,
     LogOut, PlusCircle, Shield, User, ChevronDown, ChevronRight
@@ -61,7 +62,6 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
 
     const isActive = (path: string) => pathname === path || pathname.startsWith(path + "/");
 
-    // 管理可能なチームを抽出
     const manageableTeams = globalData.teams.filter((t) => {
         const role = globalData.userRolesMap[t.id];
         return role === 'owner' || role === 'admin' || role === 'manager';
@@ -85,7 +85,6 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
 
                     {canCreate && (
                         <div className="space-y-3 pb-2">
-                            {/* ★修正: テンプレート等の不要なpropsを削除 */}
                             <GlobalCreateEventDialog teams={manageableTeams} />
                             <GlobalCreateInfoDialog teams={manageableTeams} />
                         </div>
@@ -144,12 +143,13 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                                                 onClick={onNavClick}
                                             >
                                                 <Link href={`/teams/${team.id}/dashboard`} title={team.name}>
-                                                    <Avatar className="h-8 w-8 border border-white shadow-sm">
-                                                        <AvatarImage src={team.logo_url || ""} className="object-cover" />
-                                                        <AvatarFallback className={cn("text-[10px] font-bold", isTeamActive ? "bg-primary text-white" : "bg-slate-100 text-slate-500")}>
-                                                            {team.name.slice(0, 1)}
-                                                        </AvatarFallback>
-                                                    </Avatar>
+                                                    {/* 修正: OptimizedAvatarを使用 */}
+                                                    <OptimizedAvatar
+                                                        src={team.logo_url}
+                                                        fallback={team.name.slice(0, 1)}
+                                                        className={cn("h-8 w-8 border border-white shadow-sm", isTeamActive && "ring-2 ring-primary/20")}
+                                                        size={64}
+                                                    />
                                                     <div className="flex-1 overflow-hidden text-left">
                                                         <div className={cn("truncate font-bold text-sm", isTeamActive ? "text-primary" : "text-text-main")}>
                                                             {team.name}
@@ -186,12 +186,13 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
 
             <div className="flex-none p-6 border-t bg-slate-50/50 z-10">
                 <div className="flex items-center gap-3 mb-3 px-2">
-                    <Avatar className="h-8 w-8 border border-white shadow-md">
-                        <AvatarImage src={globalData.userAvatarUrl || ""} className="object-cover" />
-                        <AvatarFallback className="bg-primary text-white text-xs font-bold">
-                            {email[0]?.toUpperCase()}
-                        </AvatarFallback>
-                    </Avatar>
+                    {/* 修正: OptimizedAvatarを使用 */}
+                    <OptimizedAvatar
+                        src={globalData.userAvatarUrl}
+                        fallback={email[0]?.toUpperCase()}
+                        className="h-8 w-8 border border-white shadow-md"
+                        size={64}
+                    />
 
                     <div className="flex-1 overflow-hidden">
                         <p className="truncate text-xs font-bold text-text-main">

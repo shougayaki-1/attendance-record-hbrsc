@@ -1,19 +1,18 @@
 "use client";
 
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { OptimizedAvatar } from "@/components/optimized-avatar"; // 追加
 import { Badge } from "@/components/ui/badge";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { MessageSquare } from "lucide-react";
 import { getGradeLabel, GradeConfig } from "@/lib/grade-logic";
 import { ATTENDANCE_STATUS, TEAM_CATEGORY } from "@/lib/constants";
 
-// パブリック用のメンバー型定義
 export type PublicMember = {
     name: string;
     avatar_url: string | null;
     graduation_year: number | null;
     teams: { category: string } | null;
-    role: string | null; // roleを追加
+    role: string | null;
 };
 
 type Props = {
@@ -52,12 +51,12 @@ export function PublicAttendanceRow({
         <TableRow className="hover:bg-slate-50/50 border-b border-slate-100">
             <TableCell className="pl-4 w-[200px] align-top py-4">
                 <div className="flex items-center gap-3">
-                    <Avatar className="h-9 w-9 border border-slate-100 shrink-0">
-                        <AvatarImage src={member.avatar_url || ""} />
-                        <AvatarFallback className="bg-slate-100 text-slate-500 font-bold text-xs">
-                            {member.name[0]}
-                        </AvatarFallback>
-                    </Avatar>
+                    {/* 修正: OptimizedAvatarを使用 */}
+                    <OptimizedAvatar
+                        src={member.avatar_url}
+                        fallback={member.name[0]}
+                        className="h-9 w-9 border border-slate-100 shrink-0"
+                    />
                     <div className="flex flex-col">
                         <span className="font-bold text-sm text-slate-700">{member.name}</span>
                         <span className="text-[10px] text-slate-400 font-bold">

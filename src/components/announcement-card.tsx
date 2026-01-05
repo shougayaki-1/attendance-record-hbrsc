@@ -6,7 +6,8 @@ import { ja } from "date-fns/locale";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { CheckCircle2, AlertCircle, ChevronRight, Bell, CalendarClock } from "lucide-react";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+// import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"; // 削除
+import { OptimizedAvatar } from "@/components/optimized-avatar"; // 追加
 import { AnnouncementWithTeam } from "@/types/app";
 import { useState } from "react";
 import { markAsRead } from "@/actions/announcement-actions";
@@ -19,10 +20,7 @@ type Props = {
 
 export function AnnouncementCard({ announcement: info, currentUserId }: Props) {
     const router = useRouter();
-    // 初期状態: サーバーからのデータで既読かどうか判定
     const initialIsRead = info.announcement_reads?.some((r) => r.user_id === currentUserId);
-
-    // ローカルStateで即時反映を実現
     const [isRead, setIsRead] = useState(initialIsRead);
 
     const isImportant = info.importance === "high";
@@ -30,22 +28,13 @@ export function AnnouncementCard({ announcement: info, currentUserId }: Props) {
     const scheduledDate = info.scheduled_at ? new Date(info.scheduled_at) : new Date(info.created_at || now);
     const isScheduled = scheduledDate > now;
 
-    // クリック時のハンドラ
     const handleClick = () => {
-        // 未読かつ予約投稿でない場合のみ既読処理を行う
         if (!isRead && !isScheduled) {
-            // 1. 即座に既読にする (Optimistic UI)
             setIsRead(true);
-
-            // 2. バックグラウンドで既読APIを叩く
-            // await せずに非同期で実行させることで遷移をブロックしない
             markAsRead(info.id).then(() => {
-                // 3. 完了したらルーターをリフレッシュして、全体の未読バッジ等も更新
-                // ただし、詳細ページへ遷移した後なので、戻ってきた時のためにリフレッシュ
                 router.refresh();
             });
         }
-        // ここで return しないことで、Linkのデフォルト遷移が行われる
     };
 
     const borderClass = isScheduled
@@ -60,8 +49,8 @@ export function AnnouncementCard({ announcement: info, currentUserId }: Props) {
         <Link
             href={`/information/${info.id}`}
             className="block group w-full"
-            onClick={handleClick} // クリックイベントを追加
-            prefetch={true} // プリフェッチを有効にして遷移を高速化
+            onClick={handleClick}
+            prefetch={true}
         >
             <Card className={`border-0 shadow-soft rounded-xl transition-all hover:shadow-md active:scale-[0.99] overflow-hidden ${borderClass} w-full`}>
                 <CardContent className="p-4 flex gap-4 items-start w-full">
@@ -78,10 +67,13 @@ export function AnnouncementCard({ announcement: info, currentUserId }: Props) {
                     <div className="space-y-1 flex-1 min-w-0">
                         <div className="flex flex-wrap items-center gap-2 mb-1">
                             <div className="flex items-center gap-1.5 px-2 py-0.5 bg-slate-50 rounded-full border border-slate-100 max-w-[120px]">
-                                <Avatar className="w-4 h-4 flex-shrink-0">
-                                    <AvatarImage src={info.teams?.logo_url || undefined} />
-                                    <AvatarFallback className="text-[8px]">{info.teams?.name?.[0]}</AvatarFallback>
-                                </Avatar>
+                                {/* 修正: OptimizedAvatarを使用 (サイズは小さめ) */}
+                                <OptimizedAvatar
+                                    src={info.teams?.logo_url}
+                                    fallback={info.teams?.name?.[0] || "T"}
+                                    className="w-4 h-4 flex-shrink-0"
+                                    size={32}
+                                />
                                 <span className="text-[10px] font-bold text-slate-600 truncate">
                                     {info.teams?.name}
                                 </span>
