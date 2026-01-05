@@ -1,6 +1,6 @@
 "use client";
 
-import { OptimizedAvatar } from "@/components/optimized-avatar"; // 追加
+import { OptimizedAvatar } from "@/components/optimized-avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -10,8 +10,7 @@ import { CoachCheckButton } from "./coach-check-button";
 import { getGradeLabel } from "@/lib/grade-logic";
 import { ATTENDANCE_STATUS, ROLES, TEAM_CATEGORY } from "@/lib/constants";
 import { Role, hasRole } from "@/lib/permissions";
-import { MemberForList } from "./attendance-list";
-import { Attendance } from "@/types/app";
+import { Attendance, MemberForList } from "@/types/app"; // ★修正: typesからインポート
 
 type Props = {
     member: MemberForList;
@@ -54,7 +53,6 @@ export function AttendanceRow({
         <TableRow className="hover:bg-slate-50/50">
             <TableCell className="pl-4 align-top py-4">
                 <div className="flex items-center gap-3">
-                    {/* 修正: OptimizedAvatarを使用 */}
                     <OptimizedAvatar
                         src={member.avatar_url}
                         fallback={member.name[0]}

@@ -48,7 +48,13 @@ export type UnifiedMember = Member & {
     is_owner?: boolean;
     email?: string | null;
     pin?: string | null;
-    invite_token?: string | null; // ★追加: 招待リンク用トークン
+    invite_token?: string | null;
+};
+
+// ★追加: 出欠リスト表示用のメンバー型
+export type MemberForList = Member & {
+    teams: { category: string } | null;
+    groups: { id: string; name: string }[];
 };
 
 export type GlobalData = {

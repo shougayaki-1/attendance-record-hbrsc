@@ -1,123 +1,193 @@
 "use client";
 
-import { OptimizedAvatar } from "@/components/optimized-avatar"; // 追加
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { TableCell, TableRow } from "@/components/ui/table";
-import { MoreVertical, MessageSquare } from "lucide-react";
-import { CoachCheckButton } from "./coach-check-button";
-import { getGradeLabel } from "@/lib/grade-logic";
-import { ATTENDANCE_STATUS, ROLES, TEAM_CATEGORY } from "@/lib/constants";
+import { useState, useOptimistic, startTransition } from "react";
+import { updateAttendance } from "@/actions/family-actions";
+import { Table, TableBody, TableHead, TableHeader, TableRow, TableCell } from "@/components/ui/table";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ATTENDANCE_STATUS, ROLES } from "@/lib/constants";
 import { Role, hasRole } from "@/lib/permissions";
-import { MemberForList } from "./attendance-list";
-import { Attendance } from "@/types/app";
+import { toast } from "sonner";
+import { AttendanceSummary } from "./attendance-summary";
+import { AttendanceRow } from "./attendance-row";
+import { AttendanceStats } from "./attendance-stats";
+import { Attendance, MemberForList } from "@/types/app"; // ★修正: typesからインポート
+import { Database } from "@/types/supabase";
+import { GradeConfig } from "@/lib/grade-logic";
+import { List, PieChart } from "lucide-react";
+
+// 型定義は types/app.ts に移動したため削除
+
+// ステータス型
+type AttendanceStatus = Database['public']['Enums']['attendance_status'];
 
 type Props = {
-    member: MemberForList;
-    attendance?: Attendance;
+    eventId: string;
+    members: MemberForList[];
+    attendances: Attendance[];
     userRole: Role;
     fMonth: number;
     fDay: number;
-    onUpdateStatus: (memberId: string, newStatus: string) => void;
+    gradeConfig: GradeConfig[];
+    teamCategory: string;
 };
 
-export function AttendanceRow({
-    member,
-    attendance,
-    userRole,
-    fMonth,
-    fDay,
-    onUpdateStatus
-}: Props) {
+export function AttendanceList({ eventId, members, attendances: initialAttendances, userRole, fMonth, fDay, gradeConfig, teamCategory }: Props) {
+    const [filterStatus, setFilterStatus] = useState("all");
+    const [sortOrder, setSortOrder] = useState<"name" | "grade">("grade");
+    const [activeTab, setActiveTab] = useState("list");
+
+    const [optimisticAttendances, setOptimisticAttendances] = useOptimistic(
+        initialAttendances,
+        (state, { memberId, newStatus }: { memberId: string; newStatus: AttendanceStatus }) => {
+            const exists = state.find(a => a.member_id === memberId);
+            if (exists) {
+                return state.map(a => a.member_id === memberId ? { ...a, status: newStatus } : a);
+            } else {
+                return [...state, {
+                    id: `temp-${memberId}`,
+                    member_id: memberId,
+                    status: newStatus,
+                    is_verified: false,
+                    event_id: eventId,
+                    created_at: new Date().toISOString(),
+                    updated_at: new Date().toISOString(),
+                    note: null
+                }];
+            }
+        }
+    );
+
     const canVerify = hasRole(userRole, ROLES.COACH);
     const canEdit = hasRole(userRole, ROLES.MANAGER);
 
-    const status = attendance?.status || ATTENDANCE_STATUS.UNDECIDED;
+    const handleUpdateStatus = async (memberId: string, newStatus: string) => {
+        if (!Object.values(ATTENDANCE_STATUS).includes(newStatus as any)) return;
+        const status = newStatus as AttendanceStatus;
 
-    const renderBadge = () => {
-        switch (status) {
-            case ATTENDANCE_STATUS.PRESENT:
-                return <Badge className="bg-green-100 text-green-700 border-green-200 hover:bg-green-100">出席</Badge>;
-            case ATTENDANCE_STATUS.ABSENT:
-                return <Badge variant="destructive">欠席</Badge>;
-            case ATTENDANCE_STATUS.LATE:
-                return <Badge variant="secondary" className="bg-yellow-100 text-yellow-800 border-yellow-200">遅刻</Badge>;
-            case ATTENDANCE_STATUS.EARLY_LEAVE:
-                return <Badge variant="secondary" className="bg-orange-100 text-orange-800 border-orange-200">早退</Badge>;
-            default:
-                return <Badge variant="outline" className="text-slate-400 border-slate-200">未回答</Badge>;
+        startTransition(() => {
+            setOptimisticAttendances({ memberId, newStatus: status });
+        });
+
+        try {
+            await updateAttendance(eventId, memberId, status);
+            toast.success("更新しました");
+        } catch (error) {
+            toast.error("更新に失敗しました");
         }
     };
 
+    const processedMembers = members
+        .filter(m => {
+            const att = optimisticAttendances.find(a => a.member_id === m.id);
+            const status = att?.status || ATTENDANCE_STATUS.UNDECIDED;
+            if (filterStatus === "all") return true;
+            return status === filterStatus;
+        })
+        .sort((a, b) => {
+            if (sortOrder === "name") return a.name.localeCompare(b.name);
+            const gradeA = a.graduation_year || 9999;
+            const gradeB = b.graduation_year || 9999;
+            return gradeA - gradeB;
+        });
+
     return (
-        <TableRow className="hover:bg-slate-50/50">
-            <TableCell className="pl-4 align-top py-4">
-                <div className="flex items-center gap-3">
-                    {/* 修正: OptimizedAvatarを使用 */}
-                    <OptimizedAvatar
-                        src={member.avatar_url}
-                        fallback={member.name[0]}
-                        className="h-9 w-9 border border-slate-100 shrink-0"
-                    />
-                    <div className="flex flex-col">
-                        <span className="font-bold text-sm text-slate-700">{member.name}</span>
-                        <span className="text-[10px] text-slate-400 font-bold">
-                            {member.teams?.category === TEAM_CATEGORY.SCHOOL
-                                ? (member.role && member.role !== 'general' ? "スタッフ" : getGradeLabel(member.graduation_year, undefined, fMonth, fDay))
-                                : "一般"}
-                        </span>
-                    </div>
-                </div>
-            </TableCell>
-            <TableCell className="text-center align-top py-4">
-                {renderBadge()}
-            </TableCell>
-            <TableCell className="text-xs text-slate-500 hidden md:table-cell align-top py-4">
-                {attendance?.note && (
-                    <div className="bg-yellow-50 p-2 rounded-lg border border-yellow-100 text-[10px] font-medium text-yellow-800 flex items-start gap-1">
-                        <MessageSquare size={12} className="flex-shrink-0 mt-0.5" />
-                        <span className="whitespace-pre-wrap break-all leading-relaxed">{attendance.note}</span>
+        <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+            <div className="flex flex-col sm:flex-row justify-between items-end sm:items-center gap-4 mb-4">
+                <TabsList className="bg-slate-100 rounded-xl h-10 p-1">
+                    <TabsTrigger value="list" className="rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-sm px-4 text-xs font-bold gap-2">
+                        <List className="h-4 w-4" /> 名簿リスト
+                    </TabsTrigger>
+                    <TabsTrigger value="stats" className="rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-sm px-4 text-xs font-bold gap-2">
+                        <PieChart className="h-4 w-4" /> 集計レポート
+                    </TabsTrigger>
+                </TabsList>
+
+                {activeTab === "list" && (
+                    <div className="flex gap-2 w-full sm:w-auto">
+                        <Select value={filterStatus} onValueChange={setFilterStatus}>
+                            <SelectTrigger className="h-9 w-full sm:w-28 bg-white rounded-xl text-xs shadow-sm">
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="all">全員</SelectItem>
+                                <SelectItem value={ATTENDANCE_STATUS.PRESENT}>出席</SelectItem>
+                                <SelectItem value={ATTENDANCE_STATUS.ABSENT}>欠席</SelectItem>
+                                <SelectItem value={ATTENDANCE_STATUS.LATE}>遅刻</SelectItem>
+                                <SelectItem value={ATTENDANCE_STATUS.EARLY_LEAVE}>早退</SelectItem>
+                                <SelectItem value={ATTENDANCE_STATUS.UNDECIDED}>未回答</SelectItem>
+                            </SelectContent>
+                        </Select>
+                        <Select value={sortOrder} onValueChange={(v) => setSortOrder(v as "name" | "grade")}>
+                            <SelectTrigger className="h-9 w-full sm:w-28 bg-white rounded-xl text-xs shadow-sm">
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="grade">学年順</SelectItem>
+                                <SelectItem value="name">名前順</SelectItem>
+                            </SelectContent>
+                        </Select>
                     </div>
                 )}
-            </TableCell>
-            {canVerify && (
-                <TableCell className="text-center align-top py-4">
-                    <CoachCheckButton
-                        attendanceId={attendance?.id || ""}
-                        initialVerified={attendance?.is_verified || false}
-                        disabled={!attendance || status === ATTENDANCE_STATUS.UNDECIDED}
-                    />
-                </TableCell>
-            )}
-            {canEdit && (
-                <TableCell className="pr-2 text-right align-top py-4">
-                    <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                            <Button variant="ghost" size="icon" className="h-8 w-8 rounded-full text-slate-400 hover:text-slate-600">
-                                <MoreVertical size={16} />
-                            </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                            <DropdownMenuItem onClick={() => onUpdateStatus(member.id, ATTENDANCE_STATUS.PRESENT)}>
-                                出席にする
-                            </DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => onUpdateStatus(member.id, ATTENDANCE_STATUS.ABSENT)}>
-                                欠席にする
-                            </DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => onUpdateStatus(member.id, ATTENDANCE_STATUS.LATE)}>
-                                遅刻にする
-                            </DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => onUpdateStatus(member.id, ATTENDANCE_STATUS.EARLY_LEAVE)}>
-                                早退にする
-                            </DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => onUpdateStatus(member.id, ATTENDANCE_STATUS.UNDECIDED)}>
-                                未回答に戻す
-                            </DropdownMenuItem>
-                        </DropdownMenuContent>
-                    </DropdownMenu>
-                </TableCell>
-            )}
-        </TableRow>
+            </div>
+
+            <TabsContent value="list" className="space-y-4">
+                <AttendanceSummary
+                    eventId={eventId}
+                    totalMembers={members.length}
+                    attendances={optimisticAttendances}
+                    userRole={userRole}
+                />
+
+                <div className="rounded-2xl border bg-white overflow-hidden shadow-sm overflow-x-auto">
+                    <Table style={{ minWidth: "600px" }}>
+                        <TableHeader className="bg-slate-50/50">
+                            <TableRow>
+                                <TableHead className="pl-4 font-bold text-slate-600 w-[200px]">名前</TableHead>
+                                <TableHead className="text-center font-bold text-slate-600 w-[100px]">回答</TableHead>
+                                <TableHead className="hidden md:table-cell font-bold text-slate-600 min-w-[150px]">備考</TableHead>
+                                {canVerify && <TableHead className="text-center font-bold text-slate-600 w-[80px]">確認</TableHead>}
+                                {canEdit && <TableHead className="w-10"></TableHead>}
+                            </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                            {processedMembers.length > 0 ? (
+                                processedMembers.map((m) => {
+                                    const att = optimisticAttendances.find(a => a.member_id === m.id);
+                                    return (
+                                        <AttendanceRow
+                                            key={m.id}
+                                            member={m}
+                                            attendance={att}
+                                            userRole={userRole}
+                                            fMonth={fMonth}
+                                            fDay={fDay}
+                                            onUpdateStatus={handleUpdateStatus}
+                                        />
+                                    );
+                                })
+                            ) : (
+                                <TableRow>
+                                    <TableCell colSpan={5} className="text-center py-8 text-slate-400">
+                                        該当するメンバーはいません
+                                    </TableCell>
+                                </TableRow>
+                            )}
+                        </TableBody>
+                    </Table>
+                </div>
+            </TabsContent>
+
+            <TabsContent value="stats">
+                <AttendanceStats
+                    members={members}
+                    attendances={optimisticAttendances}
+                    fMonth={fMonth}
+                    fDay={fDay}
+                    gradeConfig={gradeConfig}
+                    teamCategory={teamCategory}
+                />
+            </TabsContent>
+        </Tabs>
     );
 }

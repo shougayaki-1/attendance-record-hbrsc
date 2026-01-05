@@ -43,11 +43,9 @@
 
   body {
     @apply bg-background text-foreground antialiased;
-    /* bodyに設定すれば p, span, div などは継承されるため個別の指定は不要 */
     font-family: var(--font-inter), var(--font-noto-sans-jp), sans-serif;
   }
 
-  /* 見出し用フォント */
   h1,
   h2,
   h3,
@@ -57,7 +55,6 @@
     font-family: var(--font-poppins), sans-serif;
   }
 
-  /* フォーム要素は継承されない場合があるため明示的に継承させる */
   input,
   textarea,
   select,
@@ -75,12 +72,10 @@
     font-family: var(--font-inter), var(--font-noto-sans-jp), sans-serif;
   }
 
-  /* 柔らかい影（Material Designライク） */
   .shadow-soft {
     box-shadow: 0 4px 20px rgba(0, 0, 0, 0.05);
   }
 
-  /* スクロールバー非表示 */
   .no-scrollbar::-webkit-scrollbar {
     display: none;
   }
@@ -90,24 +85,20 @@
     scrollbar-width: none;
   }
 
-  /* アクセントカラー背景（薄い青） */
   .bg-primary-light {
     background-color: #EEF2FF;
   }
 
-  /* スマホでのタップハイライトを消す（ネイティブアプリ感） */
   * {
     -webkit-tap-highlight-color: transparent;
   }
 
-  /* iOSでの入力欄ズーム防止（フォントサイズを16px以上に強制） */
   input,
   textarea,
   select {
     font-size: 16px !important;
   }
 
-  /* Selectコンポーネントなどが背面に隠れないようにする */
   [data-radix-popper-content-wrapper] {
     z-index: 50 !important;
   }

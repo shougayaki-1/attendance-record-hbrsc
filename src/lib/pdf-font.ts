@@ -9,13 +9,15 @@ const fontBase64 = "AAEAAAATAQAABAAwQkFTRftXasAAAAK0AAAA5EdERUYAGQECAAABTAAAABxH
 
 export function addJapaneseFont(doc: jsPDF) {
     // フォントデータがない場合は何もしない（英数字のみ出力される）
-    if (fontBase64.length < 100) return;
+    // @ts-ignore: fontBase64は同じファイル内で定義されている前提
+    if (typeof fontBase64 === "undefined" || fontBase64.length < 100) return;
 
     const fontName = "NotoSansJP";
 
     try {
         // 既に登録済みかチェック
         if (!doc.existsFileInVFS("NotoSansJP-Regular.ttf")) {
+            // @ts-ignore
             doc.addFileToVFS("NotoSansJP-Regular.ttf", fontBase64);
             doc.addFont("NotoSansJP-Regular.ttf", fontName, "normal");
         }

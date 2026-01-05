@@ -1,4 +1,4 @@
-import { addJapaneseFont } from "./pdf-font";
+import type { jsPDF } from "jspdf";
 
 export type InviteData = {
     teamName: string;
@@ -8,13 +8,60 @@ export type InviteData = {
     url: string;
 };
 
+// ArrayBufferをBase64に変換するヘルパー関数
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+    let binary = '';
+    const bytes = new Uint8Array(buffer);
+    const len = bytes.byteLength;
+    for (let i = 0; i < len; i++) {
+        binary += String.fromCharCode(bytes[i]);
+    }
+    return window.btoa(binary);
+}
+
+// フォントを動的に読み込んで登録する関数
+async function loadAndRegisterFont(doc: jsPDF) {
+    const fontName = "NotoSansJP";
+    const fontFileName = "NotoSansJP-Bold.ttf";
+
+    // 既に登録済みなら何もしない
+    if (doc.existsFileInVFS(fontFileName)) {
+        return;
+    }
+
+    try {
+        // publicフォルダからフォントをフェッチ
+        const response = await fetch(`/fonts/${fontFileName}`);
+        if (!response.ok) {
+            throw new Error("Failed to load font file");
+        }
+        const buffer = await response.arrayBuffer();
+        const base64Font = arrayBufferToBase64(buffer);
+
+        // jsPDFの仮想ファイルシステム(VFS)に登録
+        doc.addFileToVFS(fontFileName, base64Font);
+        doc.addFont(fontFileName, fontName, "normal");
+        doc.setFont(fontName, "normal");
+    } catch (e) {
+        console.error("Font loading error:", e);
+        // エラー時はデフォルトフォントを使用（日本語は文字化けするが処理は止めない）
+    }
+}
+
 export async function generateInvitationPdf(invitations: InviteData[]) {
-    // ★修正: ここで動的インポート
-    const jsPDF = (await import("jspdf")).default;
-    const QRCode = (await import("qrcode")).default;
+    // ライブラリの動的インポート
+    const [
+        { default: jsPDF },
+        { default: QRCode },
+    ] = await Promise.all([
+        import("jspdf"),
+        import("qrcode"),
+    ]);
 
     const doc = new jsPDF();
-    addJapaneseFont(doc);
+
+    // ★修正: フォントファイルをここで非同期読み込み
+    await loadAndRegisterFont(doc);
 
     const pageWidth = doc.internal.pageSize.getWidth();
     const pageHeight = doc.internal.pageSize.getHeight();
@@ -68,7 +115,7 @@ export async function generateInvitationPdf(invitations: InviteData[]) {
         const linkText = "▼ または、ブラウザで開く";
         doc.text(linkText, pageWidth / 2, stepY + 100, { align: "center" });
 
-        // --- 4. 連携情報 (PIN表示に変更) ---
+        // --- 4. 連携情報 (PIN表示) ---
         const infoY = 210;
         doc.setDrawColor(34, 85, 204);
         doc.setLineWidth(0.5);
@@ -110,7 +157,10 @@ export async function generateInvitationPdf(invitations: InviteData[]) {
         doc.text(data.code, codeX, valueY, { charSpace: 3 });
 
         // 3. PINコード
-        addJapaneseFont(doc);
+        // 日本語フォントに戻す処理は loadAndRegisterFont でグローバルにセットされているため不要ですが、
+        // もし部分的にフォントを変える場合はここで doc.setFont("NotoSansJP") を呼ぶ
+        doc.setFont("NotoSansJP", "normal");
+
         const pinX = margin + 120;
         doc.setFontSize(10);
         doc.setTextColor(100, 100, 100);
@@ -120,7 +170,8 @@ export async function generateInvitationPdf(invitations: InviteData[]) {
         doc.setTextColor(0, 0, 0);
         doc.text(data.pin, pinX, valueY, { charSpace: 3 });
 
-        addJapaneseFont(doc);
+        // 元のフォントに戻す
+        doc.setFont("NotoSansJP", "normal");
 
         doc.setFontSize(9);
         doc.setTextColor(150, 150, 150);
