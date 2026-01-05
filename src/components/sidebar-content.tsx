@@ -61,9 +61,7 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
 
     const isActive = (path: string) => pathname === path || pathname.startsWith(path + "/");
 
-    // teamsはPickされているため、フル情報を持っているglobalData.teamsを使う
-    // ただしfetchers.tsで軽量化されているため、必要な情報はteamsとglobalData.teamsでほぼ同じ
-    // 権限チェックのためにglobalData.teamsとglobalData.userRolesMapを使用
+    // 管理可能なチームを抽出
     const manageableTeams = globalData.teams.filter((t) => {
         const role = globalData.userRolesMap[t.id];
         return role === 'owner' || role === 'admin' || role === 'manager';
@@ -87,7 +85,7 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
 
                     {canCreate && (
                         <div className="space-y-3 pb-2">
-                            {/* ★修正: propsを削減 */}
+                            {/* ★修正: テンプレート等の不要なpropsを削除 */}
                             <GlobalCreateEventDialog teams={manageableTeams} />
                             <GlobalCreateInfoDialog teams={manageableTeams} />
                         </div>

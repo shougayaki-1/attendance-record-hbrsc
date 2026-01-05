@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useRef } from "react";
-import Papa from "papaparse";
 import { Button } from "@/components/ui/button";
 import {
     Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription, DialogTrigger
@@ -18,8 +17,12 @@ type Props = {
     teamId: string;
 };
 
-type PreviewRow = CsvGroupAssignmentData & {
+// PreviewRow型をローカルで定義 (CsvGroupAssignmentDataを継承)
+type PreviewRow = {
     id: string;
+    memberName: string;
+    birthday: string;
+    groupName: string;
     error?: string;
 };
 
@@ -32,7 +35,9 @@ export function CsvGroupManager({ teamId }: Props) {
     const [previewData, setPreviewData] = useState<PreviewRow[]>([]);
     const [resultErrors, setResultErrors] = useState<string[]>([]);
 
-    const handleDownloadTemplate = () => {
+    const handleDownloadTemplate = async () => {
+        const Papa = (await import("papaparse")).default;
+
         const csv = Papa.unparse([
             { メンバー名: "佐藤 太郎", 生年月日: "2012/04/02", 追加先グループ名: "Aチーム" },
             { メンバー名: "佐藤 太郎", 生年月日: "2012/04/02", 追加先グループ名: "投手陣" },
@@ -47,7 +52,9 @@ export function CsvGroupManager({ teamId }: Props) {
         document.body.removeChild(link);
     };
 
-    const processFile = (file: File) => {
+    const processFile = async (file: File) => {
+        const Papa = (await import("papaparse")).default;
+
         Papa.parse(file, {
             header: true,
             skipEmptyLines: true,
@@ -109,7 +116,14 @@ export function CsvGroupManager({ teamId }: Props) {
         setResultErrors([]);
 
         try {
-            const res = await bulkAssignGroups(teamId, validData);
+            // CsvGroupAssignmentData 型に合わせる
+            const payload: CsvGroupAssignmentData[] = validData.map(d => ({
+                memberName: d.memberName,
+                birthday: d.birthday,
+                groupName: d.groupName
+            }));
+
+            const res = await bulkAssignGroups(teamId, payload);
             if (res.success) {
                 toast.success(`${res.count}件の所属を追加しました`);
                 if (res.errors && res.errors.length > 0) {

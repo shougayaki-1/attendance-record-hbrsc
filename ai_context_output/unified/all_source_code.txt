@@ -458,6 +458,47 @@ export async function updateProfile(formData: FormData): Promise<ActionResponse>
 }
 
 
+--- START OF FILE src/actions/common-actions.ts ---
+
+"use server";
+
+import { createClient } from "@/utils/supabase/server";
+
+export async function fetchTeamResources(teamIds: string[]) {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return null;
+
+    if (teamIds.length === 0) {
+        return {
+            eventTemplates: [],
+            locationTemplates: [],
+            descTemplates: [],
+            announcementTemplates: [],
+            groups: [],
+        };
+    }
+
+    // 権限チェックはRLSで行われるため、ここでは取得処理のみ行う
+    // 複数のクエリを並列実行
+    const [et, lt, dt, at, gr] = await Promise.all([
+        supabase.from("event_templates").select("*").in("team_id", teamIds).order("created_at", { ascending: false }),
+        supabase.from("location_templates").select("*").in("team_id", teamIds).order("created_at", { ascending: false }),
+        supabase.from("description_templates").select("*").in("team_id", teamIds).order("created_at", { ascending: false }),
+        supabase.from("announcement_templates").select("*").in("team_id", teamIds).order("created_at", { ascending: false }),
+        supabase.from("groups").select("*").in("team_id", teamIds).order("name"),
+    ]);
+
+    return {
+        eventTemplates: et.data || [],
+        locationTemplates: lt.data || [],
+        descTemplates: dt.data || [],
+        announcementTemplates: at.data || [],
+        groups: gr.data || [],
+    };
+}
+
+
 --- START OF FILE src/actions/debug-actions.ts ---
 
 "use server";
@@ -16949,7 +16990,6 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
 
     const { user, unreadCount, globalData, permissions } = data;
 
-    // 管理可能なチームのみを抽出（FAB用）
     const manageableTeams = globalData.teams.filter(t => {
         const role = globalData.userRolesMap[t.id];
         return role === 'owner' || role === 'admin' || role === 'manager';
@@ -16990,14 +17030,8 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
             />
 
             {permissions.isManager && (
-                <MobileCreateFab
-                    teams={manageableTeams}
-                    groups={globalData.groups}
-                    eventTemplates={globalData.eventTemplates}
-                    locationTemplates={globalData.locationTemplates}
-                    descTemplates={globalData.descTemplates}
-                    announcementTemplates={globalData.announcementTemplates}
-                />
+                // ★修正: propsを削減
+                <MobileCreateFab teams={manageableTeams} />
             )}
 
             <RealtimeTracker />
@@ -18953,27 +18987,44 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
 
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, useTransition } from "react";
 import { useParams } from "next/navigation";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { Plus, CalendarPlus } from "lucide-react";
+import { Plus, CalendarPlus, Loader2 } from "lucide-react";
 import { CreateEventForm } from "@/components/create-event-form";
 import { GlobalData } from "@/types/app";
+import { fetchTeamResources } from "@/actions/common-actions"; // 追加
 
 type Props = {
   teams: GlobalData['teams'];
-  groups: GlobalData['groups'];
-  eventTemplates: GlobalData['eventTemplates'];
-  locationTemplates: GlobalData['locationTemplates'];
-  descTemplates: GlobalData['descTemplates'];
 };
 
-export function GlobalCreateEventDialog({ teams, groups, eventTemplates, locationTemplates, descTemplates }: Props) {
+export function GlobalCreateEventDialog({ teams }: Props) {
   const [open, setOpen] = useState(false);
   const params = useParams();
   const contextTeamId = params?.id as string;
   const formKey = open ? `open-${contextTeamId || 'default'}` : "closed";
+
+  const [isPending, startTransition] = useTransition();
+  const [resources, setResources] = useState<any>({
+    groups: [], eventTemplates: [], locationTemplates: [], descTemplates: []
+  });
+  const [isLoaded, setIsLoaded] = useState(false);
+
+  // ダイアログが開かれたらデータを取得
+  useEffect(() => {
+    if (open && !isLoaded && teams.length > 0) {
+      startTransition(async () => {
+        const teamIds = teams.map(t => t.id);
+        const res = await fetchTeamResources(teamIds);
+        if (res) {
+          setResources(res);
+          setIsLoaded(true);
+        }
+      });
+    }
+  }, [open, isLoaded, teams]);
 
   if (teams.length === 0) return null;
 
@@ -18985,7 +19036,6 @@ export function GlobalCreateEventDialog({ teams, groups, eventTemplates, locatio
           イベント作成
         </Button>
       </DialogTrigger>
-      {/* スマホ対応のため幅調整クラスを追加 */}
       <DialogContent className="sm:max-w-2xl w-full max-w-[95vw] max-h-[90vh] overflow-y-auto p-0 gap-0 rounded-2xl">
         <DialogHeader className="p-6 pb-2 border-b">
           <div className="flex items-center gap-2 text-primary">
@@ -19000,15 +19050,21 @@ export function GlobalCreateEventDialog({ teams, groups, eventTemplates, locatio
         </DialogHeader>
 
         <div className="p-6">
-          <CreateEventForm
-            key={formKey}
-            teams={contextTeamId ? [...teams.filter(t => t.id === contextTeamId), ...teams.filter(t => t.id !== contextTeamId)] : teams}
-            groups={groups}
-            eventTemplates={eventTemplates}
-            locationTemplates={locationTemplates}
-            descTemplates={descTemplates}
-            onSuccess={() => setOpen(false)} // ★修正: 作成ボタン押下時にダイアログを閉じる
-          />
+          {isPending || !isLoaded ? (
+            <div className="flex justify-center py-10">
+              <Loader2 className="animate-spin text-primary h-8 w-8" />
+            </div>
+          ) : (
+            <CreateEventForm
+              key={formKey}
+              teams={contextTeamId ? [...teams.filter(t => t.id === contextTeamId), ...teams.filter(t => t.id !== contextTeamId)] : teams}
+              groups={resources.groups}
+              eventTemplates={resources.eventTemplates}
+              locationTemplates={resources.locationTemplates}
+              descTemplates={resources.descTemplates}
+              onSuccess={() => setOpen(false)}
+            />
+          )}
         </div>
       </DialogContent>
     </Dialog>
@@ -19020,25 +19076,43 @@ export function GlobalCreateEventDialog({ teams, groups, eventTemplates, locatio
 
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, useTransition } from "react";
 import { useParams } from "next/navigation";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { Bell } from "lucide-react";
+import { Bell, Loader2 } from "lucide-react";
 import { CreateInfoForm } from "@/components/create-info-form";
 import { GlobalData } from "@/types/app";
+import { fetchTeamResources } from "@/actions/common-actions"; // 追加
 
 type Props = {
     teams: GlobalData['teams'];
-    groups: GlobalData['groups'];
-    announcementTemplates?: GlobalData['announcementTemplates'];
 };
 
-export function GlobalCreateInfoDialog({ teams, groups, announcementTemplates = [] }: Props) {
+export function GlobalCreateInfoDialog({ teams }: Props) {
     const [open, setOpen] = useState(false);
     const params = useParams();
     const contextTeamId = params?.id as string;
     const formKey = open ? `info-open-${contextTeamId || 'default'}` : "closed";
+
+    const [isPending, startTransition] = useTransition();
+    const [resources, setResources] = useState<any>({
+        groups: [], announcementTemplates: []
+    });
+    const [isLoaded, setIsLoaded] = useState(false);
+
+    useEffect(() => {
+        if (open && !isLoaded && teams.length > 0) {
+            startTransition(async () => {
+                const teamIds = teams.map(t => t.id);
+                const res = await fetchTeamResources(teamIds);
+                if (res) {
+                    setResources(res);
+                    setIsLoaded(true);
+                }
+            });
+        }
+    }, [open, isLoaded, teams]);
 
     if (teams.length === 0) return null;
 
@@ -19063,14 +19137,20 @@ export function GlobalCreateInfoDialog({ teams, groups, announcementTemplates = 
                     </DialogDescription>
                 </DialogHeader>
 
-                <CreateInfoForm
-                    key={formKey}
-                    teams={teams}
-                    groups={groups}
-                    defaultTeamId={contextTeamId}
-                    announcementTemplates={announcementTemplates}
-                    onSuccess={() => setOpen(false)} // ★追加: 作成時にダイアログを閉じる
-                />
+                {isPending || !isLoaded ? (
+                    <div className="flex justify-center py-10">
+                        <Loader2 className="animate-spin text-primary h-8 w-8" />
+                    </div>
+                ) : (
+                    <CreateInfoForm
+                        key={formKey}
+                        teams={teams}
+                        groups={resources.groups}
+                        defaultTeamId={contextTeamId}
+                        announcementTemplates={resources.announcementTemplates}
+                        onSuccess={() => setOpen(false)}
+                    />
+                )}
             </DialogContent>
         </Dialog>
     );
@@ -20645,8 +20725,8 @@ export function MemberDialog({
 
 "use client";
 
-import { useState } from "react";
-import { Plus, CalendarPlus, Bell } from "lucide-react";
+import { useState, useEffect, useTransition } from "react";
+import { Plus, CalendarPlus, Bell, Loader2 } from "lucide-react";
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -20658,19 +20738,37 @@ import { Button } from "@/components/ui/button";
 import { CreateEventForm } from "@/components/create-event-form";
 import { CreateInfoForm } from "@/components/create-info-form";
 import { GlobalData } from "@/types/app";
+import { fetchTeamResources } from "@/actions/common-actions"; // 追加
 
 type Props = {
     teams: GlobalData['teams'];
-    groups: GlobalData['groups'];
-    eventTemplates: GlobalData['eventTemplates'];
-    locationTemplates: GlobalData['locationTemplates'];
-    descTemplates: GlobalData['descTemplates'];
-    announcementTemplates: GlobalData['announcementTemplates'];
 };
 
-export function MobileCreateFab({ teams, groups, eventTemplates, locationTemplates, descTemplates, announcementTemplates }: Props) {
+export function MobileCreateFab({ teams }: Props) {
     const [openEvent, setOpenEvent] = useState(false);
     const [openInfo, setOpenInfo] = useState(false);
+
+    const [isPending, startTransition] = useTransition();
+    const [resources, setResources] = useState<any>({
+        groups: [], eventTemplates: [], locationTemplates: [], descTemplates: [], announcementTemplates: []
+    });
+    const [isLoaded, setIsLoaded] = useState(false);
+
+    // いずれかのダイアログが開いたらデータを取得
+    const anyOpen = openEvent || openInfo;
+
+    useEffect(() => {
+        if (anyOpen && !isLoaded && teams.length > 0) {
+            startTransition(async () => {
+                const teamIds = teams.map(t => t.id);
+                const res = await fetchTeamResources(teamIds);
+                if (res) {
+                    setResources(res);
+                    setIsLoaded(true);
+                }
+            });
+        }
+    }, [anyOpen, isLoaded, teams]);
 
     if (!teams || teams.length === 0) return null;
 
@@ -20705,14 +20803,20 @@ export function MobileCreateFab({ teams, groups, eventTemplates, locationTemplat
                         </DialogDescription>
                     </DialogHeader>
                     <div className="p-6">
-                        <CreateEventForm
-                            teams={teams}
-                            groups={groups}
-                            eventTemplates={eventTemplates}
-                            locationTemplates={locationTemplates}
-                            descTemplates={descTemplates}
-                            onSuccess={() => setOpenEvent(false)} // ★この行が重要です
-                        />
+                        {isPending || !isLoaded ? (
+                            <div className="flex justify-center py-10">
+                                <Loader2 className="animate-spin text-primary h-8 w-8" />
+                            </div>
+                        ) : (
+                            <CreateEventForm
+                                teams={teams}
+                                groups={resources.groups}
+                                eventTemplates={resources.eventTemplates}
+                                locationTemplates={resources.locationTemplates}
+                                descTemplates={resources.descTemplates}
+                                onSuccess={() => setOpenEvent(false)}
+                            />
+                        )}
                     </div>
                 </DialogContent>
             </Dialog>
@@ -20725,12 +20829,18 @@ export function MobileCreateFab({ teams, groups, eventTemplates, locationTemplat
                             チームメンバーへのお知らせを作成・配信します。
                         </DialogDescription>
                     </DialogHeader>
-                    <CreateInfoForm
-                        teams={teams}
-                        groups={groups}
-                        announcementTemplates={announcementTemplates}
-                        onSuccess={() => setOpenInfo(false)} // お知らせフォームにも適用
-                    />
+                    {isPending || !isLoaded ? (
+                        <div className="flex justify-center py-10">
+                            <Loader2 className="animate-spin text-primary h-8 w-8" />
+                        </div>
+                    ) : (
+                        <CreateInfoForm
+                            teams={teams}
+                            groups={resources.groups}
+                            announcementTemplates={resources.announcementTemplates}
+                            onSuccess={() => setOpenInfo(false)}
+                        />
+                    )}
                 </DialogContent>
             </Dialog>
         </>
@@ -21340,7 +21450,7 @@ type Props = {
     onNavClick?: () => void;
 };
 
-// NavItemコンポーネント
+// NavItemコンポーネント (変更なし)
 const NavItem = ({ href, icon: Icon, label, badgeCount, isActive, onClick }: { href: string; icon: any; label: string; badgeCount?: number; isActive: boolean; onClick?: () => void }) => {
     return (
         <Button
@@ -21374,6 +21484,9 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
 
     const isActive = (path: string) => pathname === path || pathname.startsWith(path + "/");
 
+    // teamsはPickされているため、フル情報を持っているglobalData.teamsを使う
+    // ただしfetchers.tsで軽量化されているため、必要な情報はteamsとglobalData.teamsでほぼ同じ
+    // 権限チェックのためにglobalData.teamsとglobalData.userRolesMapを使用
     const manageableTeams = globalData.teams.filter((t) => {
         const role = globalData.userRolesMap[t.id];
         return role === 'owner' || role === 'admin' || role === 'manager';
@@ -21383,7 +21496,6 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
 
     return (
         <div className="flex h-full flex-col bg-white overflow-hidden">
-            {/* 1. Header: 固定 */}
             <div className="flex-none h-16 flex items-center px-8 border-b bg-white z-10">
                 <Link href="/" className="font-display font-bold text-xl tracking-tight text-primary flex items-center gap-2" onClick={onNavClick}>
                     <div className="w-8 h-8 bg-primary rounded-lg flex items-center justify-center text-white">
@@ -21393,29 +21505,17 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                 </Link>
             </div>
 
-            {/* 2. Content: スクロール可能エリア (ここが伸縮する) */}
             <div className="flex-1 overflow-y-auto">
                 <div className="px-6 py-6 space-y-6">
 
-                    {/* 作成ボタンエリア */}
                     {canCreate && (
                         <div className="space-y-3 pb-2">
-                            <GlobalCreateEventDialog
-                                teams={manageableTeams}
-                                groups={globalData.groups}
-                                eventTemplates={globalData.eventTemplates}
-                                locationTemplates={globalData.locationTemplates}
-                                descTemplates={globalData.descTemplates}
-                            />
-                            <GlobalCreateInfoDialog
-                                teams={manageableTeams}
-                                groups={globalData.groups}
-                                announcementTemplates={globalData.announcementTemplates}
-                            />
+                            {/* ★修正: propsを削減 */}
+                            <GlobalCreateEventDialog teams={manageableTeams} />
+                            <GlobalCreateInfoDialog teams={manageableTeams} />
                         </div>
                     )}
 
-                    {/* メニューセクション (折りたたみ可能) */}
                     <div>
                         <button
                             onClick={() => setIsMenuOpen(!isMenuOpen)}
@@ -21443,7 +21543,6 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                         )}
                     </div>
 
-                    {/* 参加チームセクション (折りたたみ可能) */}
                     <div>
                         <button
                             onClick={() => setIsTeamsOpen(!isTeamsOpen)}
@@ -21506,12 +21605,10 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                         )}
                     </div>
 
-                    {/* 下部余白確保 (フッターに隠れないように) */}
                     <div className="h-6" />
                 </div>
             </div>
 
-            {/* 3. Footer: 固定 */}
             <div className="flex-none p-6 border-t bg-slate-50/50 z-10">
                 <div className="flex items-center gap-3 mb-3 px-2">
                     <Avatar className="h-8 w-8 border border-white shadow-md">
@@ -24553,7 +24650,6 @@ import { ROLES } from "@/lib/constants";
 import { Role } from "@/lib/permissions";
 import { GlobalData, UserPermissions } from "@/types/app";
 import { unstable_cache } from "next/cache";
-// ★追加: Cookieを使わないクライアント作成用
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { Database } from "@/types/supabase";
 
@@ -24567,7 +24663,6 @@ export type UserContext = {
     userProfile: any;
 };
 
-// ユーザー認証は動的なので cache (Request Memoization) のみ
 export const getUserContext = cache(async (): Promise<UserContext | null> => {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -24626,10 +24721,7 @@ export const getUserContext = cache(async (): Promise<UserContext | null> => {
     };
 });
 
-// ★キャッシュされるデータ取得関数 (DBアクセス部分)
-// Cookie依存の createClient ではなく、Service Role Key を使った Admin Client を使用する
 const fetchLayoutDataInternal = async (userId: string, allTeamIds: string[], manageableTeamIds: string[]) => {
-    // ★修正: Admin Clientの作成
     const supabase = createSupabaseClient<Database>(
         process.env.NEXT_PUBLIC_SUPABASE_URL!,
         process.env.SUPABASE_SERVICE_ROLE_KEY!,
@@ -24641,30 +24733,32 @@ const fetchLayoutDataInternal = async (userId: string, allTeamIds: string[], man
         }
     );
 
-    const [teamsRes, announcementsRes, etRes, ltRes, dtRes, atRes, groupsRes] = await Promise.all([
+    // ★修正: テンプレートやグループの取得を削除し、軽量化
+    const [teamsRes, announcementsRes] = await Promise.all([
         allTeamIds.length > 0
-            ? supabase.from("teams").select("id, name, logo_url, category, event_type_config, grade_config, fiscal_year_start_month, fiscal_year_start_day").in("id", allTeamIds).order("name")
+            ? supabase.from("teams")
+                .select("id, name, logo_url, category, event_type_config, grade_config, fiscal_year_start_month, fiscal_year_start_day")
+                .in("id", allTeamIds)
+                .order("name")
             : Promise.resolve({ data: [] }),
 
         allTeamIds.length > 0
-            ? supabase.from("announcements").select("id").in("team_id", allTeamIds).gte("created_at", new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString())
+            ? supabase.from("announcements")
+                .select("id")
+                .in("team_id", allTeamIds)
+                .gte("created_at", new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString())
             : Promise.resolve({ data: [] }),
-
-        manageableTeamIds.length > 0 ? supabase.from("event_templates").select("*").in("team_id", manageableTeamIds) : Promise.resolve({ data: [] }),
-        manageableTeamIds.length > 0 ? supabase.from("location_templates").select("*").in("team_id", manageableTeamIds) : Promise.resolve({ data: [] }),
-        manageableTeamIds.length > 0 ? supabase.from("description_templates").select("*").in("team_id", manageableTeamIds) : Promise.resolve({ data: [] }),
-        manageableTeamIds.length > 0 ? supabase.from("announcement_templates").select("*").in("team_id", manageableTeamIds) : Promise.resolve({ data: [] }),
-        manageableTeamIds.length > 0 ? supabase.from("groups").select("*").in("team_id", manageableTeamIds).order("name") : Promise.resolve({ data: [] }),
     ]);
 
     return {
         teams: teamsRes.data || [],
         announcements: announcementsRes.data || [],
-        eventTemplates: etRes.data || [],
-        locationTemplates: ltRes.data || [],
-        descTemplates: dtRes.data || [],
-        announcementTemplates: atRes.data || [],
-        groups: groupsRes.data || [],
+        // 以下はクライアント側で必要になったタイミングで取得するため空配列を返す
+        eventTemplates: [],
+        locationTemplates: [],
+        descTemplates: [],
+        announcementTemplates: [],
+        groups: [],
     };
 };
 
@@ -24673,20 +24767,19 @@ export const getLayoutData = cache(async () => {
     if (!ctx) return null;
 
     const { user, allTeamIds, manageableTeamIds, roleMap, familyUser, userProfile } = ctx;
-    const supabase = await createClient(); // ここはキャッシュ外なので通常クライアントでOK
+    const supabase = await createClient();
 
     const getCachedData = unstable_cache(
         async () => fetchLayoutDataInternal(user.id, allTeamIds, Array.from(manageableTeamIds)),
-        [`layout-data-${user.id}`], // キャッシュキー
+        [`layout-data-${user.id}`],
         {
-            revalidate: 60, // 60秒間はキャッシュを維持
+            revalidate: 60,
             tags: [`layout-${user.id}`]
         }
     );
 
     const data = await getCachedData();
 
-    // 未読カウント計算 (ここは動的なのでキャッシュしない)
     let unreadCount = 0;
     const recentAnnouncements = data.announcements;
 

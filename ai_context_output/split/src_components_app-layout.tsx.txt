@@ -12,7 +12,6 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
 
     const { user, unreadCount, globalData, permissions } = data;
 
-    // 管理可能なチームのみを抽出（FAB用）
     const manageableTeams = globalData.teams.filter(t => {
         const role = globalData.userRolesMap[t.id];
         return role === 'owner' || role === 'admin' || role === 'manager';
@@ -53,14 +52,8 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
             />
 
             {permissions.isManager && (
-                <MobileCreateFab
-                    teams={manageableTeams}
-                    groups={globalData.groups}
-                    eventTemplates={globalData.eventTemplates}
-                    locationTemplates={globalData.locationTemplates}
-                    descTemplates={globalData.descTemplates}
-                    announcementTemplates={globalData.announcementTemplates}
-                />
+                // ★修正: propsを削減
+                <MobileCreateFab teams={manageableTeams} />
             )}
 
             <RealtimeTracker />

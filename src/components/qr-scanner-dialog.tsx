@@ -3,9 +3,15 @@
 import { useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { QrCode, X } from "lucide-react";
-import { Scanner } from "@yudiel/react-qr-scanner";
+import { QrCode, X, Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import dynamic from "next/dynamic";
+
+// ★修正: ライブラリを動的インポート (SSR無効)
+const Scanner = dynamic(() => import('@yudiel/react-qr-scanner').then(mod => mod.Scanner), {
+    ssr: false,
+    loading: () => <div className="flex h-full w-full items-center justify-center bg-black"><Loader2 className="h-8 w-8 animate-spin text-white" /></div>
+});
 
 type Props = {
     onScan: (code: string) => void;
@@ -61,17 +67,19 @@ export function QrScannerDialog({ onScan }: Props) {
                 </DialogHeader>
 
                 <div className="aspect-square relative w-full bg-black">
-                    {/* Scannerコンポーネント: audio プロパティを削除 */}
-                    <Scanner
-                        onScan={handleScan}
-                        onError={(error) => console.error(error)}
-                        components={{
-                            finder: true, // 枠線表示のみ指定
-                        }}
-                        styles={{
-                            container: { width: "100%", height: "100%" }
-                        }}
-                    />
+                    {/* ScannerはDialogが開いた後にロードされる */}
+                    {open && (
+                        <Scanner
+                            onScan={handleScan}
+                            onError={(error) => console.error(error)}
+                            components={{
+                                finder: true,
+                            }}
+                            styles={{
+                                container: { width: "100%", height: "100%" }
+                            }}
+                        />
+                    )}
                 </div>
 
                 <div className="p-4 text-center text-xs text-slate-400 bg-slate-900">

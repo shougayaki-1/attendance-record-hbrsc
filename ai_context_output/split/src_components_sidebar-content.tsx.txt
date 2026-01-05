@@ -27,7 +27,7 @@ type Props = {
     onNavClick?: () => void;
 };
 
-// NavItemコンポーネント
+// NavItemコンポーネント (変更なし)
 const NavItem = ({ href, icon: Icon, label, badgeCount, isActive, onClick }: { href: string; icon: any; label: string; badgeCount?: number; isActive: boolean; onClick?: () => void }) => {
     return (
         <Button
@@ -61,6 +61,9 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
 
     const isActive = (path: string) => pathname === path || pathname.startsWith(path + "/");
 
+    // teamsはPickされているため、フル情報を持っているglobalData.teamsを使う
+    // ただしfetchers.tsで軽量化されているため、必要な情報はteamsとglobalData.teamsでほぼ同じ
+    // 権限チェックのためにglobalData.teamsとglobalData.userRolesMapを使用
     const manageableTeams = globalData.teams.filter((t) => {
         const role = globalData.userRolesMap[t.id];
         return role === 'owner' || role === 'admin' || role === 'manager';
@@ -70,7 +73,6 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
 
     return (
         <div className="flex h-full flex-col bg-white overflow-hidden">
-            {/* 1. Header: 固定 */}
             <div className="flex-none h-16 flex items-center px-8 border-b bg-white z-10">
                 <Link href="/" className="font-display font-bold text-xl tracking-tight text-primary flex items-center gap-2" onClick={onNavClick}>
                     <div className="w-8 h-8 bg-primary rounded-lg flex items-center justify-center text-white">
@@ -80,29 +82,17 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                 </Link>
             </div>
 
-            {/* 2. Content: スクロール可能エリア (ここが伸縮する) */}
             <div className="flex-1 overflow-y-auto">
                 <div className="px-6 py-6 space-y-6">
 
-                    {/* 作成ボタンエリア */}
                     {canCreate && (
                         <div className="space-y-3 pb-2">
-                            <GlobalCreateEventDialog
-                                teams={manageableTeams}
-                                groups={globalData.groups}
-                                eventTemplates={globalData.eventTemplates}
-                                locationTemplates={globalData.locationTemplates}
-                                descTemplates={globalData.descTemplates}
-                            />
-                            <GlobalCreateInfoDialog
-                                teams={manageableTeams}
-                                groups={globalData.groups}
-                                announcementTemplates={globalData.announcementTemplates}
-                            />
+                            {/* ★修正: propsを削減 */}
+                            <GlobalCreateEventDialog teams={manageableTeams} />
+                            <GlobalCreateInfoDialog teams={manageableTeams} />
                         </div>
                     )}
 
-                    {/* メニューセクション (折りたたみ可能) */}
                     <div>
                         <button
                             onClick={() => setIsMenuOpen(!isMenuOpen)}
@@ -130,7 +120,6 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                         )}
                     </div>
 
-                    {/* 参加チームセクション (折りたたみ可能) */}
                     <div>
                         <button
                             onClick={() => setIsTeamsOpen(!isTeamsOpen)}
@@ -193,12 +182,10 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                         )}
                     </div>
 
-                    {/* 下部余白確保 (フッターに隠れないように) */}
                     <div className="h-6" />
                 </div>
             </div>
 
-            {/* 3. Footer: 固定 */}
             <div className="flex-none p-6 border-t bg-slate-50/50 z-10">
                 <div className="flex items-center gap-3 mb-3 px-2">
                     <Avatar className="h-8 w-8 border border-white shadow-md">

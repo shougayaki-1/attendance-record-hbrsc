@@ -1,13 +1,13 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { createInviteLink } from "@/actions/family-actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Copy, Check, Loader2, QrCode } from "lucide-react";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import QRCode from "qrcode";
+// import QRCode from "qrcode"; // ★削除
 import Image from "next/image";
 
 export function InviteButton({ familyId }: { familyId: string }) {
@@ -15,7 +15,6 @@ export function InviteButton({ familyId }: { familyId: string }) {
     const [isLoading, setIsLoading] = useState(false);
     const [isCopied, setIsCopied] = useState(false);
 
-    // QRコード表示用
     const [showQr, setShowQr] = useState(false);
     const [qrDataUrl, setQrDataUrl] = useState("");
 
@@ -26,7 +25,8 @@ export function InviteButton({ familyId }: { familyId: string }) {
             const url = `${window.location.origin}/invite/family/${token}`;
             setInviteUrl(url);
 
-            // QRコードの生成
+            // ★修正: ここで動的インポート
+            const QRCode = (await import("qrcode")).default;
             const qrUrl = await QRCode.toDataURL(url, { margin: 2, width: 300 });
             setQrDataUrl(qrUrl);
 
@@ -45,6 +45,7 @@ export function InviteButton({ familyId }: { familyId: string }) {
         setTimeout(() => setIsCopied(false), 2000);
     };
 
+    // ... (UIは変更なし)
     return (
         <div className="space-y-3">
             {!inviteUrl ? (
@@ -68,7 +69,6 @@ export function InviteButton({ familyId }: { familyId: string }) {
                 </div>
             )}
 
-            {/* QRコード表示ダイアログ */}
             <Dialog open={showQr} onOpenChange={setShowQr}>
                 <DialogContent className="sm:max-w-sm text-center">
                     <DialogHeader>

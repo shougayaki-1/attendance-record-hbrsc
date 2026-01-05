@@ -4,7 +4,6 @@ import { ROLES } from "@/lib/constants";
 import { Role } from "@/lib/permissions";
 import { GlobalData, UserPermissions } from "@/types/app";
 import { unstable_cache } from "next/cache";
-// ★追加: Cookieを使わないクライアント作成用
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { Database } from "@/types/supabase";
 
@@ -18,7 +17,6 @@ export type UserContext = {
     userProfile: any;
 };
 
-// ユーザー認証は動的なので cache (Request Memoization) のみ
 export const getUserContext = cache(async (): Promise<UserContext | null> => {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -77,10 +75,7 @@ export const getUserContext = cache(async (): Promise<UserContext | null> => {
     };
 });
 
-// ★キャッシュされるデータ取得関数 (DBアクセス部分)
-// Cookie依存の createClient ではなく、Service Role Key を使った Admin Client を使用する
 const fetchLayoutDataInternal = async (userId: string, allTeamIds: string[], manageableTeamIds: string[]) => {
-    // ★修正: Admin Clientの作成
     const supabase = createSupabaseClient<Database>(
         process.env.NEXT_PUBLIC_SUPABASE_URL!,
         process.env.SUPABASE_SERVICE_ROLE_KEY!,
@@ -92,30 +87,32 @@ const fetchLayoutDataInternal = async (userId: string, allTeamIds: string[], man
         }
     );
 
-    const [teamsRes, announcementsRes, etRes, ltRes, dtRes, atRes, groupsRes] = await Promise.all([
+    // ★修正: テンプレートやグループの取得を削除し、軽量化
+    const [teamsRes, announcementsRes] = await Promise.all([
         allTeamIds.length > 0
-            ? supabase.from("teams").select("id, name, logo_url, category, event_type_config, grade_config, fiscal_year_start_month, fiscal_year_start_day").in("id", allTeamIds).order("name")
+            ? supabase.from("teams")
+                .select("id, name, logo_url, category, event_type_config, grade_config, fiscal_year_start_month, fiscal_year_start_day")
+                .in("id", allTeamIds)
+                .order("name")
             : Promise.resolve({ data: [] }),
 
         allTeamIds.length > 0
-            ? supabase.from("announcements").select("id").in("team_id", allTeamIds).gte("created_at", new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString())
+            ? supabase.from("announcements")
+                .select("id")
+                .in("team_id", allTeamIds)
+                .gte("created_at", new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString())
             : Promise.resolve({ data: [] }),
-
-        manageableTeamIds.length > 0 ? supabase.from("event_templates").select("*").in("team_id", manageableTeamIds) : Promise.resolve({ data: [] }),
-        manageableTeamIds.length > 0 ? supabase.from("location_templates").select("*").in("team_id", manageableTeamIds) : Promise.resolve({ data: [] }),
-        manageableTeamIds.length > 0 ? supabase.from("description_templates").select("*").in("team_id", manageableTeamIds) : Promise.resolve({ data: [] }),
-        manageableTeamIds.length > 0 ? supabase.from("announcement_templates").select("*").in("team_id", manageableTeamIds) : Promise.resolve({ data: [] }),
-        manageableTeamIds.length > 0 ? supabase.from("groups").select("*").in("team_id", manageableTeamIds).order("name") : Promise.resolve({ data: [] }),
     ]);
 
     return {
         teams: teamsRes.data || [],
         announcements: announcementsRes.data || [],
-        eventTemplates: etRes.data || [],
-        locationTemplates: ltRes.data || [],
-        descTemplates: dtRes.data || [],
-        announcementTemplates: atRes.data || [],
-        groups: groupsRes.data || [],
+        // 以下はクライアント側で必要になったタイミングで取得するため空配列を返す
+        eventTemplates: [],
+        locationTemplates: [],
+        descTemplates: [],
+        announcementTemplates: [],
+        groups: [],
     };
 };
 
@@ -124,20 +121,19 @@ export const getLayoutData = cache(async () => {
     if (!ctx) return null;
 
     const { user, allTeamIds, manageableTeamIds, roleMap, familyUser, userProfile } = ctx;
-    const supabase = await createClient(); // ここはキャッシュ外なので通常クライアントでOK
+    const supabase = await createClient();
 
     const getCachedData = unstable_cache(
         async () => fetchLayoutDataInternal(user.id, allTeamIds, Array.from(manageableTeamIds)),
-        [`layout-data-${user.id}`], // キャッシュキー
+        [`layout-data-${user.id}`],
         {
-            revalidate: 60, // 60秒間はキャッシュを維持
+            revalidate: 60,
             tags: [`layout-${user.id}`]
         }
     );
 
     const data = await getCachedData();
 
-    // 未読カウント計算 (ここは動的なのでキャッシュしない)
     let unreadCount = 0;
     const recentAnnouncements = data.announcements;
 

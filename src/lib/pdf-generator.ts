@@ -1,17 +1,18 @@
-import jsPDF from "jspdf";
-import QRCode from "qrcode";
 import { addJapaneseFont } from "./pdf-font";
 
 export type InviteData = {
     teamName: string;
     memberName: string;
     code: string;
-    // birthMonth: number; // 削除
-    pin: string; // ★追加
+    pin: string;
     url: string;
 };
 
-export async function generateInvitationPdf(invitations: InviteData[]): Promise<jsPDF> {
+export async function generateInvitationPdf(invitations: InviteData[]) {
+    // ★修正: ここで動的インポート
+    const jsPDF = (await import("jspdf")).default;
+    const QRCode = (await import("qrcode")).default;
+
     const doc = new jsPDF();
     addJapaneseFont(doc);
 
@@ -108,7 +109,7 @@ export async function generateInvitationPdf(invitations: InviteData[]): Promise<
         doc.setTextColor(0, 0, 0);
         doc.text(data.code, codeX, valueY, { charSpace: 3 });
 
-        // 3. PINコード (★ここを変更)
+        // 3. PINコード
         addJapaneseFont(doc);
         const pinX = margin + 120;
         doc.setFontSize(10);
