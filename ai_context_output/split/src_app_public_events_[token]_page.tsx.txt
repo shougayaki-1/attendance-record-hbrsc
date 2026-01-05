@@ -10,7 +10,7 @@ import { PublicAttendanceList } from "./public-attendance-list";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { AttendanceStats } from "@/app/events/[id]/attendance-stats";
 import { safeParseGradeConfig } from "@/lib/type-guards";
-import { MemberForList } from "@/app/events/[id]/attendance-list";
+import { MemberForList } from "@/types/app"; // ★修正: typesからインポート
 
 function createAdminClient() {
     return createClient<Database>(
@@ -90,7 +90,6 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
     }
 
     // 4. 全メンバーを取得 (統計用)
-    // role も取得するようにクエリ修正
     const { data: allMembersRaw } = await supabase
         .from("members")
         .select(`
@@ -100,7 +99,6 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
         .eq("team_id", event.team_id)
         .eq("status", "active");
 
-    // 全メンバーのマップ作成 (ID -> Member)
     const allMembersMap = new Map();
     const membersForStats: MemberForList[] = [];
 
@@ -112,7 +110,6 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
         };
         allMembersMap.set(m.id, formattedMember);
 
-        // 統計対象のフィルタリング (ターゲット設定がある場合のみ絞り込む)
         let isTarget = true;
         if ((event.target_grad_years && event.target_grad_years.length > 0) || (event.target_group_ids && event.target_group_ids.length > 0)) {
             isTarget = false;
@@ -136,13 +133,11 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
         .select("*")
         .eq("event_id", event.id);
 
-    // 自分の子供の現在の回答を取得
     const myAnswers = new Map();
     attendances?.forEach((a: any) => {
         myAnswers.set(a.member_id, { status: a.status, note: a.note });
     });
 
-    // リスト表示用データ作成
     const formattedAttendances = (attendances || []).map((a: any) => {
         const member = allMembersMap.get(a.member_id);
         return {
@@ -153,7 +148,7 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
                 avatar_url: member?.avatar_url || null,
                 graduation_year: member?.graduation_year || null,
                 teams: member?.teams || null,
-                role: member?.role || null // roleを追加
+                role: member?.role || null
             }
         };
     });
@@ -168,7 +163,6 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
                 </div>
             </div>
 
-            {/* イベント詳細 */}
             <Card className="border-0 shadow-soft rounded-2xl">
                 <CardHeader>
                     <div className="text-xs text-slate-500 font-bold mb-1">{(event.teams as any)?.name}</div>
@@ -194,7 +188,6 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
                 </CardContent>
             </Card>
 
-            {/* 回答フォーム */}
             {myChildren.length > 0 ? (
                 <div className="space-y-4">
                     <h2 className="text-lg font-bold text-slate-800 px-2">あなたの回答</h2>
@@ -228,7 +221,6 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
                 </div>
             )}
 
-            {/* 集計レポート */}
             <div className="space-y-4 pt-4 border-t">
                 <h2 className="text-lg font-bold text-slate-700 px-2">集計レポート</h2>
                 <AttendanceStats
@@ -241,7 +233,6 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
                 />
             </div>
 
-            {/* 一覧 */}
             <div className="space-y-4 pt-4 border-t">
                 <h2 className="text-lg font-bold text-slate-700 px-2">みんなの回答状況</h2>
                 <PublicAttendanceList

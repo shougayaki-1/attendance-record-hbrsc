@@ -479,8 +479,7 @@ export async function fetchTeamResources(teamIds: string[]) {
         };
     }
 
-    // 権限チェックはRLSで行われるため、ここでは取得処理のみ行う
-    // 複数のクエリを並列実行
+    // 複数のクエリを並列実行して高速化
     const [et, lt, dt, at, gr] = await Promise.all([
         supabase.from("event_templates").select("*").in("team_id", teamIds).order("created_at", { ascending: false }),
         supabase.from("location_templates").select("*").in("team_id", teamIds).order("created_at", { ascending: false }),
@@ -4701,7 +4700,7 @@ export async function TeamEventList({ teamId, teamName, logoUrl, userRole }: Pro
 
 import { createClient } from "@/utils/supabase/server";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
+import { OptimizedAvatar } from "@/components/optimized-avatar"; // 追加
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Users as UsersIcon, UserPlus } from "lucide-react";
@@ -4722,7 +4721,6 @@ type Props = {
 export async function TeamMemberList({ teamId, teamCategory, gradeConfig, fMonth, fDay, userRole }: Props) {
     const supabase = await createClient();
 
-    // 必要なカラムのみ取得 (role を追加)
     const [membersRes, groupsRes] = await Promise.all([
         supabase
             .from("members")
@@ -4741,7 +4739,6 @@ export async function TeamMemberList({ teamId, teamCategory, gradeConfig, fMonth
     const memberList = membersRes.data || [];
     const groups = groupsRes.data || [];
 
-    // トリガーボタンのコンポーネント定義
     const TriggerButton = (
         <Button size="sm" className="rounded-xl font-bold bg-primary hover:bg-primary/90 shadow-soft">
             <UserPlus className="mr-2 h-4 w-4" /> メンバー追加
@@ -4773,10 +4770,12 @@ export async function TeamMemberList({ teamId, teamCategory, gradeConfig, fMonth
                         {memberList.map((member) => (
                             <li key={member.id} className="p-4 flex justify-between items-center hover:bg-slate-50 transition-colors">
                                 <div className="flex items-center gap-3">
-                                    <Avatar className="h-10 w-10 border shadow-sm">
-                                        <AvatarImage src={member.avatar_url || ""} />
-                                        <AvatarFallback className="text-xs bg-primary/5 text-primary font-bold">{member.name[0]}</AvatarFallback>
-                                    </Avatar>
+                                    {/* 修正: OptimizedAvatarを使用 */}
+                                    <OptimizedAvatar
+                                        src={member.avatar_url}
+                                        fallback={member.name[0]}
+                                        className="h-10 w-10 border shadow-sm"
+                                    />
                                     <div className="min-w-0">
                                         <div className="font-bold text-sm text-slate-800 truncate">{member.name}</div>
                                         <div className="text-[10px] text-slate-400 font-medium">
@@ -5110,7 +5109,7 @@ export default function Error({
 
 "use client";
 
-import { useState, useOptimistic, startTransition } from "react";
+import React, { useState, useOptimistic, startTransition } from "react";
 import { updateAttendance } from "@/actions/family-actions";
 import { Table, TableBody, TableHead, TableHeader, TableRow, TableCell } from "@/components/ui/table";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -5121,18 +5120,12 @@ import { toast } from "sonner";
 import { AttendanceSummary } from "./attendance-summary";
 import { AttendanceRow } from "./attendance-row";
 import { AttendanceStats } from "./attendance-stats";
-import { Member, Attendance } from "@/types/app";
+import { Attendance, MemberForList } from "@/types/app";
 import { Database } from "@/types/supabase";
 import { GradeConfig } from "@/lib/grade-logic";
 import { List, PieChart } from "lucide-react";
+import { TableVirtuoso } from "react-virtuoso"; // ★追加
 
-// 表示用に必要なプロパティを持つメンバー型
-export type MemberForList = Member & {
-    teams: { category: string } | null;
-    groups: { id: string; name: string }[];
-};
-
-// ステータス型
 type AttendanceStatus = Database['public']['Enums']['attendance_status'];
 
 type Props = {
@@ -5253,43 +5246,47 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
                     userRole={userRole}
                 />
 
-                <div className="rounded-2xl border bg-white overflow-hidden shadow-sm overflow-x-auto">
-                    {/* テーブル幅を固定せず、コンテンツに合わせて広がるようにし、親divでスクロールさせる */}
-                    <Table style={{ minWidth: "600px" }}>
-                        <TableHeader className="bg-slate-50/50">
+                <div className="rounded-2xl border bg-white overflow-hidden shadow-sm">
+                    {/* ★修正: TableVirtuosoを使用 */}
+                    <TableVirtuoso
+                        style={{ height: 500 }}
+                        data={processedMembers}
+                        components={{
+                            // Shadcn UIのTableスタイルを適用
+                            Table: (props) => <table {...props} className="w-full caption-bottom text-sm" />,
+                            TableHead: React.forwardRef((props, ref) => <thead {...props} ref={ref} className="bg-slate-50/50 [&_tr]:border-b" />),
+                            TableRow: (props) => <tr {...props} className="border-b transition-colors hover:bg-muted/50 data-[state=selected]:bg-muted" />,
+                            TableBody: React.forwardRef((props, ref) => <tbody {...props} ref={ref} className="[&_tr:last-child]:border-0" />),
+                        }}
+                        fixedHeaderContent={() => (
                             <TableRow>
-                                <TableHead className="pl-4 font-bold text-slate-600 w-[200px]">名前</TableHead>
-                                <TableHead className="text-center font-bold text-slate-600 w-[100px]">回答</TableHead>
-                                <TableHead className="hidden md:table-cell font-bold text-slate-600 min-w-[150px]">備考</TableHead>
-                                {canVerify && <TableHead className="text-center font-bold text-slate-600 w-[80px]">確認</TableHead>}
-                                {canEdit && <TableHead className="w-10"></TableHead>}
+                                <TableHead className="pl-4 font-bold text-slate-600 w-[200px] bg-slate-50/50">名前</TableHead>
+                                <TableHead className="text-center font-bold text-slate-600 w-[100px] bg-slate-50/50">回答</TableHead>
+                                <TableHead className="hidden md:table-cell font-bold text-slate-600 min-w-[150px] bg-slate-50/50">備考</TableHead>
+                                {canVerify && <TableHead className="text-center font-bold text-slate-600 w-[80px] bg-slate-50/50">確認</TableHead>}
+                                {canEdit && <TableHead className="w-10 bg-slate-50/50"></TableHead>}
                             </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                            {processedMembers.length > 0 ? (
-                                processedMembers.map((m) => {
-                                    const att = optimisticAttendances.find(a => a.member_id === m.id);
-                                    return (
-                                        <AttendanceRow
-                                            key={m.id}
-                                            member={m}
-                                            attendance={att}
-                                            userRole={userRole}
-                                            fMonth={fMonth}
-                                            fDay={fDay}
-                                            onUpdateStatus={handleUpdateStatus}
-                                        />
-                                    );
-                                })
-                            ) : (
-                                <TableRow>
-                                    <TableCell colSpan={5} className="text-center py-8 text-slate-400">
-                                        該当するメンバーはいません
-                                    </TableCell>
-                                </TableRow>
-                            )}
-                        </TableBody>
-                    </Table>
+                        )}
+                        itemContent={(index, m) => {
+                            const att = optimisticAttendances.find(a => a.member_id === m.id);
+                            return (
+                                <AttendanceRow
+                                    key={m.id}
+                                    member={m}
+                                    attendance={att}
+                                    userRole={userRole}
+                                    fMonth={fMonth}
+                                    fDay={fDay}
+                                    onUpdateStatus={handleUpdateStatus}
+                                />
+                            );
+                        }}
+                    />
+                    {processedMembers.length === 0 && (
+                        <div className="text-center py-8 text-slate-400 text-sm">
+                            該当するメンバーはいません
+                        </div>
+                    )}
                 </div>
             </TabsContent>
 
@@ -5312,18 +5309,17 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
 
 "use client";
 
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { OptimizedAvatar } from "@/components/optimized-avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { TableCell, TableRow } from "@/components/ui/table";
+import { TableCell } from "@/components/ui/table"; // TableRowは削除
 import { MoreVertical, MessageSquare } from "lucide-react";
 import { CoachCheckButton } from "./coach-check-button";
 import { getGradeLabel } from "@/lib/grade-logic";
 import { ATTENDANCE_STATUS, ROLES, TEAM_CATEGORY } from "@/lib/constants";
 import { Role, hasRole } from "@/lib/permissions";
-import { MemberForList } from "./attendance-list";
-import { Attendance } from "@/types/app";
+import { Attendance, MemberForList } from "@/types/app";
 
 type Props = {
     member: MemberForList;
@@ -5362,16 +5358,16 @@ export function AttendanceRow({
         }
     };
 
+    // ★修正: TableRow (tr) を削除し、中身のセルだけを返す
     return (
-        <TableRow className="hover:bg-slate-50/50">
+        <>
             <TableCell className="pl-4 align-top py-4">
                 <div className="flex items-center gap-3">
-                    <Avatar className="h-9 w-9 border border-slate-100 shrink-0">
-                        <AvatarImage src={member.avatar_url || ""} />
-                        <AvatarFallback className="bg-slate-100 text-slate-500 font-bold text-xs">
-                            {member.name[0]}
-                        </AvatarFallback>
-                    </Avatar>
+                    <OptimizedAvatar
+                        src={member.avatar_url}
+                        fallback={member.name[0]}
+                        className="h-9 w-9 border border-slate-100 shrink-0"
+                    />
                     <div className="flex flex-col">
                         <span className="font-bold text-sm text-slate-700">{member.name}</span>
                         <span className="text-[10px] text-slate-400 font-bold">
@@ -5430,7 +5426,7 @@ export function AttendanceRow({
                     </DropdownMenu>
                 </TableCell>
             )}
-        </TableRow>
+        </>
     );
 }
 
@@ -5440,14 +5436,12 @@ export function AttendanceRow({
 "use client";
 
 import { useMemo } from "react";
-import { MemberForList } from "./attendance-list";
-import { Attendance } from "@/types/app";
+import { MemberForList, Attendance } from "@/types/app"; // ★修正: typesからインポート
 import { ATTENDANCE_STATUS, TEAM_CATEGORY } from "@/lib/constants";
 import { getGradeLabel, GradeConfig } from "@/lib/grade-logic";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from "recharts";
-import { Badge } from "@/components/ui/badge";
 
 type Props = {
     members: MemberForList[];
@@ -5617,7 +5611,7 @@ export function AttendanceStats({ members, attendances, fMonth, fDay, gradeConfi
                                     <h4 className="text-xs font-bold text-slate-400 mb-2 uppercase tracking-wider">学年別</h4>
                                     <div className="space-y-1">
                                         {Object.entries(stats.gradeStats)
-                                            .sort((a, b) => a[0].localeCompare(b[0])) // 学年順ソートは簡易的に文字列比較
+                                            .sort((a, b) => a[0].localeCompare(b[0]))
                                             .map(([grade, data]) => (
                                                 <StatRow key={grade} label={grade} data={data} />
                                             ))}
@@ -7273,9 +7267,9 @@ import { Badge } from "@/components/ui/badge";
 import Link from "next/link";
 import { format } from "date-fns";
 import { ja } from "date-fns/locale";
-import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
+import { OptimizedAvatar } from "@/components/optimized-avatar"; // 追加
 import { ATTENDANCE_STATUS } from "@/lib/constants";
-import { MemberWithTeam, Event } from "@/types/app";
+import { MemberWithTeam } from "@/types/app";
 
 export default async function FamilyPage() {
     const supabase = await createClient();
@@ -7283,7 +7277,6 @@ export default async function FamilyPage() {
 
     if (!user) redirect("/login");
 
-    // 1. 家族ID取得
     const { data: familyUser } = await supabase
         .from("family_users")
         .select("family_id")
@@ -7292,13 +7285,11 @@ export default async function FamilyPage() {
 
     if (!familyUser) redirect("/");
 
-    // 2. メンバー取得
     const { data: rawMembers } = await supabase
         .from("members")
         .select("id, name, team_id, avatar_url, teams(name, category), graduation_year, birth_month")
         .eq("family_id", familyUser.family_id);
 
-    // 型安全なマッピング
     const members: MemberWithTeam[] = (rawMembers || []).map((m: any) => {
         const teamData = Array.isArray(m.teams) ? m.teams[0] : m.teams;
         return {
@@ -7319,7 +7310,6 @@ export default async function FamilyPage() {
         );
     }
 
-    // 3. イベントと出欠状況を取得
     const memberIds = members.map(m => m.id);
     const teamIds = Array.from(new Set(members.map(m => m.team_id)));
 
@@ -7358,10 +7348,12 @@ export default async function FamilyPage() {
                         <Card key={member.id} className="overflow-hidden border-0 shadow-soft rounded-2xl">
                             <CardHeader className="bg-slate-50/50 py-4 border-b flex flex-row justify-between items-center px-5">
                                 <div className="flex items-center gap-3">
-                                    <Avatar className="h-10 w-10 border shadow-sm">
-                                        <AvatarImage src={member.avatar_url || ""} />
-                                        <AvatarFallback className="bg-white text-slate-500 font-bold">{member.name[0]}</AvatarFallback>
-                                    </Avatar>
+                                    {/* 修正: OptimizedAvatarを使用 */}
+                                    <OptimizedAvatar
+                                        src={member.avatar_url}
+                                        fallback={member.name[0]}
+                                        className="h-10 w-10 border shadow-sm"
+                                    />
                                     <div>
                                         <div className="font-bold text-lg text-slate-800 leading-none mb-1">{member.name}</div>
                                         <Badge variant="outline" className="bg-white text-xs font-normal text-slate-500 border-slate-200">
@@ -7582,14 +7574,14 @@ export function FamilyNameForm({ familyId, initialName }: Props) {
 
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { createInviteLink } from "@/actions/family-actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Copy, Check, Loader2, QrCode } from "lucide-react";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import QRCode from "qrcode";
+// import QRCode from "qrcode"; // ★削除
 import Image from "next/image";
 
 export function InviteButton({ familyId }: { familyId: string }) {
@@ -7597,7 +7589,6 @@ export function InviteButton({ familyId }: { familyId: string }) {
     const [isLoading, setIsLoading] = useState(false);
     const [isCopied, setIsCopied] = useState(false);
 
-    // QRコード表示用
     const [showQr, setShowQr] = useState(false);
     const [qrDataUrl, setQrDataUrl] = useState("");
 
@@ -7608,7 +7599,8 @@ export function InviteButton({ familyId }: { familyId: string }) {
             const url = `${window.location.origin}/invite/family/${token}`;
             setInviteUrl(url);
 
-            // QRコードの生成
+            // ★修正: ここで動的インポート
+            const QRCode = (await import("qrcode")).default;
             const qrUrl = await QRCode.toDataURL(url, { margin: 2, width: 300 });
             setQrDataUrl(qrUrl);
 
@@ -7627,6 +7619,7 @@ export function InviteButton({ familyId }: { familyId: string }) {
         setTimeout(() => setIsCopied(false), 2000);
     };
 
+    // ... (UIは変更なし)
     return (
         <div className="space-y-3">
             {!inviteUrl ? (
@@ -7650,7 +7643,6 @@ export function InviteButton({ familyId }: { familyId: string }) {
                 </div>
             )}
 
-            {/* QRコード表示ダイアログ */}
             <Dialog open={showQr} onOpenChange={setShowQr}>
                 <DialogContent className="sm:max-w-sm text-center">
                     <DialogHeader>
@@ -7778,7 +7770,7 @@ import { redirect } from "next/navigation";
 import { Card, CardHeader, CardTitle, CardContent, CardDescription, CardFooter } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
+import { OptimizedAvatar } from "@/components/optimized-avatar"; // 追加
 import { createFamilyAction, deleteFamilyAction } from "@/actions/family-actions";
 import { InviteButton } from "./invite-button";
 import { ClaimMemberDialog } from "@/app/family/claim-dialog";
@@ -7807,7 +7799,6 @@ export default async function FamilySettingsPage() {
         return (
             <div className="max-w-2xl mx-auto space-y-8 pb-20 p-4 md:p-8">
                 <div className="bg-white p-6 rounded-2xl shadow-soft border-0">
-                    {/* 修正: Family Settings -> 家族グループ設定 */}
                     <h1 className="text-2xl font-poppins font-extrabold text-slate-800">家族グループ設定</h1>
                     <p className="text-slate-500 text-sm mt-1">家族グループの設定と管理</p>
                 </div>
@@ -7860,12 +7851,10 @@ export default async function FamilySettingsPage() {
     return (
         <div className="max-w-2xl mx-auto space-y-8 pb-20 p-4 md:p-8 text-left">
             <div className="bg-white p-6 rounded-2xl shadow-soft border-0">
-                {/* 修正: Settings -> 家族グループ設定 */}
                 <h1 className="text-2xl font-poppins font-extrabold text-slate-800">家族グループ設定</h1>
                 <p className="text-slate-500 text-sm mt-1">家族グループの設定と管理</p>
             </div>
 
-            {/* 1. 基本設定 */}
             <Card className="shadow-soft border-0 rounded-2xl">
                 <CardHeader>
                     <CardTitle className="text-lg text-slate-800">基本設定</CardTitle>
@@ -7874,7 +7863,6 @@ export default async function FamilySettingsPage() {
                 <FamilyNameForm familyId={family.id} initialName={family.name || ""} />
             </Card>
 
-            {/* 2. 家族メンバー一覧 */}
             <Card className="shadow-soft border-0 rounded-2xl">
                 <CardHeader>
                     <div className="flex items-center gap-2">
@@ -7888,12 +7876,12 @@ export default async function FamilySettingsPage() {
                         {members.map((member) => (
                             <div key={member.id} className="flex items-center justify-between p-3 bg-white rounded-xl border border-slate-100 shadow-sm">
                                 <div className="flex items-center gap-3">
-                                    <Avatar className="h-10 w-10 border border-slate-100">
-                                        <AvatarImage src={member.avatar_url || ""} />
-                                        <AvatarFallback className="bg-slate-100 text-slate-500 font-bold">
-                                            {member.name?.[0]}
-                                        </AvatarFallback>
-                                    </Avatar>
+                                    {/* 修正: OptimizedAvatarを使用 */}
+                                    <OptimizedAvatar
+                                        src={member.avatar_url}
+                                        fallback={member.name?.[0] || "?"}
+                                        className="h-10 w-10 border border-slate-100"
+                                    />
                                     <div>
                                         <div className="flex items-center gap-2">
                                             <span className="font-bold text-sm text-slate-800">{member.name}</span>
@@ -7907,7 +7895,6 @@ export default async function FamilySettingsPage() {
                                         <div className="text-xs text-slate-400">{member.email}</div>
                                     </div>
                                 </div>
-                                {/* オーナーのみ、かつ自分以外なら削除ボタンを表示 */}
                                 {isOwner && member.id !== user.id && (
                                     <RemoveMemberButton userId={member.id} userName={member.name || "メンバー"} />
                                 )}
@@ -7921,7 +7908,6 @@ export default async function FamilySettingsPage() {
                     </div>
                 </CardContent>
 
-                {/* オーナー以外なら脱退ボタンを表示 */}
                 {!isOwner && (
                     <CardFooter className="bg-slate-50/50 rounded-b-2xl p-4 flex justify-center">
                         <LeaveFamilyButton />
@@ -7929,7 +7915,6 @@ export default async function FamilySettingsPage() {
                 )}
             </Card>
 
-            {/* 3. 子供の連携 */}
             <Card className="shadow-soft border-0 rounded-2xl">
                 <CardHeader>
                     <div className="flex items-center gap-2">
@@ -7965,7 +7950,6 @@ export default async function FamilySettingsPage() {
                 </CardContent>
             </Card>
 
-            {/* 4. 家族グループの削除 (Ownerのみ) */}
             {isOwner && (
                 <Card className="border border-red-100 bg-white rounded-2xl shadow-none">
                     <CardHeader>
@@ -8259,11 +8243,9 @@ export default function GlobalError({
 
   body {
     @apply bg-background text-foreground antialiased;
-    /* bodyに設定すれば p, span, div などは継承されるため個別の指定は不要 */
     font-family: var(--font-inter), var(--font-noto-sans-jp), sans-serif;
   }
 
-  /* 見出し用フォント */
   h1,
   h2,
   h3,
@@ -8273,7 +8255,6 @@ export default function GlobalError({
     font-family: var(--font-poppins), sans-serif;
   }
 
-  /* フォーム要素は継承されない場合があるため明示的に継承させる */
   input,
   textarea,
   select,
@@ -8291,12 +8272,10 @@ export default function GlobalError({
     font-family: var(--font-inter), var(--font-noto-sans-jp), sans-serif;
   }
 
-  /* 柔らかい影（Material Designライク） */
   .shadow-soft {
     box-shadow: 0 4px 20px rgba(0, 0, 0, 0.05);
   }
 
-  /* スクロールバー非表示 */
   .no-scrollbar::-webkit-scrollbar {
     display: none;
   }
@@ -8306,24 +8285,20 @@ export default function GlobalError({
     scrollbar-width: none;
   }
 
-  /* アクセントカラー背景（薄い青） */
   .bg-primary-light {
     background-color: #EEF2FF;
   }
 
-  /* スマホでのタップハイライトを消す（ネイティブアプリ感） */
   * {
     -webkit-tap-highlight-color: transparent;
   }
 
-  /* iOSでの入力欄ズーム防止（フォントサイズを16px以上に強制） */
   input,
   textarea,
   select {
     font-size: 16px !important;
   }
 
-  /* Selectコンポーネントなどが背面に隠れないようにする */
   [data-radix-popper-content-wrapper] {
     z-index: 50 !important;
   }
@@ -10948,7 +10923,7 @@ import { PublicAttendanceList } from "./public-attendance-list";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { AttendanceStats } from "@/app/events/[id]/attendance-stats";
 import { safeParseGradeConfig } from "@/lib/type-guards";
-import { MemberForList } from "@/app/events/[id]/attendance-list";
+import { MemberForList } from "@/types/app"; // ★修正: typesからインポート
 
 function createAdminClient() {
     return createClient<Database>(
@@ -11028,7 +11003,6 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
     }
 
     // 4. 全メンバーを取得 (統計用)
-    // role も取得するようにクエリ修正
     const { data: allMembersRaw } = await supabase
         .from("members")
         .select(`
@@ -11038,7 +11012,6 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
         .eq("team_id", event.team_id)
         .eq("status", "active");
 
-    // 全メンバーのマップ作成 (ID -> Member)
     const allMembersMap = new Map();
     const membersForStats: MemberForList[] = [];
 
@@ -11050,7 +11023,6 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
         };
         allMembersMap.set(m.id, formattedMember);
 
-        // 統計対象のフィルタリング (ターゲット設定がある場合のみ絞り込む)
         let isTarget = true;
         if ((event.target_grad_years && event.target_grad_years.length > 0) || (event.target_group_ids && event.target_group_ids.length > 0)) {
             isTarget = false;
@@ -11074,13 +11046,11 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
         .select("*")
         .eq("event_id", event.id);
 
-    // 自分の子供の現在の回答を取得
     const myAnswers = new Map();
     attendances?.forEach((a: any) => {
         myAnswers.set(a.member_id, { status: a.status, note: a.note });
     });
 
-    // リスト表示用データ作成
     const formattedAttendances = (attendances || []).map((a: any) => {
         const member = allMembersMap.get(a.member_id);
         return {
@@ -11091,7 +11061,7 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
                 avatar_url: member?.avatar_url || null,
                 graduation_year: member?.graduation_year || null,
                 teams: member?.teams || null,
-                role: member?.role || null // roleを追加
+                role: member?.role || null
             }
         };
     });
@@ -11106,7 +11076,6 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
                 </div>
             </div>
 
-            {/* イベント詳細 */}
             <Card className="border-0 shadow-soft rounded-2xl">
                 <CardHeader>
                     <div className="text-xs text-slate-500 font-bold mb-1">{(event.teams as any)?.name}</div>
@@ -11132,7 +11101,6 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
                 </CardContent>
             </Card>
 
-            {/* 回答フォーム */}
             {myChildren.length > 0 ? (
                 <div className="space-y-4">
                     <h2 className="text-lg font-bold text-slate-800 px-2">あなたの回答</h2>
@@ -11166,7 +11134,6 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
                 </div>
             )}
 
-            {/* 集計レポート */}
             <div className="space-y-4 pt-4 border-t">
                 <h2 className="text-lg font-bold text-slate-700 px-2">集計レポート</h2>
                 <AttendanceStats
@@ -11179,7 +11146,6 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
                 />
             </div>
 
-            {/* 一覧 */}
             <div className="space-y-4 pt-4 border-t">
                 <h2 className="text-lg font-bold text-slate-700 px-2">みんなの回答状況</h2>
                 <PublicAttendanceList
@@ -11198,12 +11164,13 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
 
 "use client";
 
-import { useState } from "react";
+import React, { useState } from "react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Table, TableBody, TableHead, TableHeader, TableRow, TableCell } from "@/components/ui/table";
+import { TableHead, TableRow, TableCell } from "@/components/ui/table"; // Table, TableBody, TableHeader は削除
 import { ATTENDANCE_STATUS } from "@/lib/constants";
 import { PublicAttendanceRow, PublicMember } from "./public-attendance-row";
 import { GradeConfig } from "@/lib/grade-logic";
+import { TableVirtuoso } from "react-virtuoso"; // ★追加
 
 type AttendanceItem = {
     status: string;
@@ -11222,7 +11189,6 @@ export function PublicAttendanceList({ attendances, fMonth, fDay, gradeConfig }:
     const [filterStatus, setFilterStatus] = useState("all");
     const [sortOrder, setSortOrder] = useState<"name" | "grade">("grade");
 
-    // フィルタリングとソート処理
     const filteredAttendances = attendances
         .filter((a) => {
             if (filterStatus === "all") return true;
@@ -11232,7 +11198,6 @@ export function PublicAttendanceList({ attendances, fMonth, fDay, gradeConfig }:
             if (sortOrder === "name") {
                 return a.member.name.localeCompare(b.member.name, "ja");
             }
-            // 学年順 (graduation_yearが小さい＝高学年だが、通常は学年順＝年齢順＝graduation_year昇順で並べることが多い)
             const gradeA = a.member.graduation_year || 9999;
             const gradeB = b.member.graduation_year || 9999;
             return gradeA - gradeB;
@@ -11240,7 +11205,6 @@ export function PublicAttendanceList({ attendances, fMonth, fDay, gradeConfig }:
 
     return (
         <div className="space-y-4">
-            {/* フィルター・ソートバー */}
             <div className="flex gap-2 justify-end">
                 <Select value={filterStatus} onValueChange={setFilterStatus}>
                     <SelectTrigger className="h-9 w-32 bg-white rounded-xl text-xs shadow-sm border-slate-200">
@@ -11267,38 +11231,41 @@ export function PublicAttendanceList({ attendances, fMonth, fDay, gradeConfig }:
                 </Select>
             </div>
 
-            {/* リスト表示 (Tableコンポーネントに変更) */}
-            <div className="rounded-2xl border bg-white overflow-hidden shadow-sm overflow-x-auto">
-                <Table style={{ minWidth: "600px" }}>
-                    <TableHeader className="bg-slate-50/50">
+            <div className="rounded-2xl border bg-white overflow-hidden shadow-sm">
+                {/* ★修正: TableVirtuosoを使用 */}
+                <TableVirtuoso
+                    style={{ height: 500 }}
+                    data={filteredAttendances}
+                    components={{
+                        Table: (props) => <table {...props} className="w-full caption-bottom text-sm" />,
+                        TableHead: React.forwardRef((props, ref) => <thead {...props} ref={ref} className="bg-slate-50/50 [&_tr]:border-b" />),
+                        TableRow: (props) => <tr {...props} className="hover:bg-slate-50/50 border-b border-slate-100" />,
+                        TableBody: React.forwardRef((props, ref) => <tbody {...props} ref={ref} className="[&_tr:last-child]:border-0" />),
+                    }}
+                    fixedHeaderContent={() => (
                         <TableRow>
-                            <TableHead className="pl-4 font-bold text-slate-600 w-[200px]">名前</TableHead>
-                            <TableHead className="text-center font-bold text-slate-600 w-[100px]">回答</TableHead>
-                            <TableHead className="font-bold text-slate-600 min-w-[150px]">備考</TableHead>
+                            <TableHead className="pl-4 font-bold text-slate-600 w-[200px] bg-slate-50/50">名前</TableHead>
+                            <TableHead className="text-center font-bold text-slate-600 w-[100px] bg-slate-50/50">回答</TableHead>
+                            <TableHead className="font-bold text-slate-600 min-w-[150px] bg-slate-50/50">備考</TableHead>
                         </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                        {filteredAttendances.length > 0 ? (
-                            filteredAttendances.map((a, i) => (
-                                <PublicAttendanceRow
-                                    key={i}
-                                    member={a.member}
-                                    status={a.status}
-                                    note={a.note}
-                                    fMonth={fMonth}
-                                    fDay={fDay}
-                                    gradeConfig={gradeConfig}
-                                />
-                            ))
-                        ) : (
-                            <TableRow>
-                                <TableCell colSpan={3} className="text-center py-8 text-slate-400 text-sm">
-                                    該当するメンバーはいません
-                                </TableCell>
-                            </TableRow>
-                        )}
-                    </TableBody>
-                </Table>
+                    )}
+                    itemContent={(index, a) => (
+                        <PublicAttendanceRow
+                            key={index}
+                            member={a.member}
+                            status={a.status}
+                            note={a.note}
+                            fMonth={fMonth}
+                            fDay={fDay}
+                            gradeConfig={gradeConfig}
+                        />
+                    )}
+                />
+                {filteredAttendances.length === 0 && (
+                    <div className="text-center py-8 text-slate-400 text-sm">
+                        該当するメンバーはいません
+                    </div>
+                )}
             </div>
         </div>
     );
@@ -11309,20 +11276,19 @@ export function PublicAttendanceList({ attendances, fMonth, fDay, gradeConfig }:
 
 "use client";
 
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { OptimizedAvatar } from "@/components/optimized-avatar";
 import { Badge } from "@/components/ui/badge";
-import { TableCell, TableRow } from "@/components/ui/table";
+import { TableCell } from "@/components/ui/table"; // TableRow削除
 import { MessageSquare } from "lucide-react";
 import { getGradeLabel, GradeConfig } from "@/lib/grade-logic";
 import { ATTENDANCE_STATUS, TEAM_CATEGORY } from "@/lib/constants";
 
-// パブリック用のメンバー型定義
 export type PublicMember = {
     name: string;
     avatar_url: string | null;
     graduation_year: number | null;
     teams: { category: string } | null;
-    role: string | null; // roleを追加
+    role: string | null;
 };
 
 type Props = {
@@ -11357,16 +11323,16 @@ export function PublicAttendanceRow({
         }
     };
 
+    // ★修正: TableRow (tr) を削除
     return (
-        <TableRow className="hover:bg-slate-50/50 border-b border-slate-100">
+        <>
             <TableCell className="pl-4 w-[200px] align-top py-4">
                 <div className="flex items-center gap-3">
-                    <Avatar className="h-9 w-9 border border-slate-100 shrink-0">
-                        <AvatarImage src={member.avatar_url || ""} />
-                        <AvatarFallback className="bg-slate-100 text-slate-500 font-bold text-xs">
-                            {member.name[0]}
-                        </AvatarFallback>
-                    </Avatar>
+                    <OptimizedAvatar
+                        src={member.avatar_url}
+                        fallback={member.name[0]}
+                        className="h-9 w-9 border border-slate-100 shrink-0"
+                    />
                     <div className="flex flex-col">
                         <span className="font-bold text-sm text-slate-700">{member.name}</span>
                         <span className="text-[10px] text-slate-400 font-bold">
@@ -11388,7 +11354,7 @@ export function PublicAttendanceRow({
                     </div>
                 )}
             </TableCell>
-        </TableRow>
+        </>
     );
 }
 
@@ -13838,11 +13804,12 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
 
 "use client";
 
+import React from "react";
 import { UnifiedMember } from "@/types/app";
 import { OptimizedAvatar } from "@/components/optimized-avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { TableHead, TableRow, TableCell } from "@/components/ui/table"; // Table, TableBody, TableHeader 削除
 import { CheckCircle2, Edit2, Copy, Shield, Crown, Link as LinkIcon } from "lucide-react";
 import { GradeConfig, getGradeLabel } from "@/lib/grade-logic";
 import { TEAM_CATEGORY } from "@/lib/constants";
@@ -13851,6 +13818,7 @@ import { Database } from "@/types/supabase";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { MemberClaimSheetButton } from "@/components/member-claim-sheet-button";
+import { TableVirtuoso } from "react-virtuoso"; // ★追加
 
 type Group = Database['public']['Tables']['groups']['Row'];
 
@@ -13875,9 +13843,8 @@ export function MemberList({
     fDay,
     onEditMember
 }: Props) {
-    if (members.length === 0) {
-        return <div className="text-center py-10 text-slate-400">メンバーが見つかりません</div>;
-    }
+    // メンバーが0件の場合のハンドリングはコンテナ内で行うか、Virtuosoの空表示を使う
+    // ここでは単純化のためVirtuoso下に配置
 
     const groupMap = new Map(groups.map(g => [g.id, g.name]));
 
@@ -13893,143 +13860,153 @@ export function MemberList({
     };
 
     return (
-        <div className="bg-white min-w-[800px]">
-            <Table>
-                <TableHeader className="bg-slate-50 sticky top-0 z-10 shadow-sm">
+        <div className="bg-white h-full w-full">
+            {/* ★修正: TableVirtuosoを使用。高さは親コンテナいっぱい (h-full) */}
+            <TableVirtuoso
+                style={{ height: '100%', minHeight: '500px' }}
+                data={members}
+                components={{
+                    Table: (props) => <table {...props} className="w-full caption-bottom text-sm" style={{ minWidth: "800px" }} />,
+                    TableHead: React.forwardRef((props, ref) => <thead {...props} ref={ref} className="bg-slate-50 [&_tr]:border-b" />),
+                    TableRow: (props) => <tr {...props} className="group hover:bg-slate-50/50 border-b transition-colors" />,
+                    TableBody: React.forwardRef((props, ref) => <tbody {...props} ref={ref} className="[&_tr:last-child]:border-0" />),
+                }}
+                fixedHeaderContent={() => (
                     <TableRow>
-                        <TableHead className="pl-6 w-[200px]">名前</TableHead>
-                        <TableHead className="w-[100px]">権限</TableHead>
-                        <TableHead className="w-[120px]">生年月日</TableHead>
-                        <TableHead className="w-[80px]">学年</TableHead>
-                        <TableHead className="w-[200px]">グループ</TableHead>
-                        <TableHead className="w-[160px]">連携状態</TableHead>
-                        <TableHead className="w-[100px]"></TableHead>
+                        <TableHead className="pl-6 w-[200px] bg-slate-50">名前</TableHead>
+                        <TableHead className="w-[100px] bg-slate-50">権限</TableHead>
+                        <TableHead className="w-[120px] bg-slate-50">生年月日</TableHead>
+                        <TableHead className="w-[80px] bg-slate-50">学年</TableHead>
+                        <TableHead className="w-[200px] bg-slate-50">グループ</TableHead>
+                        <TableHead className="w-[160px] bg-slate-50">連携状態</TableHead>
+                        <TableHead className="w-[100px] bg-slate-50"></TableHead>
                     </TableRow>
-                </TableHeader>
-                <TableBody>
-                    {members.map((m) => (
-                        <TableRow key={m.id} className="group hover:bg-slate-50/50">
-                            <TableCell className="pl-6 py-3">
-                                <div className="flex items-center gap-3">
-                                    <MemberDetailModal teamId={m.team_id} targetId={m.id} type="member">
-                                        <div className="cursor-pointer hover:opacity-80 transition-opacity">
-                                            <OptimizedAvatar
-                                                src={m.avatar_url}
-                                                fallback={m.name[0]}
-                                                className="h-9 w-9 border border-slate-100"
-                                            />
-                                        </div>
-                                    </MemberDetailModal>
-                                    <MemberDetailModal teamId={m.team_id} targetId={m.id} type="member">
-                                        <span className="font-bold text-sm text-slate-700 cursor-pointer hover:underline decoration-slate-300 underline-offset-2">
-                                            {m.name}
-                                        </span>
-                                    </MemberDetailModal>
-                                </div>
-                            </TableCell>
-
-                            <TableCell>
-                                {m.role && m.role !== 'general' ? (
-                                    <Badge variant="outline" className={cn(
-                                        "font-normal border text-xs gap-1 pl-1 pr-2",
-                                        m.role === 'owner' ? "bg-amber-50 text-amber-700 border-amber-200" : "bg-blue-50 text-blue-700 border-blue-200"
-                                    )}>
-                                        {m.role === 'owner' ? <Crown size={12} /> : <Shield size={12} />}
-                                        {m.role.toUpperCase()}
-                                    </Badge>
-                                ) : (
-                                    <span className="text-xs text-slate-400">General</span>
-                                )}
-                            </TableCell>
-
-                            <TableCell className="text-xs text-slate-600 font-mono">
-                                {m.birthday || "-"}
-                            </TableCell>
-
-                            <TableCell>
-                                {teamCategory === TEAM_CATEGORY.SCHOOL ? (
-                                    <span className="text-xs font-bold text-slate-600">
-                                        {m.role && m.role !== 'general'
-                                            ? "スタッフ"
-                                            : getGradeLabel(m.graduation_year, gradeConfig, fMonth, fDay)
-                                        }
-                                    </span>
-                                ) : <span className="text-xs text-slate-300">-</span>}
-                            </TableCell>
-
-                            <TableCell>
-                                <div className="flex flex-wrap gap-1">
-                                    {m.group_ids && m.group_ids.length > 0 ? (
-                                        m.group_ids.map(gid => (
-                                            <span key={gid} className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-600 border border-slate-200">
-                                                {groupMap.get(gid)}
-                                            </span>
-                                        ))
-                                    ) : (
-                                        <span className="text-[10px] text-slate-300">-</span>
-                                    )}
-                                </div>
-                            </TableCell>
-
-                            <TableCell>
-                                {m.family_id || m.is_owner ? (
-                                    <div className="flex items-center gap-1 text-green-600 text-xs font-bold">
-                                        <CheckCircle2 size={14} />
-                                        <span>連携済</span>
-                                    </div>
-                                ) : (
-                                    <div className="flex items-center gap-1">
-                                        {m.claim_code && (
-                                            <div className="flex items-center bg-slate-50 border border-slate-200 rounded px-2 py-1 gap-2" title="連携コード">
-                                                <span className="font-mono text-xs text-slate-600">{m.claim_code}</span>
-                                                <button onClick={() => copyCode(m.claim_code!)} className="text-slate-400 hover:text-primary">
-                                                    <Copy size={12} />
-                                                </button>
-                                            </div>
-                                        )}
-                                        {m.invite_token && (
-                                            <Button
-                                                variant="ghost"
-                                                size="icon"
-                                                className="h-7 w-7 text-blue-500 hover:text-blue-700 hover:bg-blue-50"
-                                                onClick={() => copyInviteLink(m.invite_token!)}
-                                                title="招待リンクをコピー"
-                                            >
-                                                <LinkIcon size={14} />
-                                            </Button>
-                                        )}
-                                    </div>
-                                )}
-                            </TableCell>
-
-                            <TableCell>
-                                <div className="flex items-center gap-1 justify-end">
-                                    {!m.family_id && !m.is_owner && m.claim_code && m.pin && (
-                                        <MemberClaimSheetButton
-                                            teamName={teamName}
-                                            memberName={m.name}
-                                            claimCode={m.claim_code}
-                                            pin={m.pin}
+                )}
+                itemContent={(index, m) => (
+                    <>
+                        <TableCell className="pl-6 py-3">
+                            <div className="flex items-center gap-3">
+                                <MemberDetailModal teamId={m.team_id} targetId={m.id} type="member">
+                                    <div className="cursor-pointer hover:opacity-80 transition-opacity">
+                                        <OptimizedAvatar
+                                            src={m.avatar_url}
+                                            fallback={m.name[0]}
+                                            className="h-9 w-9 border border-slate-100"
                                         />
-                                    )}
+                                    </div>
+                                </MemberDetailModal>
+                                <MemberDetailModal teamId={m.team_id} targetId={m.id} type="member">
+                                    <span className="font-bold text-sm text-slate-700 cursor-pointer hover:underline decoration-slate-300 underline-offset-2">
+                                        {m.name}
+                                    </span>
+                                </MemberDetailModal>
+                            </div>
+                        </TableCell>
 
-                                    <Button
-                                        variant="ghost"
-                                        size="icon"
-                                        className="h-8 w-8 text-slate-300 hover:text-primary hover:bg-slate-100"
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            onEditMember(m);
-                                        }}
-                                    >
-                                        <Edit2 size={14} />
-                                    </Button>
+                        <TableCell>
+                            {m.role && m.role !== 'general' ? (
+                                <Badge variant="outline" className={cn(
+                                    "font-normal border text-xs gap-1 pl-1 pr-2",
+                                    m.role === 'owner' ? "bg-amber-50 text-amber-700 border-amber-200" : "bg-blue-50 text-blue-700 border-blue-200"
+                                )}>
+                                    {m.role === 'owner' ? <Crown size={12} /> : <Shield size={12} />}
+                                    {m.role.toUpperCase()}
+                                </Badge>
+                            ) : (
+                                <span className="text-xs text-slate-400">General</span>
+                            )}
+                        </TableCell>
+
+                        <TableCell className="text-xs text-slate-600 font-mono">
+                            {m.birthday || "-"}
+                        </TableCell>
+
+                        <TableCell>
+                            {teamCategory === TEAM_CATEGORY.SCHOOL ? (
+                                <span className="text-xs font-bold text-slate-600">
+                                    {m.role && m.role !== 'general'
+                                        ? "スタッフ"
+                                        : getGradeLabel(m.graduation_year, gradeConfig, fMonth, fDay)
+                                    }
+                                </span>
+                            ) : <span className="text-xs text-slate-300">-</span>}
+                        </TableCell>
+
+                        <TableCell>
+                            <div className="flex flex-wrap gap-1">
+                                {m.group_ids && m.group_ids.length > 0 ? (
+                                    m.group_ids.map(gid => (
+                                        <span key={gid} className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-600 border border-slate-200">
+                                            {groupMap.get(gid)}
+                                        </span>
+                                    ))
+                                ) : (
+                                    <span className="text-[10px] text-slate-300">-</span>
+                                )}
+                            </div>
+                        </TableCell>
+
+                        <TableCell>
+                            {m.family_id || m.is_owner ? (
+                                <div className="flex items-center gap-1 text-green-600 text-xs font-bold">
+                                    <CheckCircle2 size={14} />
+                                    <span>連携済</span>
                                 </div>
-                            </TableCell>
-                        </TableRow>
-                    ))}
-                </TableBody>
-            </Table>
+                            ) : (
+                                <div className="flex items-center gap-1">
+                                    {m.claim_code && (
+                                        <div className="flex items-center bg-slate-50 border border-slate-200 rounded px-2 py-1 gap-2" title="連携コード">
+                                            <span className="font-mono text-xs text-slate-600">{m.claim_code}</span>
+                                            <button onClick={() => copyCode(m.claim_code!)} className="text-slate-400 hover:text-primary">
+                                                <Copy size={12} />
+                                            </button>
+                                        </div>
+                                    )}
+                                    {m.invite_token && (
+                                        <Button
+                                            variant="ghost"
+                                            size="icon"
+                                            className="h-7 w-7 text-blue-500 hover:text-blue-700 hover:bg-blue-50"
+                                            onClick={() => copyInviteLink(m.invite_token!)}
+                                            title="招待リンクをコピー"
+                                        >
+                                            <LinkIcon size={14} />
+                                        </Button>
+                                    )}
+                                </div>
+                            )}
+                        </TableCell>
+
+                        <TableCell>
+                            <div className="flex items-center gap-1 justify-end">
+                                {!m.family_id && !m.is_owner && m.claim_code && m.pin && (
+                                    <MemberClaimSheetButton
+                                        teamName={teamName}
+                                        memberName={m.name}
+                                        claimCode={m.claim_code}
+                                        pin={m.pin}
+                                    />
+                                )}
+
+                                <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-8 w-8 text-slate-300 hover:text-primary hover:bg-slate-100"
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        onEditMember(m);
+                                    }}
+                                >
+                                    <Edit2 size={14} />
+                                </Button>
+                            </div>
+                        </TableCell>
+                    </>
+                )}
+            />
+            {members.length === 0 && (
+                <div className="text-center py-10 text-slate-400">メンバーが見つかりません</div>
+            )}
         </div>
     );
 }
@@ -14662,15 +14639,16 @@ export function RoleDialog({ open, onOpenChange, user, teamId }: Props) {
 
 import { TeamUser } from "./types";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { OptimizedAvatar } from "@/components/optimized-avatar"; // 追加
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Settings, Copy } from "lucide-react"; // Copy追加
+import { Settings, Copy } from "lucide-react";
 import { getRoleLabel } from "@/lib/permissions";
 import { ROLES } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { MemberDetailModal } from "@/components/member-detail-modal";
 import { useParams } from "next/navigation";
-import { toast } from "sonner"; // 追加
+import { toast } from "sonner";
 
 type Props = {
     users: TeamUser[];
@@ -14694,7 +14672,6 @@ export function TeamUserList({ users, currentUserId, onEditRole }: Props) {
             {users.map((u) => {
                 const isMe = u.id === currentUserId;
                 const isOwner = u.role === ROLES.OWNER;
-                // pending状態なら編集させない（連携後に編集）
                 const canEdit = !isMe && !isOwner && !u.is_pending;
 
                 return (
@@ -14706,11 +14683,14 @@ export function TeamUserList({ users, currentUserId, onEditRole }: Props) {
                                 </Avatar>
                             ) : (
                                 <MemberDetailModal teamId={teamId} targetId={u.id} type="user">
-                                    <Avatar className="h-10 w-10 border shadow-sm cursor-pointer hover:opacity-80">
-                                        <AvatarFallback className="bg-slate-100 text-slate-600 font-bold">
-                                            {u.name[0]}
-                                        </AvatarFallback>
-                                    </Avatar>
+                                    <div className="cursor-pointer hover:opacity-80">
+                                        {/* 修正: OptimizedAvatarを使用 */}
+                                        <OptimizedAvatar
+                                            src={null} // TeamUser型にはavatar_urlがないためnull
+                                            fallback={u.name[0]}
+                                            className="h-10 w-10 border shadow-sm"
+                                        />
+                                    </div>
                                 </MemberDetailModal>
                             )}
 
@@ -14737,7 +14717,6 @@ export function TeamUserList({ users, currentUserId, onEditRole }: Props) {
                             </div>
                         </div>
 
-                        {/* ... (Role Badge & Edit Button) */}
                         <div className="flex items-center gap-2 self-end sm:self-auto">
                             <Badge
                                 variant="outline"
@@ -16452,14 +16431,46 @@ export function ChartsClient({ category, events, members }: Props) {
 }
 
 
+--- START OF FILE src/app/teams/[id]/stats/lazy-charts.tsx ---
+
+"use client";
+
+import dynamic from "next/dynamic";
+import { Loader2 } from "lucide-react";
+import { EventForStats, Member } from "@/types/app";
+
+// ここで動的インポートを行い、SSRを無効化します
+const ChartsClient = dynamic(
+    () => import('./charts-client').then(mod => mod.ChartsClient),
+    {
+        ssr: false,
+        loading: () => (
+            <div className="flex h-[500px] items-center justify-center">
+                <Loader2 className="h-8 w-8 animate-spin text-slate-300" />
+            </div>
+        )
+    }
+);
+
+type Props = {
+    category: "school" | "general";
+    events: EventForStats[];
+    members: Member[];
+};
+
+export function LazyCharts(props: Props) {
+    return <ChartsClient {...props} />;
+}
+
+
 --- START OF FILE src/app/teams/[id]/stats/page.tsx ---
 
 import { createClient } from "@/utils/supabase/server";
-import { ChartsClient } from "./charts-client"; // ★修正: 通常のインポートに戻す
 import { redirect } from "next/navigation";
 import { Role, hasRole } from "@/lib/permissions";
 import { ROLES } from "@/lib/constants";
 import { EventForStats } from "@/types/app";
+import { LazyCharts } from "./lazy-charts"; // ★修正: ラッパーをインポート
 
 export default async function TeamStatsPage({ params }: { params: Promise<{ id: string }> }) {
     const { id: teamId } = await params;
@@ -16512,7 +16523,7 @@ export default async function TeamStatsPage({ params }: { params: Promise<{ id: 
     }));
 
     return (
-        <ChartsClient
+        <LazyCharts
             category={team.category || "general"}
             events={formattedEvents}
             members={members || []}
@@ -16852,11 +16863,8 @@ import { ja } from "date-fns/locale";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { CheckCircle2, AlertCircle, ChevronRight, Bell, CalendarClock } from "lucide-react";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { OptimizedAvatar } from "@/components/optimized-avatar";
 import { AnnouncementWithTeam } from "@/types/app";
-import { useState } from "react";
-import { markAsRead } from "@/actions/announcement-actions";
-import { useRouter } from "next/navigation";
 
 type Props = {
     announcement: AnnouncementWithTeam;
@@ -16864,35 +16872,13 @@ type Props = {
 };
 
 export function AnnouncementCard({ announcement: info, currentUserId }: Props) {
-    const router = useRouter();
-    // 初期状態: サーバーからのデータで既読かどうか判定
-    const initialIsRead = info.announcement_reads?.some((r) => r.user_id === currentUserId);
-
-    // ローカルStateで即時反映を実現
-    const [isRead, setIsRead] = useState(initialIsRead);
+    // サーバーからのデータのみで判定する（クリック時の即時反映は行わず、遷移を優先）
+    const isRead = info.announcement_reads?.some((r) => r.user_id === currentUserId);
 
     const isImportant = info.importance === "high";
     const now = new Date();
     const scheduledDate = info.scheduled_at ? new Date(info.scheduled_at) : new Date(info.created_at || now);
     const isScheduled = scheduledDate > now;
-
-    // クリック時のハンドラ
-    const handleClick = () => {
-        // 未読かつ予約投稿でない場合のみ既読処理を行う
-        if (!isRead && !isScheduled) {
-            // 1. 即座に既読にする (Optimistic UI)
-            setIsRead(true);
-
-            // 2. バックグラウンドで既読APIを叩く
-            // await せずに非同期で実行させることで遷移をブロックしない
-            markAsRead(info.id).then(() => {
-                // 3. 完了したらルーターをリフレッシュして、全体の未読バッジ等も更新
-                // ただし、詳細ページへ遷移した後なので、戻ってきた時のためにリフレッシュ
-                router.refresh();
-            });
-        }
-        // ここで return しないことで、Linkのデフォルト遷移が行われる
-    };
 
     const borderClass = isScheduled
         ? "border-l-4 border-l-slate-300 bg-slate-50 opacity-70"
@@ -16906,8 +16892,7 @@ export function AnnouncementCard({ announcement: info, currentUserId }: Props) {
         <Link
             href={`/information/${info.id}`}
             className="block group w-full"
-            onClick={handleClick} // クリックイベントを追加
-            prefetch={true} // プリフェッチを有効にして遷移を高速化
+            prefetch={true}
         >
             <Card className={`border-0 shadow-soft rounded-xl transition-all hover:shadow-md active:scale-[0.99] overflow-hidden ${borderClass} w-full`}>
                 <CardContent className="p-4 flex gap-4 items-start w-full">
@@ -16924,10 +16909,12 @@ export function AnnouncementCard({ announcement: info, currentUserId }: Props) {
                     <div className="space-y-1 flex-1 min-w-0">
                         <div className="flex flex-wrap items-center gap-2 mb-1">
                             <div className="flex items-center gap-1.5 px-2 py-0.5 bg-slate-50 rounded-full border border-slate-100 max-w-[120px]">
-                                <Avatar className="w-4 h-4 flex-shrink-0">
-                                    <AvatarImage src={info.teams?.logo_url || undefined} />
-                                    <AvatarFallback className="text-[8px]">{info.teams?.name?.[0]}</AvatarFallback>
-                                </Avatar>
+                                <OptimizedAvatar
+                                    src={info.teams?.logo_url}
+                                    fallback={info.teams?.name?.[0] || "T"}
+                                    className="w-4 h-4 flex-shrink-0"
+                                    size={32}
+                                />
                                 <span className="text-[10px] font-bold text-slate-600 truncate">
                                     {info.teams?.name}
                                 </span>
@@ -17045,7 +17032,7 @@ export async function AppLayout({ children }: { children: React.ReactNode }) {
 "use client";
 
 import { useState, useEffect } from "react";
-import { useRouter } from "next/navigation"; // ★追加
+import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -17055,48 +17042,40 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { UserPlus, Loader2, KeyRound, Lock, QrCode, Users, Copy, Share2 } from "lucide-react";
-import { acceptMemberInviteByCode, acceptMemberInvite } from "@/actions/member-invite-actions"; // ★acceptMemberInvite追加
-import { createInviteLink, joinFamily } from "@/actions/family-actions"; // ★joinFamily追加
-import { Scanner } from "@yudiel/react-qr-scanner";
-import QRCode from "qrcode";
+import { acceptMemberInviteByCode, acceptMemberInvite } from "@/actions/member-invite-actions";
+import { createInviteLink, joinFamily } from "@/actions/family-actions";
+import dynamic from "next/dynamic"; // ★追加
 import Image from "next/image";
+
+// ★修正: Scannerを動的インポート
+const Scanner = dynamic(() => import('@yudiel/react-qr-scanner').then(mod => mod.Scanner), {
+    ssr: false,
+    loading: () => <div className="flex h-full w-full items-center justify-center bg-black"><Loader2 className="h-8 w-8 animate-spin text-white" /></div>
+});
 
 type Props = {
     familyId?: string;
 };
 
 export function ConnectActionDialog({ familyId }: Props) {
-    const router = useRouter(); // ★追加
+    const router = useRouter();
     const [open, setOpen] = useState(false);
     const [activeTab, setActiveTab] = useState("code");
 
-    // --- Tab 1: コード入力用 State ---
+    // ... (stateは変更なし)
     const [code, setCode] = useState("");
     const [pin, setPin] = useState("");
     const [isSubmitting, setIsSubmitting] = useState(false);
-
-    // --- Tab 3: 家族招待用 State ---
     const [qrUrl, setQrUrl] = useState("");
     const [inviteLink, setInviteLink] = useState("");
     const [inviteLoading, setInviteLoading] = useState(false);
 
-    // ダイアログが開かれたときに招待リンクを生成（家族招待タブ用）
-    useEffect(() => {
-        if (open && activeTab === "invite" && familyId && !qrUrl) {
-            generateInviteQr();
-        }
-    }, [open, activeTab, familyId, qrUrl]);
+    // ... (executeJoinProcess, handleCodeSubmit, handleScan は変更なし)
+    // 既存のコードを維持してください
 
-    // ★共通: 連携実行処理 (NonStop対応)
-    const executeJoinProcess = async (
-        type: 'code' | 'member_token' | 'family_token',
-        val1: string,
-        val2?: string
-    ) => {
+    const executeJoinProcess = async (type: 'code' | 'member_token' | 'family_token', val1: string, val2?: string) => {
         setIsSubmitting(true);
-        // 家族参加時のようなローディングトーストを表示
         const toastId = toast.loading("連携処理中...", { description: "情報を確認して接続しています" });
-
         try {
             let res;
             if (type === 'code') {
@@ -17107,15 +17086,13 @@ export function ConnectActionDialog({ familyId }: Props) {
                 res = await joinFamily(val1);
             }
 
-            // 結果判定
             if (res && res.success) {
                 toast.success("連携に成功しました！", { id: toastId });
                 setOpen(false);
                 setCode("");
                 setPin("");
-                router.refresh(); // 画面データを更新
+                router.refresh();
             } else {
-                // ★修正: 型定義に合わせて res?.error を削除
                 const msg = res?.message || "連携に失敗しました";
                 toast.error(msg, { id: toastId });
             }
@@ -17127,7 +17104,6 @@ export function ConnectActionDialog({ familyId }: Props) {
         }
     };
 
-    // コード入力ハンドラ
     const handleCodeSubmit = async () => {
         if (!code || !pin) {
             toast.error("コードとPINを入力してください");
@@ -17136,35 +17112,24 @@ export function ConnectActionDialog({ familyId }: Props) {
         await executeJoinProcess('code', code, pin);
     };
 
-    // QRスキャンハンドラ
     const handleScan = (detectedCodes: { rawValue: string }[]) => {
-        if (detectedCodes.length === 0 || isSubmitting) return; // 処理中は無視
-
+        if (detectedCodes.length === 0 || isSubmitting) return;
         const rawValue = detectedCodes[0].rawValue;
-
         try {
             const url = new URL(rawValue);
-
-            // 自サイトのURLかどうか確認
             if (url.origin === window.location.origin) {
-
-                // パターン1: メンバー招待リンク (/invite/member/[token])
                 const memberMatch = url.pathname.match(/\/invite\/member\/([^/]+)/);
                 if (memberMatch) {
                     const token = memberMatch[1];
                     executeJoinProcess('member_token', token);
                     return;
                 }
-
-                // パターン2: 家族招待リンク (/invite/family/[token])
                 const familyMatch = url.pathname.match(/\/invite\/family\/([^/]+)/);
                 if (familyMatch) {
                     const token = familyMatch[1];
                     executeJoinProcess('family_token', token);
                     return;
                 }
-
-                // パターン3: オンボーディング用コードパラメータ (/onboarding?code=...&pin=...)
                 if (url.pathname.startsWith("/onboarding")) {
                     const codeParam = url.searchParams.get("code");
                     const pinParam = url.searchParams.get("pin");
@@ -17174,18 +17139,9 @@ export function ConnectActionDialog({ familyId }: Props) {
                     }
                 }
             }
-
-            // どれにも当てはまらない場合（単なる遷移など）
-            // window.location.href = rawValue; 
-            // ↑誤検知で遷移するとUXが悪いため、明確にアプリ内リンクでなければ無視するか、エラーを出す方が安全です。
-            // ここでは意図しないURLは無視します。
-
-        } catch {
-            // URLでない場合は無視
-        }
+        } catch { }
     };
 
-    // 家族招待QR生成
     const generateInviteQr = async () => {
         if (!familyId) return;
         setInviteLoading(true);
@@ -17193,6 +17149,9 @@ export function ConnectActionDialog({ familyId }: Props) {
             const token = await createInviteLink(familyId);
             const url = `${window.location.origin}/invite/family/${token}`;
             setInviteLink(url);
+
+            // ★修正: ここで動的インポート
+            const QRCode = (await import("qrcode")).default;
             const dataUrl = await QRCode.toDataURL(url, { margin: 2, width: 300 });
             setQrUrl(dataUrl);
         } catch (e) {
@@ -17203,6 +17162,14 @@ export function ConnectActionDialog({ familyId }: Props) {
         }
     };
 
+    useEffect(() => {
+        if (open && activeTab === "invite" && familyId && !qrUrl) {
+            generateInviteQr();
+        }
+    }, [open, activeTab, familyId, qrUrl]);
+
+    // ... (handleCopyLink, handleShareLink, render は変更なし)
+    // ただし、Scanner コンポーネントの呼び出し箇所は動的インポートされたものを使用します
     const handleCopyLink = () => {
         if (!inviteLink) return;
         navigator.clipboard.writeText(inviteLink);
@@ -17233,6 +17200,7 @@ export function ConnectActionDialog({ familyId }: Props) {
                 </Button>
             </DialogTrigger>
             <DialogContent className="sm:max-w-[425px] p-0 overflow-hidden gap-0 rounded-2xl">
+                {/* ... Header, TabsList ... */}
                 <DialogHeader className="p-6 pb-2">
                     <DialogTitle className="text-xl text-center">QRコード / 連携</DialogTitle>
                     <DialogDescription className="text-center">
@@ -17250,7 +17218,6 @@ export function ConnectActionDialog({ familyId }: Props) {
                     </div>
 
                     <div className="p-6 min-h-[350px]">
-                        {/* 1. コード入力タブ */}
                         <TabsContent value="code" className="mt-0 space-y-4 animate-in fade-in slide-in-from-bottom-2">
                             <div className="space-y-4">
                                 <div className="space-y-2">
@@ -17294,14 +17261,16 @@ export function ConnectActionDialog({ familyId }: Props) {
                             </div>
                         </TabsContent>
 
-                        {/* 2. QRスキャンタブ */}
                         <TabsContent value="scan" className="mt-0 space-y-4 animate-in fade-in slide-in-from-bottom-2">
                             <div className="rounded-2xl overflow-hidden border-2 border-slate-200 aspect-square relative bg-black">
-                                <Scanner
-                                    onScan={handleScan}
-                                    components={{ finder: true }}
-                                    styles={{ container: { width: "100%", height: "100%" } }}
-                                />
+                                {/* ★修正: 動的インポートされたScannerを使用 */}
+                                {activeTab === "scan" && (
+                                    <Scanner
+                                        onScan={handleScan}
+                                        components={{ finder: true }}
+                                        styles={{ container: { width: "100%", height: "100%" } }}
+                                    />
+                                )}
                                 {isSubmitting && (
                                     <div className="absolute inset-0 bg-black/60 flex flex-col items-center justify-center text-white z-10 backdrop-blur-sm">
                                         <Loader2 className="h-10 w-10 animate-spin mb-2" />
@@ -17322,9 +17291,7 @@ export function ConnectActionDialog({ familyId }: Props) {
                             </div>
                         </TabsContent>
 
-                        {/* 3. 家族招待タブ */}
                         <TabsContent value="invite" className="mt-0 space-y-4 animate-in fade-in slide-in-from-bottom-2 text-center">
-                            {/* ... (既存のコードと同じ) ... */}
                             {inviteLoading ? (
                                 <div className="flex flex-col items-center justify-center h-60 gap-4">
                                     <Loader2 className="h-8 w-8 animate-spin text-primary" />
@@ -18219,7 +18186,6 @@ export function CreateInfoForm({ teams, groups = [], defaultTeamId, announcement
 "use client";
 
 import { useState, useRef } from "react";
-import Papa from "papaparse";
 import { Button } from "@/components/ui/button";
 import {
     Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription, DialogTrigger
@@ -18236,8 +18202,12 @@ type Props = {
     teamId: string;
 };
 
-type PreviewRow = CsvGroupAssignmentData & {
+// PreviewRow型をローカルで定義 (CsvGroupAssignmentDataを継承)
+type PreviewRow = {
     id: string;
+    memberName: string;
+    birthday: string;
+    groupName: string;
     error?: string;
 };
 
@@ -18250,7 +18220,9 @@ export function CsvGroupManager({ teamId }: Props) {
     const [previewData, setPreviewData] = useState<PreviewRow[]>([]);
     const [resultErrors, setResultErrors] = useState<string[]>([]);
 
-    const handleDownloadTemplate = () => {
+    const handleDownloadTemplate = async () => {
+        const Papa = (await import("papaparse")).default;
+
         const csv = Papa.unparse([
             { メンバー名: "佐藤 太郎", 生年月日: "2012/04/02", 追加先グループ名: "Aチーム" },
             { メンバー名: "佐藤 太郎", 生年月日: "2012/04/02", 追加先グループ名: "投手陣" },
@@ -18265,7 +18237,9 @@ export function CsvGroupManager({ teamId }: Props) {
         document.body.removeChild(link);
     };
 
-    const processFile = (file: File) => {
+    const processFile = async (file: File) => {
+        const Papa = (await import("papaparse")).default;
+
         Papa.parse(file, {
             header: true,
             skipEmptyLines: true,
@@ -18327,7 +18301,14 @@ export function CsvGroupManager({ teamId }: Props) {
         setResultErrors([]);
 
         try {
-            const res = await bulkAssignGroups(teamId, validData);
+            // CsvGroupAssignmentData 型に合わせる
+            const payload: CsvGroupAssignmentData[] = validData.map(d => ({
+                memberName: d.memberName,
+                birthday: d.birthday,
+                groupName: d.groupName
+            }));
+
+            const res = await bulkAssignGroups(teamId, payload);
             if (res.success) {
                 toast.success(`${res.count}件の所属を追加しました`);
                 if (res.errors && res.errors.length > 0) {
@@ -18501,7 +18482,6 @@ export function CsvGroupManager({ teamId }: Props) {
 "use client";
 
 import { useState, useRef } from "react";
-import Papa from "papaparse";
 import { Button } from "@/components/ui/button";
 import {
     Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription, DialogTrigger
@@ -18511,7 +18491,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { FileUp, Loader2, Download, Copy, FileSpreadsheet, Check, Upload, Trash2, Clock } from "lucide-react";
-import { bulkManageMembers, BulkResult } from "@/actions/member-invite-actions"; // ★ここが重要
+import { bulkManageMembers } from "@/actions/member-invite-actions";
 import { toast } from "sonner";
 import { Member } from "@/types/app";
 import { cn } from "@/lib/utils";
@@ -18522,9 +18502,6 @@ import { Badge } from "@/components/ui/badge";
 type ExportableMember = Member & {
     email?: string | null;
 };
-
-// ... (残りのコードは前回提示したものと同じですが、インポートパスが解決された状態です)
-// コンパイルを通すために全量出力を求められているため、以下に続きます。
 
 type Props = {
     teamId: string;
@@ -18560,7 +18537,9 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
     const [inviteResult, setInviteResult] = useState<{ email: string; url: string; names: string[] }[] | null>(null);
     const [expiresIn, setExpiresIn] = useState("30");
 
-    const handleExport = () => {
+    const handleExport = async () => {
+        const Papa = (await import("papaparse")).default;
+
         const data = members.map(m => ({
             ID: m.id,
             名前: m.name,
@@ -18582,7 +18561,9 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
         toast.success("CSVをダウンロードしました");
     };
 
-    const handleDownloadTemplate = () => {
+    const handleDownloadTemplate = async () => {
+        const Papa = (await import("papaparse")).default;
+
         const csv = Papa.unparse([
             { ID: "", 名前: "佐藤 太郎", 生年月日: "2012/04/02", 保護者メール: "sato@example.com", 権限: "coach", 操作: "add" },
             { ID: "existing-uuid-...", 名前: "鈴木 花子", 生年月日: "2014/05/05", 保護者メール: "", 権限: "general", 操作: "edit" },
@@ -18597,8 +18578,10 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
         document.body.removeChild(link);
     };
 
-    const processFile = (file: File) => {
+    const processFile = async (file: File) => {
         setIsImporting(true);
+        const Papa = (await import("papaparse")).default;
+
         Papa.parse(file, {
             header: true,
             skipEmptyLines: true,
@@ -18975,7 +18958,6 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
                     </DialogContent>
                 </Dialog>
 
-                {/* hidden input */}
                 <input type="file" ref={fileInputRef} accept=".csv" className="hidden" onChange={handleFileChange} />
             </div>
         </>
@@ -21057,26 +21039,30 @@ export function OfflineIndicator() {
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import Image from "next/image";
-import { cn } from "@/lib/utils";
+import { cn, getResizedImageUrl } from "@/lib/utils";
 
 type Props = {
     src: string | null | undefined;
     fallback: string;
     className?: string;
     alt?: string;
+    size?: number; // 画質調整用のサイズ指定 (px)
 };
 
-export function OptimizedAvatar({ src, fallback, className, alt = "Avatar" }: Props) {
+export function OptimizedAvatar({ src, fallback, className, alt = "Avatar", size = 100 }: Props) {
+    // リサイズURLを生成
+    const optimizedSrc = getResizedImageUrl(src, size);
+
     return (
         <Avatar className={cn("relative overflow-hidden", className)}>
             {src ? (
                 <Image
-                    src={src}
+                    src={optimizedSrc}
                     alt={alt}
                     fill
-                    sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
+                    sizes="(max-width: 768px) 33vw, 100px" // 適切なsizesを指定
                     className="object-cover"
-                    priority={false} // 遅延読み込み有効
+                    priority={false} // 遅延読み込み
                 />
             ) : null}
             <AvatarFallback className="bg-slate-100 text-slate-500 font-bold">
@@ -21278,9 +21264,15 @@ export function PushNotificationManager({ hideIfSubscribed = false, className }:
 import { useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { QrCode, X } from "lucide-react";
-import { Scanner } from "@yudiel/react-qr-scanner";
+import { QrCode, X, Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import dynamic from "next/dynamic";
+
+// ★修正: ライブラリを動的インポート (SSR無効)
+const Scanner = dynamic(() => import('@yudiel/react-qr-scanner').then(mod => mod.Scanner), {
+    ssr: false,
+    loading: () => <div className="flex h-full w-full items-center justify-center bg-black"><Loader2 className="h-8 w-8 animate-spin text-white" /></div>
+});
 
 type Props = {
     onScan: (code: string) => void;
@@ -21336,17 +21328,19 @@ export function QrScannerDialog({ onScan }: Props) {
                 </DialogHeader>
 
                 <div className="aspect-square relative w-full bg-black">
-                    {/* Scannerコンポーネント: audio プロパティを削除 */}
-                    <Scanner
-                        onScan={handleScan}
-                        onError={(error) => console.error(error)}
-                        components={{
-                            finder: true, // 枠線表示のみ指定
-                        }}
-                        styles={{
-                            container: { width: "100%", height: "100%" }
-                        }}
-                    />
+                    {/* ScannerはDialogが開いた後にロードされる */}
+                    {open && (
+                        <Scanner
+                            onScan={handleScan}
+                            onError={(error) => console.error(error)}
+                            components={{
+                                finder: true,
+                            }}
+                            styles={{
+                                container: { width: "100%", height: "100%" }
+                            }}
+                        />
+                    )}
                 </div>
 
                 <div className="p-4 text-center text-xs text-slate-400 bg-slate-900">
@@ -21430,6 +21424,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
+import { OptimizedAvatar } from "@/components/optimized-avatar";
 import {
     LayoutDashboard, Calendar, Bell, Settings,
     LogOut, PlusCircle, Shield, User, ChevronDown, ChevronRight
@@ -21450,7 +21445,7 @@ type Props = {
     onNavClick?: () => void;
 };
 
-// NavItemコンポーネント (変更なし)
+// NavItemコンポーネント
 const NavItem = ({ href, icon: Icon, label, badgeCount, isActive, onClick }: { href: string; icon: any; label: string; badgeCount?: number; isActive: boolean; onClick?: () => void }) => {
     return (
         <Button
@@ -21484,9 +21479,6 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
 
     const isActive = (path: string) => pathname === path || pathname.startsWith(path + "/");
 
-    // teamsはPickされているため、フル情報を持っているglobalData.teamsを使う
-    // ただしfetchers.tsで軽量化されているため、必要な情報はteamsとglobalData.teamsでほぼ同じ
-    // 権限チェックのためにglobalData.teamsとglobalData.userRolesMapを使用
     const manageableTeams = globalData.teams.filter((t) => {
         const role = globalData.userRolesMap[t.id];
         return role === 'owner' || role === 'admin' || role === 'manager';
@@ -21510,7 +21502,6 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
 
                     {canCreate && (
                         <div className="space-y-3 pb-2">
-                            {/* ★修正: propsを削減 */}
                             <GlobalCreateEventDialog teams={manageableTeams} />
                             <GlobalCreateInfoDialog teams={manageableTeams} />
                         </div>
@@ -21568,13 +21559,19 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                                                 asChild
                                                 onClick={onNavClick}
                                             >
-                                                <Link href={`/teams/${team.id}/dashboard`} title={team.name}>
-                                                    <Avatar className="h-8 w-8 border border-white shadow-sm">
-                                                        <AvatarImage src={team.logo_url || ""} className="object-cover" />
-                                                        <AvatarFallback className={cn("text-[10px] font-bold", isTeamActive ? "bg-primary text-white" : "bg-slate-100 text-slate-500")}>
-                                                            {team.name.slice(0, 1)}
-                                                        </AvatarFallback>
-                                                    </Avatar>
+                                                <Link href={`/teams/${team.id}/dashboard`} title={team.name} className="flex items-center w-full">
+                                                    {/* ★修正: divでラップしてサイズを32px(w-8 h-8)に強制固定 */}
+                                                    <div className="relative w-8 h-8 flex-shrink-0 mr-3">
+                                                        <OptimizedAvatar
+                                                            src={team.logo_url}
+                                                            fallback={team.name.slice(0, 1)}
+                                                            className={cn(
+                                                                "w-full h-full border border-white shadow-sm",
+                                                                isTeamActive && "ring-2 ring-primary/20"
+                                                            )}
+                                                            size={64}
+                                                        />
+                                                    </div>
                                                     <div className="flex-1 overflow-hidden text-left">
                                                         <div className={cn("truncate font-bold text-sm", isTeamActive ? "text-primary" : "text-text-main")}>
                                                             {team.name}
@@ -21595,7 +21592,7 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                                     onClick={onNavClick}
                                 >
                                     <Link href="/teams/create">
-                                        <div className="w-8 h-8 rounded-full border-2 border-dashed border-slate-300 flex items-center justify-center">
+                                        <div className="w-8 h-8 rounded-full border-2 border-dashed border-slate-300 flex items-center justify-center flex-shrink-0">
                                             <PlusCircle className="h-4 w-4" />
                                         </div>
                                         <span className="text-sm font-medium">チームを作成</span>
@@ -21611,12 +21608,15 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
 
             <div className="flex-none p-6 border-t bg-slate-50/50 z-10">
                 <div className="flex items-center gap-3 mb-3 px-2">
-                    <Avatar className="h-8 w-8 border border-white shadow-md">
-                        <AvatarImage src={globalData.userAvatarUrl || ""} className="object-cover" />
-                        <AvatarFallback className="bg-primary text-white text-xs font-bold">
-                            {email[0]?.toUpperCase()}
-                        </AvatarFallback>
-                    </Avatar>
+                    {/* ★修正: こちらもdivでラップしてサイズ固定 */}
+                    <div className="relative w-8 h-8 flex-shrink-0">
+                        <OptimizedAvatar
+                            src={globalData.userAvatarUrl}
+                            fallback={email[0]?.toUpperCase()}
+                            className="w-full h-full border border-white shadow-md"
+                            size={64}
+                        />
+                    </div>
 
                     <div className="flex-1 overflow-hidden">
                         <p className="truncate text-xs font-bold text-text-main">
@@ -25142,22 +25142,70 @@ export async function getTargetEmails(teamId: string, params: TargetParams): Pro
 
 --- START OF FILE src/lib/pdf-generator.ts ---
 
-import jsPDF from "jspdf";
-import QRCode from "qrcode";
-import { addJapaneseFont } from "./pdf-font";
+import type { jsPDF } from "jspdf";
 
 export type InviteData = {
     teamName: string;
     memberName: string;
     code: string;
-    // birthMonth: number; // 削除
-    pin: string; // ★追加
+    pin: string;
     url: string;
 };
 
-export async function generateInvitationPdf(invitations: InviteData[]): Promise<jsPDF> {
+// ArrayBufferをBase64に変換するヘルパー関数
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+    let binary = '';
+    const bytes = new Uint8Array(buffer);
+    const len = bytes.byteLength;
+    for (let i = 0; i < len; i++) {
+        binary += String.fromCharCode(bytes[i]);
+    }
+    return window.btoa(binary);
+}
+
+// フォントを動的に読み込んで登録する関数
+async function loadAndRegisterFont(doc: jsPDF) {
+    const fontName = "NotoSansJP";
+    const fontFileName = "NotoSansJP-Bold.ttf";
+
+    // 既に登録済みなら何もしない
+    if (doc.existsFileInVFS(fontFileName)) {
+        return;
+    }
+
+    try {
+        // publicフォルダからフォントをフェッチ
+        const response = await fetch(`/fonts/${fontFileName}`);
+        if (!response.ok) {
+            throw new Error("Failed to load font file");
+        }
+        const buffer = await response.arrayBuffer();
+        const base64Font = arrayBufferToBase64(buffer);
+
+        // jsPDFの仮想ファイルシステム(VFS)に登録
+        doc.addFileToVFS(fontFileName, base64Font);
+        doc.addFont(fontFileName, fontName, "normal");
+        doc.setFont(fontName, "normal");
+    } catch (e) {
+        console.error("Font loading error:", e);
+        // エラー時はデフォルトフォントを使用（日本語は文字化けするが処理は止めない）
+    }
+}
+
+export async function generateInvitationPdf(invitations: InviteData[]) {
+    // ライブラリの動的インポート
+    const [
+        { default: jsPDF },
+        { default: QRCode },
+    ] = await Promise.all([
+        import("jspdf"),
+        import("qrcode"),
+    ]);
+
     const doc = new jsPDF();
-    addJapaneseFont(doc);
+
+    // ★修正: フォントファイルをここで非同期読み込み
+    await loadAndRegisterFont(doc);
 
     const pageWidth = doc.internal.pageSize.getWidth();
     const pageHeight = doc.internal.pageSize.getHeight();
@@ -25211,7 +25259,7 @@ export async function generateInvitationPdf(invitations: InviteData[]): Promise<
         const linkText = "▼ または、ブラウザで開く";
         doc.text(linkText, pageWidth / 2, stepY + 100, { align: "center" });
 
-        // --- 4. 連携情報 (PIN表示に変更) ---
+        // --- 4. 連携情報 (PIN表示) ---
         const infoY = 210;
         doc.setDrawColor(34, 85, 204);
         doc.setLineWidth(0.5);
@@ -25252,8 +25300,11 @@ export async function generateInvitationPdf(invitations: InviteData[]): Promise<
         doc.setTextColor(0, 0, 0);
         doc.text(data.code, codeX, valueY, { charSpace: 3 });
 
-        // 3. PINコード (★ここを変更)
-        addJapaneseFont(doc);
+        // 3. PINコード
+        // 日本語フォントに戻す処理は loadAndRegisterFont でグローバルにセットされているため不要ですが、
+        // もし部分的にフォントを変える場合はここで doc.setFont("NotoSansJP") を呼ぶ
+        doc.setFont("NotoSansJP", "normal");
+
         const pinX = margin + 120;
         doc.setFontSize(10);
         doc.setTextColor(100, 100, 100);
@@ -25263,7 +25314,8 @@ export async function generateInvitationPdf(invitations: InviteData[]): Promise<
         doc.setTextColor(0, 0, 0);
         doc.text(data.pin, pinX, valueY, { charSpace: 3 });
 
-        addJapaneseFont(doc);
+        // 元のフォントに戻す
+        doc.setFont("NotoSansJP", "normal");
 
         doc.setFontSize(9);
         doc.setTextColor(150, 150, 150);
@@ -25597,25 +25649,21 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
-// ★追加: Supabase Storageの画像リサイズ用ヘルパー
+// 画像リサイズ用ヘルパー
 export function getResizedImageUrl(url: string | null | undefined, width: number = 100, quality: number = 80): string {
   if (!url) return "";
+  if (url.startsWith("data:") || url.startsWith("blob:")) return url;
 
-  // Supabase StorageのURLかチェック
-  if (url.includes("supabase.co/storage/v1/object/public")) {
-    // 既にクエリパラメータがある場合は & でつなぐ、なければ ? で開始
-    const separator = url.includes("?") ? "&" : "?";
-    // render/image エンドポイント経由でのリサイズ指定
-    // 注意: Supabaseプロジェクトの設定で Image Transformation が有効になっている必要があります
-    // 無料プランでも基本的なリサイズは機能しますが、
-    // 確実に動作させるには `transform` 構文ではなく Next.js の Image Optimization を噛ませるのが一般的です。
-    // ここでは簡易的な cache-bust 対策と、将来的な transform 対応のための基盤とします。
-
-    // Supabase Proプラン以上であれば以下が機能します:
-    // return `${url}${separator}width=${width}&quality=${quality}&resize=cover`;
-
-    return url;
+  // Supabase StorageのURLかどうかを判定
+  // publicバケットのURL形式: .../storage/v1/object/public/...
+  if (url.includes("/storage/v1/object/public/")) {
+    // 変換用エンドポイント: .../storage/v1/render/image/public/...
+    // ※ プロジェクト設定でImage Transformationが有効になっている必要があります
+    const baseUrl = url.replace("/storage/v1/object/public/", "/storage/v1/render/image/public/");
+    const separator = baseUrl.includes("?") ? "&" : "?";
+    return `${baseUrl}${separator}width=${width}&quality=${quality}&resize=cover`;
   }
+
   return url;
 }
 
@@ -25693,7 +25741,13 @@ export type UnifiedMember = Member & {
     is_owner?: boolean;
     email?: string | null;
     pin?: string | null;
-    invite_token?: string | null; // ★追加: 招待リンク用トークン
+    invite_token?: string | null;
+};
+
+// ★追加: 出欠リスト表示用のメンバー型
+export type MemberForList = Member & {
+    teams: { category: string } | null;
+    groups: { id: string; name: string }[];
 };
 
 export type GlobalData = {

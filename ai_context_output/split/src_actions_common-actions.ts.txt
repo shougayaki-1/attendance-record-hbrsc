@@ -17,8 +17,7 @@ export async function fetchTeamResources(teamIds: string[]) {
         };
     }
 
-    // 権限チェックはRLSで行われるため、ここでは取得処理のみ行う
-    // 複数のクエリを並列実行
+    // 複数のクエリを並列実行して高速化
     const [et, lt, dt, at, gr] = await Promise.all([
         supabase.from("event_templates").select("*").in("team_id", teamIds).order("created_at", { ascending: false }),
         supabase.from("location_templates").select("*").in("team_id", teamIds).order("created_at", { ascending: false }),

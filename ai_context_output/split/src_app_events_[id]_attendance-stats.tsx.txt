@@ -1,14 +1,12 @@
 "use client";
 
 import { useMemo } from "react";
-import { MemberForList } from "./attendance-list";
-import { Attendance } from "@/types/app";
+import { MemberForList, Attendance } from "@/types/app"; // ★修正: typesからインポート
 import { ATTENDANCE_STATUS, TEAM_CATEGORY } from "@/lib/constants";
 import { getGradeLabel, GradeConfig } from "@/lib/grade-logic";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from "recharts";
-import { Badge } from "@/components/ui/badge";
 
 type Props = {
     members: MemberForList[];
@@ -178,7 +176,7 @@ export function AttendanceStats({ members, attendances, fMonth, fDay, gradeConfi
                                     <h4 className="text-xs font-bold text-slate-400 mb-2 uppercase tracking-wider">学年別</h4>
                                     <div className="space-y-1">
                                         {Object.entries(stats.gradeStats)
-                                            .sort((a, b) => a[0].localeCompare(b[0])) // 学年順ソートは簡易的に文字列比較
+                                            .sort((a, b) => a[0].localeCompare(b[0]))
                                             .map(([grade, data]) => (
                                                 <StatRow key={grade} label={grade} data={data} />
                                             ))}

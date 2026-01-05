@@ -143,8 +143,8 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                                                 onClick={onNavClick}
                                             >
                                                 <Link href={`/teams/${team.id}/dashboard`} title={team.name} className="flex items-center w-full">
-                                                    {/* ★修正: divでラップしてサイズを32px(w-8 h-8)に強制固定 */}
-                                                    <div className="relative w-8 h-8 flex-shrink-0 mr-3">
+                                                    {/* ★修正: divでラップしてサイズを32px(w-8 h-8)に強制固定。style属性も併用して確実にサイズを守る */}
+                                                    <div className="relative w-8 h-8 flex-shrink-0 mr-3" style={{ width: '32px', height: '32px' }}>
                                                         <OptimizedAvatar
                                                             src={team.logo_url}
                                                             fallback={team.name.slice(0, 1)}
@@ -192,7 +192,7 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
             <div className="flex-none p-6 border-t bg-slate-50/50 z-10">
                 <div className="flex items-center gap-3 mb-3 px-2">
                     {/* ★修正: こちらもdivでラップしてサイズ固定 */}
-                    <div className="relative w-8 h-8 flex-shrink-0">
+                    <div className="relative w-8 h-8 flex-shrink-0" style={{ width: '32px', height: '32px' }}>
                         <OptimizedAvatar
                             src={globalData.userAvatarUrl}
                             fallback={email[0]?.toUpperCase()}

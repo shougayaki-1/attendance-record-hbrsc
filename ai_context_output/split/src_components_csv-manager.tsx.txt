@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useRef } from "react";
-import Papa from "papaparse";
 import { Button } from "@/components/ui/button";
 import {
     Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription, DialogTrigger
@@ -11,7 +10,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { FileUp, Loader2, Download, Copy, FileSpreadsheet, Check, Upload, Trash2, Clock } from "lucide-react";
-import { bulkManageMembers, BulkResult } from "@/actions/member-invite-actions"; // ★ここが重要
+import { bulkManageMembers } from "@/actions/member-invite-actions";
 import { toast } from "sonner";
 import { Member } from "@/types/app";
 import { cn } from "@/lib/utils";
@@ -22,9 +21,6 @@ import { Badge } from "@/components/ui/badge";
 type ExportableMember = Member & {
     email?: string | null;
 };
-
-// ... (残りのコードは前回提示したものと同じですが、インポートパスが解決された状態です)
-// コンパイルを通すために全量出力を求められているため、以下に続きます。
 
 type Props = {
     teamId: string;
@@ -60,7 +56,9 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
     const [inviteResult, setInviteResult] = useState<{ email: string; url: string; names: string[] }[] | null>(null);
     const [expiresIn, setExpiresIn] = useState("30");
 
-    const handleExport = () => {
+    const handleExport = async () => {
+        const Papa = (await import("papaparse")).default;
+
         const data = members.map(m => ({
             ID: m.id,
             名前: m.name,
@@ -82,7 +80,9 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
         toast.success("CSVをダウンロードしました");
     };
 
-    const handleDownloadTemplate = () => {
+    const handleDownloadTemplate = async () => {
+        const Papa = (await import("papaparse")).default;
+
         const csv = Papa.unparse([
             { ID: "", 名前: "佐藤 太郎", 生年月日: "2012/04/02", 保護者メール: "sato@example.com", 権限: "coach", 操作: "add" },
             { ID: "existing-uuid-...", 名前: "鈴木 花子", 生年月日: "2014/05/05", 保護者メール: "", 権限: "general", 操作: "edit" },
@@ -97,8 +97,10 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
         document.body.removeChild(link);
     };
 
-    const processFile = (file: File) => {
+    const processFile = async (file: File) => {
         setIsImporting(true);
+        const Papa = (await import("papaparse")).default;
+
         Papa.parse(file, {
             header: true,
             skipEmptyLines: true,
@@ -475,7 +477,6 @@ export function CsvManager({ teamId, members, fMonth, fDay, gradeConfig, teamCat
                     </DialogContent>
                 </Dialog>
 
-                {/* hidden input */}
                 <input type="file" ref={fileInputRef} accept=".csv" className="hidden" onChange={handleFileChange} />
             </div>
         </>

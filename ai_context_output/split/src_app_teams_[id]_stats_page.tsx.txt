@@ -1,9 +1,9 @@
 import { createClient } from "@/utils/supabase/server";
-import { ChartsClient } from "./charts-client"; // ★修正: 通常のインポートに戻す
 import { redirect } from "next/navigation";
 import { Role, hasRole } from "@/lib/permissions";
 import { ROLES } from "@/lib/constants";
 import { EventForStats } from "@/types/app";
+import { LazyCharts } from "./lazy-charts"; // ★修正: ラッパーをインポート
 
 export default async function TeamStatsPage({ params }: { params: Promise<{ id: string }> }) {
     const { id: teamId } = await params;
@@ -56,7 +56,7 @@ export default async function TeamStatsPage({ params }: { params: Promise<{ id: 
     }));
 
     return (
-        <ChartsClient
+        <LazyCharts
             category={team.category || "general"}
             events={formattedEvents}
             members={members || []}
