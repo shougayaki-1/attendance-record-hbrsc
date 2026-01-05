@@ -6,8 +6,7 @@ import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-// import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar"; // 削除
-import { OptimizedAvatar } from "@/components/optimized-avatar"; // 追加
+import { OptimizedAvatar } from "@/components/optimized-avatar";
 import {
     LayoutDashboard, Calendar, Bell, Settings,
     LogOut, PlusCircle, Shield, User, ChevronDown, ChevronRight
@@ -28,7 +27,7 @@ type Props = {
     onNavClick?: () => void;
 };
 
-// NavItemコンポーネント (変更なし)
+// NavItemコンポーネント
 const NavItem = ({ href, icon: Icon, label, badgeCount, isActive, onClick }: { href: string; icon: any; label: string; badgeCount?: number; isActive: boolean; onClick?: () => void }) => {
     return (
         <Button
@@ -143,11 +142,14 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                                                 onClick={onNavClick}
                                             >
                                                 <Link href={`/teams/${team.id}/dashboard`} title={team.name}>
-                                                    {/* 修正: OptimizedAvatarを使用 */}
+                                                    {/* 修正: min-w, min-h を追加してサイズを強制固定 */}
                                                     <OptimizedAvatar
                                                         src={team.logo_url}
                                                         fallback={team.name.slice(0, 1)}
-                                                        className={cn("h-8 w-8 border border-white shadow-sm", isTeamActive && "ring-2 ring-primary/20")}
+                                                        className={cn(
+                                                            "h-8 w-8 min-h-8 min-w-8 border border-white shadow-sm shrink-0",
+                                                            isTeamActive && "ring-2 ring-primary/20"
+                                                        )}
                                                         size={64}
                                                     />
                                                     <div className="flex-1 overflow-hidden text-left">
@@ -186,11 +188,11 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
 
             <div className="flex-none p-6 border-t bg-slate-50/50 z-10">
                 <div className="flex items-center gap-3 mb-3 px-2">
-                    {/* 修正: OptimizedAvatarを使用 */}
+                    {/* 修正: こちらもサイズを強制固定 */}
                     <OptimizedAvatar
                         src={globalData.userAvatarUrl}
                         fallback={email[0]?.toUpperCase()}
-                        className="h-8 w-8 border border-white shadow-md"
+                        className="h-8 w-8 min-h-8 min-w-8 border border-white shadow-md shrink-0"
                         size={64}
                     />
 
