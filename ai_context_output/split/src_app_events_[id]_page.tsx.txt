@@ -50,10 +50,9 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
     const [lt, dt, rawMembers, attendances, familyUser] = await Promise.all([
         supabase.from("location_templates").select("*").eq("team_id", event.team_id),
         supabase.from("description_templates").select("*").eq("team_id", event.team_id),
-        // ★修正: グループ情報も取得する
         supabase.from("members")
             .select(`
-                id, name, graduation_year, avatar_url, status, family_id,
+                id, name, graduation_year, avatar_url, status, family_id, role,
                 teams(category),
                 group_members(
                     groups(id, name)
@@ -86,10 +85,8 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
 
     const attendedMemberIds = new Set(attendances.data?.map(a => a.member_id));
 
-    // ★修正: データ整形と型変換
     const members: any[] = (rawMembers.data || []).map((m: any) => {
         const t = Array.isArray(m.teams) ? m.teams[0] : m.teams;
-        // group_members -> groups の整形
         const groups = m.group_members?.map((gm: any) => {
             const g = Array.isArray(gm.groups) ? gm.groups[0] : gm.groups;
             return g ? { id: g.id, name: g.name } : null;
@@ -102,6 +99,7 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
             avatar_url: m.avatar_url,
             status: m.status,
             family_id: m.family_id,
+            role: m.role, // roleを追加
             teams: t ? { category: t.category } : null,
             groups: groups
         };
@@ -119,10 +117,6 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
 
     let myChildren: any[] = [];
     if (familyUser.data) {
-        // ここは別途取得せず、整形済みmembersから探す方が効率的だが、
-        // 既存ロジック(対象外の子供も表示するかどうか等)への影響を最小限にするため、
-        // ここでは自分の子供を表示するロジックは維持しつつ、membersデータを使用する形にはしないでおく
-        // (ただし、実際の運用ではmembersからフィルタリングしたほうが整合性が高い)
         const { data: children } = await supabase.from("members").select("id, name, avatar_url, graduation_year, family_id").eq("family_id", familyUser.data.family_id).eq("team_id", event.team_id);
 
         myChildren = (children || []).filter(child => {
@@ -139,7 +133,6 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
         <div className="max-w-3xl mx-auto space-y-8 pb-24 p-4 md:p-8 text-left">
             <Card className="border-0 shadow-soft rounded-[2rem] overflow-hidden bg-white">
                 <CardContent className="p-6 md:p-8 space-y-6">
-                    {/* flex-col md:flex-row でレスポンシブ対応 */}
                     <div className="flex flex-col md:flex-row justify-between items-start gap-4">
                         <div className="min-w-0 w-full">
                             <div className="flex flex-wrap items-center gap-2 mb-3">

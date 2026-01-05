@@ -3,7 +3,7 @@
 import { useState, useOptimistic, startTransition } from "react";
 import { updateAttendanceByToken } from "@/actions/public-actions";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea"; // Input -> Textarea
 import { CheckCircle2, XCircle, Clock, LogOut } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -109,12 +109,12 @@ export function PublicAttendanceToggle({ token, memberId, initialStatus, initial
                 </ToggleGroupItem>
             </ToggleGroup>
 
-            <Input
+            <Textarea
                 placeholder="備考 (遅刻・早退の時間や理由など)"
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 onBlur={handleNoteBlur}
-                className="text-sm bg-slate-50 border-slate-200 rounded-xl h-10"
+                className="text-sm bg-slate-50 border-slate-200 rounded-xl min-h-[60px] resize-y"
             />
         </div>
     );

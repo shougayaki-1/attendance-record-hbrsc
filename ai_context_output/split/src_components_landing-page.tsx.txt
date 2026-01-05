@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import {
     CheckSquare,
     Mail,
-    Smartphone, // 追加
+    Smartphone,
     WifiOff,
     Shield,
     Calendar,
@@ -29,7 +29,11 @@ import {
     TrendingUp,
     PieChart as PieIcon,
     Smile,
-    UserPlus
+    UserPlus,
+    FileText,
+    Copy,
+    CalendarClock,
+    Bell // ここに追加
 } from "lucide-react";
 
 // スタートアップダイアログの内容コンポーネント
@@ -270,17 +274,18 @@ export function LandingPage() {
                     </div>
                 </section>
 
-                {/* 3. 管理者メリット - Automation */}
+                {/* 3. 管理者メリット - Automation & Template */}
                 <section className="w-full py-16 md:py-24 bg-white">
                     <div className="container px-4 md:px-6 mx-auto">
-                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
+                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 items-start">
                             <div className="space-y-8 order-2 lg:order-1">
                                 <div className="inline-flex items-center rounded-lg bg-blue-100 px-3 py-1 text-sm font-medium text-blue-800">
                                     Automation & Efficiency
                                 </div>
                                 <h2 className="text-3xl font-extrabold text-slate-900 sm:text-4xl leading-tight">
                                     「まだですか？」の催促も、<br />
-                                    集計作業も、すべて自動で。
+                                    テンプレートで配信も。<br />
+                                    すべて自動で効率化。
                                 </h2>
                                 <p className="text-slate-500 text-lg">
                                     あなたの貴重な時間を、連絡業務ではなく、子供たちの指導や応援に使ってください。
@@ -290,7 +295,7 @@ export function LandingPage() {
                                         <div className="bg-green-100 p-2 rounded-full text-green-600 mt-0.5"><BellRing className="h-5 w-5" /></div>
                                         <div>
                                             <span className="font-bold text-slate-800 block text-lg">未回答者への自動リマインド</span>
-                                            <span className="text-slate-500">締切前になっても回答がない人だけを狙い撃ちで自動通知。管理者が一人ひとり連絡する必要はありません。</span>
+                                            <span className="text-slate-500">締切前になっても回答がない人だけを狙い撃ちで自動通知。個別の連絡は不要です。</span>
                                         </div>
                                     </li>
                                     <li className="flex items-start gap-4">
@@ -301,79 +306,88 @@ export function LandingPage() {
                                         </div>
                                     </li>
                                     <li className="flex items-start gap-4">
-                                        <div className="bg-green-100 p-2 rounded-full text-green-600 mt-0.5"><CheckSquare className="h-5 w-5" /></div>
+                                        <div className="bg-green-100 p-2 rounded-full text-green-600 mt-0.5"><FileText className="h-5 w-5" /></div>
                                         <div>
-                                            <span className="font-bold text-slate-800 block text-lg">テンプレート・定型文</span>
-                                            <span className="text-slate-500">「いつもの練習場所」「雨天時の連絡」はテンプレート化。入力の手間をゼロに。</span>
+                                            <span className="font-bold text-slate-800 block text-lg">強力なテンプレート機能</span>
+                                            <span className="text-slate-500">毎回同じ内容を入力する必要はありません。雛形を選んで、即配信。</span>
+
+                                            {/* テンプレート詳細カード */}
+                                            <div className="grid grid-cols-2 gap-3 mt-4">
+                                                <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
+                                                    <div className="flex items-center gap-2 mb-1">
+                                                        <CalendarClock className="h-4 w-4 text-blue-600" />
+                                                        <span className="text-xs font-bold">イベント雛形</span>
+                                                    </div>
+                                                    <p className="text-[10px] text-slate-500">「毎週土曜の練習」など、曜日や時間を固定して雛形化。</p>
+                                                </div>
+                                                <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
+                                                    <div className="flex items-center gap-2 mb-1">
+                                                        <MapPin className="h-4 w-4 text-orange-500" />
+                                                        <span className="text-xs font-bold">場所テンプレ</span>
+                                                    </div>
+                                                    <p className="text-[10px] text-slate-500">よく使うグラウンドや体育館の地図情報を保存。</p>
+                                                </div>
+                                                <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
+                                                    <div className="flex items-center gap-2 mb-1">
+                                                        <Copy className="h-4 w-4 text-green-600" />
+                                                        <span className="text-xs font-bold">詳細定型文</span>
+                                                    </div>
+                                                    <p className="text-[10px] text-slate-500">「雨天決行」「持ち物リスト」などをワンタップで挿入。</p>
+                                                </div>
+                                                <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
+                                                    <div className="flex items-center gap-2 mb-1">
+                                                        <Bell className="h-4 w-4 text-red-500" />
+                                                        <span className="text-xs font-bold">お知らせ雛形</span>
+                                                    </div>
+                                                    <p className="text-[10px] text-slate-500">急な「中止連絡」や「変更連絡」もテンプレートから。</p>
+                                                </div>
+                                            </div>
                                         </div>
                                     </li>
                                 </ul>
                             </div>
 
-                            {/* UI Mock: 出欠集計画面風 */}
+                            {/* UI Mock: テンプレート選択画面風 */}
                             <div className="order-1 lg:order-2 bg-slate-50 rounded-[2.5rem] p-4 md:p-8 border border-slate-100 shadow-inner">
                                 <div className="space-y-4">
+                                    <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-100">
+                                        <div className="flex items-center justify-between border-b pb-3 mb-3">
+                                            <h3 className="font-bold text-slate-700">イベント作成</h3>
+                                            <Badge variant="outline" className="text-xs">テンプレート使用</Badge>
+                                        </div>
+                                        <div className="space-y-3">
+                                            <div className="space-y-1">
+                                                <label className="text-xs font-bold text-slate-400">雛形から読み込む</label>
+                                                <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl flex items-center gap-3 cursor-pointer hover:bg-blue-100 transition-colors">
+                                                    <CalendarClock className="h-5 w-5 text-blue-600" />
+                                                    <span className="text-sm font-bold text-blue-700">通常練習（土曜日）</span>
+                                                    <CheckCircle2 className="h-4 w-4 text-blue-600 ml-auto" />
+                                                </div>
+                                            </div>
+                                            <div className="space-y-2 opacity-60">
+                                                <div className="h-8 bg-slate-100 rounded-lg w-full"></div>
+                                                <div className="h-20 bg-slate-100 rounded-lg w-full"></div>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* 出欠集計風（既存） */}
                                     <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
                                         <div className="bg-[#f0fdf4] p-3 rounded-lg text-center shadow-sm">
-                                            <div className="text-2xl font-bold text-green-600">1</div>
+                                            <div className="text-2xl font-bold text-green-600">12</div>
                                             <div className="text-xs font-bold text-green-600">出席</div>
                                         </div>
                                         <div className="bg-[#fefce8] p-3 rounded-lg text-center shadow-sm">
-                                            <div className="text-2xl font-bold text-yellow-600">0</div>
-                                            <div className="text-xs font-bold text-yellow-600">遅刻/早退</div>
+                                            <div className="text-2xl font-bold text-yellow-600">2</div>
+                                            <div className="text-xs font-bold text-yellow-600">遅刻</div>
                                         </div>
                                         <div className="bg-[#fef2f2] p-3 rounded-lg text-center shadow-sm">
                                             <div className="text-2xl font-bold text-red-500">1</div>
                                             <div className="text-xs font-bold text-red-500">欠席</div>
                                         </div>
                                         <div className="bg-[#f8fafc] p-3 rounded-lg text-center shadow-sm">
-                                            <div className="text-2xl font-bold text-slate-500">7</div>
+                                            <div className="text-2xl font-bold text-slate-500">5</div>
                                             <div className="text-xs font-bold text-slate-500">未回答</div>
-                                        </div>
-                                    </div>
-                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                        <div className="bg-white rounded-2xl p-4 shadow-sm">
-                                            <div className="text-sm font-bold text-slate-500 mb-4">全体構成</div>
-                                            <div className="flex items-center justify-center relative aspect-square max-h-40 mx-auto">
-                                                <div className="w-32 h-32 rounded-full relative" style={{
-                                                    background: `conic-gradient(
-                                                        #dc2626 0deg 40deg, 
-                                                        #16a34a 40deg 90deg, 
-                                                        #cbd5e1 90deg 360deg
-                                                    )`
-                                                }}>
-                                                    <div className="absolute inset-4 bg-white rounded-full flex flex-col items-center justify-center">
-                                                        <div className="text-3xl font-bold text-slate-800">9</div>
-                                                        <div className="text-[10px] font-bold text-slate-400">TOTAL</div>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        </div>
-                                        <div className="bg-white rounded-2xl p-4 shadow-sm overflow-hidden">
-                                            <div className="text-sm font-bold text-slate-500 mb-3 border-b pb-2">内訳詳細</div>
-                                            <div className="space-y-3">
-                                                <div className="space-y-1">
-                                                    <div className="text-xs font-bold text-slate-400">学年別</div>
-                                                    {[
-                                                        { label: "OB/OG", val: "0/1", bar: "w-0", type: "欠1" },
-                                                        { label: "小1", val: "1/1", bar: "w-full bg-green-500", type: "" },
-                                                        { label: "小2", val: "0/3", bar: "w-0", type: "未3" }
-                                                    ].map((item, i) => (
-                                                        <div key={i} className="flex items-center text-xs py-1 border-b border-slate-50 last:border-0">
-                                                            <div className="w-12 font-bold text-slate-700">{item.label}</div>
-                                                            <div className="flex-1 px-2">
-                                                                <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
-                                                                    <div className={`h-full rounded-full ${item.bar}`}></div>
-                                                                </div>
-                                                            </div>
-                                                            <div className="w-14 text-right flex justify-end gap-2">
-                                                                <span className="font-bold">{item.val}</span>
-                                                                {item.type && <span className={`text-[10px] ${item.type.includes('欠') ? 'text-red-500' : 'text-slate-400'}`}>{item.type}</span>}
-                                                            </div>
-                                                        </div>
-                                                    ))}
-                                                </div>
-                                            </div>
                                         </div>
                                     </div>
                                 </div>

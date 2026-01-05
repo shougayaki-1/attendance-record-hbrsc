@@ -1,24 +1,42 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, useTransition } from "react";
 import { useParams } from "next/navigation";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { Bell } from "lucide-react";
+import { Bell, Loader2 } from "lucide-react";
 import { CreateInfoForm } from "@/components/create-info-form";
 import { GlobalData } from "@/types/app";
+import { fetchTeamResources } from "@/actions/common-actions"; // 追加
 
 type Props = {
     teams: GlobalData['teams'];
-    groups: GlobalData['groups'];
-    announcementTemplates?: GlobalData['announcementTemplates'];
 };
 
-export function GlobalCreateInfoDialog({ teams, groups, announcementTemplates = [] }: Props) {
+export function GlobalCreateInfoDialog({ teams }: Props) {
     const [open, setOpen] = useState(false);
     const params = useParams();
     const contextTeamId = params?.id as string;
     const formKey = open ? `info-open-${contextTeamId || 'default'}` : "closed";
+
+    const [isPending, startTransition] = useTransition();
+    const [resources, setResources] = useState<any>({
+        groups: [], announcementTemplates: []
+    });
+    const [isLoaded, setIsLoaded] = useState(false);
+
+    useEffect(() => {
+        if (open && !isLoaded && teams.length > 0) {
+            startTransition(async () => {
+                const teamIds = teams.map(t => t.id);
+                const res = await fetchTeamResources(teamIds);
+                if (res) {
+                    setResources(res);
+                    setIsLoaded(true);
+                }
+            });
+        }
+    }, [open, isLoaded, teams]);
 
     if (teams.length === 0) return null;
 
@@ -43,14 +61,20 @@ export function GlobalCreateInfoDialog({ teams, groups, announcementTemplates = 
                     </DialogDescription>
                 </DialogHeader>
 
-                <CreateInfoForm
-                    key={formKey}
-                    teams={teams}
-                    groups={groups}
-                    defaultTeamId={contextTeamId}
-                    announcementTemplates={announcementTemplates}
-                    onSuccess={() => setOpen(false)} // ★追加: 作成時にダイアログを閉じる
-                />
+                {isPending || !isLoaded ? (
+                    <div className="flex justify-center py-10">
+                        <Loader2 className="animate-spin text-primary h-8 w-8" />
+                    </div>
+                ) : (
+                    <CreateInfoForm
+                        key={formKey}
+                        teams={teams}
+                        groups={resources.groups}
+                        defaultTeamId={contextTeamId}
+                        announcementTemplates={resources.announcementTemplates}
+                        onSuccess={() => setOpen(false)}
+                    />
+                )}
             </DialogContent>
         </Dialog>
     );

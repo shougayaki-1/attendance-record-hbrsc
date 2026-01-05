@@ -51,10 +51,10 @@ export function AttendanceRow({
     };
 
     return (
-        <TableRow className="h-16 hover:bg-slate-50/50">
-            <TableCell className="pl-4">
+        <TableRow className="hover:bg-slate-50/50">
+            <TableCell className="pl-4 align-top py-4">
                 <div className="flex items-center gap-3">
-                    <Avatar className="h-9 w-9 border border-slate-100">
+                    <Avatar className="h-9 w-9 border border-slate-100 shrink-0">
                         <AvatarImage src={member.avatar_url || ""} />
                         <AvatarFallback className="bg-slate-100 text-slate-500 font-bold text-xs">
                             {member.name[0]}
@@ -64,25 +64,25 @@ export function AttendanceRow({
                         <span className="font-bold text-sm text-slate-700">{member.name}</span>
                         <span className="text-[10px] text-slate-400 font-bold">
                             {member.teams?.category === TEAM_CATEGORY.SCHOOL
-                                ? getGradeLabel(member.graduation_year, undefined, fMonth, fDay)
+                                ? (member.role && member.role !== 'general' ? "スタッフ" : getGradeLabel(member.graduation_year, undefined, fMonth, fDay))
                                 : "一般"}
                         </span>
                     </div>
                 </div>
             </TableCell>
-            <TableCell className="text-center">
+            <TableCell className="text-center align-top py-4">
                 {renderBadge()}
             </TableCell>
-            <TableCell className="text-xs text-slate-500 hidden md:table-cell">
+            <TableCell className="text-xs text-slate-500 hidden md:table-cell align-top py-4">
                 {attendance?.note && (
-                    <div className="bg-yellow-50 p-2 rounded-lg border border-yellow-100 truncate max-w-[150px] text-[10px] font-medium text-yellow-800 flex items-center gap-1">
-                        <MessageSquare size={12} className="flex-shrink-0" />
-                        <span className="truncate">{attendance.note}</span>
+                    <div className="bg-yellow-50 p-2 rounded-lg border border-yellow-100 text-[10px] font-medium text-yellow-800 flex items-start gap-1">
+                        <MessageSquare size={12} className="flex-shrink-0 mt-0.5" />
+                        <span className="whitespace-pre-wrap break-all leading-relaxed">{attendance.note}</span>
                     </div>
                 )}
             </TableCell>
             {canVerify && (
-                <TableCell className="text-center">
+                <TableCell className="text-center align-top py-4">
                     <CoachCheckButton
                         attendanceId={attendance?.id || ""}
                         initialVerified={attendance?.is_verified || false}
@@ -91,7 +91,7 @@ export function AttendanceRow({
                 </TableCell>
             )}
             {canEdit && (
-                <TableCell className="pr-2 text-right">
+                <TableCell className="pr-2 text-right align-top py-4">
                     <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                             <Button variant="ghost" size="icon" className="h-8 w-8 rounded-full text-slate-400 hover:text-slate-600">

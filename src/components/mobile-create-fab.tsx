@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { Plus, CalendarPlus, Bell } from "lucide-react";
+import { useState, useEffect, useTransition } from "react";
+import { Plus, CalendarPlus, Bell, Loader2 } from "lucide-react";
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -13,19 +13,37 @@ import { Button } from "@/components/ui/button";
 import { CreateEventForm } from "@/components/create-event-form";
 import { CreateInfoForm } from "@/components/create-info-form";
 import { GlobalData } from "@/types/app";
+import { fetchTeamResources } from "@/actions/common-actions"; // 追加
 
 type Props = {
     teams: GlobalData['teams'];
-    groups: GlobalData['groups'];
-    eventTemplates: GlobalData['eventTemplates'];
-    locationTemplates: GlobalData['locationTemplates'];
-    descTemplates: GlobalData['descTemplates'];
-    announcementTemplates: GlobalData['announcementTemplates'];
 };
 
-export function MobileCreateFab({ teams, groups, eventTemplates, locationTemplates, descTemplates, announcementTemplates }: Props) {
+export function MobileCreateFab({ teams }: Props) {
     const [openEvent, setOpenEvent] = useState(false);
     const [openInfo, setOpenInfo] = useState(false);
+
+    const [isPending, startTransition] = useTransition();
+    const [resources, setResources] = useState<any>({
+        groups: [], eventTemplates: [], locationTemplates: [], descTemplates: [], announcementTemplates: []
+    });
+    const [isLoaded, setIsLoaded] = useState(false);
+
+    // いずれかのダイアログが開いたらデータを取得
+    const anyOpen = openEvent || openInfo;
+
+    useEffect(() => {
+        if (anyOpen && !isLoaded && teams.length > 0) {
+            startTransition(async () => {
+                const teamIds = teams.map(t => t.id);
+                const res = await fetchTeamResources(teamIds);
+                if (res) {
+                    setResources(res);
+                    setIsLoaded(true);
+                }
+            });
+        }
+    }, [anyOpen, isLoaded, teams]);
 
     if (!teams || teams.length === 0) return null;
 
@@ -60,14 +78,20 @@ export function MobileCreateFab({ teams, groups, eventTemplates, locationTemplat
                         </DialogDescription>
                     </DialogHeader>
                     <div className="p-6">
-                        <CreateEventForm
-                            teams={teams}
-                            groups={groups}
-                            eventTemplates={eventTemplates}
-                            locationTemplates={locationTemplates}
-                            descTemplates={descTemplates}
-                            onSuccess={() => setOpenEvent(false)} // ★この行が重要です
-                        />
+                        {isPending || !isLoaded ? (
+                            <div className="flex justify-center py-10">
+                                <Loader2 className="animate-spin text-primary h-8 w-8" />
+                            </div>
+                        ) : (
+                            <CreateEventForm
+                                teams={teams}
+                                groups={resources.groups}
+                                eventTemplates={resources.eventTemplates}
+                                locationTemplates={resources.locationTemplates}
+                                descTemplates={resources.descTemplates}
+                                onSuccess={() => setOpenEvent(false)}
+                            />
+                        )}
                     </div>
                 </DialogContent>
             </Dialog>
@@ -80,12 +104,18 @@ export function MobileCreateFab({ teams, groups, eventTemplates, locationTemplat
                             チームメンバーへのお知らせを作成・配信します。
                         </DialogDescription>
                     </DialogHeader>
-                    <CreateInfoForm
-                        teams={teams}
-                        groups={groups}
-                        announcementTemplates={announcementTemplates}
-                        onSuccess={() => setOpenInfo(false)} // お知らせフォームにも適用
-                    />
+                    {isPending || !isLoaded ? (
+                        <div className="flex justify-center py-10">
+                            <Loader2 className="animate-spin text-primary h-8 w-8" />
+                        </div>
+                    ) : (
+                        <CreateInfoForm
+                            teams={teams}
+                            groups={resources.groups}
+                            announcementTemplates={resources.announcementTemplates}
+                            onSuccess={() => setOpenInfo(false)}
+                        />
+                    )}
                 </DialogContent>
             </Dialog>
         </>

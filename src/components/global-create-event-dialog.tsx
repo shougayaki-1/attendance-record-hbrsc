@@ -1,26 +1,43 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, useTransition } from "react";
 import { useParams } from "next/navigation";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { Plus, CalendarPlus } from "lucide-react";
+import { Plus, CalendarPlus, Loader2 } from "lucide-react";
 import { CreateEventForm } from "@/components/create-event-form";
 import { GlobalData } from "@/types/app";
+import { fetchTeamResources } from "@/actions/common-actions"; // 追加
 
 type Props = {
   teams: GlobalData['teams'];
-  groups: GlobalData['groups'];
-  eventTemplates: GlobalData['eventTemplates'];
-  locationTemplates: GlobalData['locationTemplates'];
-  descTemplates: GlobalData['descTemplates'];
 };
 
-export function GlobalCreateEventDialog({ teams, groups, eventTemplates, locationTemplates, descTemplates }: Props) {
+export function GlobalCreateEventDialog({ teams }: Props) {
   const [open, setOpen] = useState(false);
   const params = useParams();
   const contextTeamId = params?.id as string;
   const formKey = open ? `open-${contextTeamId || 'default'}` : "closed";
+
+  const [isPending, startTransition] = useTransition();
+  const [resources, setResources] = useState<any>({
+    groups: [], eventTemplates: [], locationTemplates: [], descTemplates: []
+  });
+  const [isLoaded, setIsLoaded] = useState(false);
+
+  // ダイアログが開かれたらデータを取得
+  useEffect(() => {
+    if (open && !isLoaded && teams.length > 0) {
+      startTransition(async () => {
+        const teamIds = teams.map(t => t.id);
+        const res = await fetchTeamResources(teamIds);
+        if (res) {
+          setResources(res);
+          setIsLoaded(true);
+        }
+      });
+    }
+  }, [open, isLoaded, teams]);
 
   if (teams.length === 0) return null;
 
@@ -32,7 +49,6 @@ export function GlobalCreateEventDialog({ teams, groups, eventTemplates, locatio
           イベント作成
         </Button>
       </DialogTrigger>
-      {/* スマホ対応のため幅調整クラスを追加 */}
       <DialogContent className="sm:max-w-2xl w-full max-w-[95vw] max-h-[90vh] overflow-y-auto p-0 gap-0 rounded-2xl">
         <DialogHeader className="p-6 pb-2 border-b">
           <div className="flex items-center gap-2 text-primary">
@@ -47,15 +63,21 @@ export function GlobalCreateEventDialog({ teams, groups, eventTemplates, locatio
         </DialogHeader>
 
         <div className="p-6">
-          <CreateEventForm
-            key={formKey}
-            teams={contextTeamId ? [...teams.filter(t => t.id === contextTeamId), ...teams.filter(t => t.id !== contextTeamId)] : teams}
-            groups={groups}
-            eventTemplates={eventTemplates}
-            locationTemplates={locationTemplates}
-            descTemplates={descTemplates}
-            onSuccess={() => setOpen(false)} // ★修正: 作成ボタン押下時にダイアログを閉じる
-          />
+          {isPending || !isLoaded ? (
+            <div className="flex justify-center py-10">
+              <Loader2 className="animate-spin text-primary h-8 w-8" />
+            </div>
+          ) : (
+            <CreateEventForm
+              key={formKey}
+              teams={contextTeamId ? [...teams.filter(t => t.id === contextTeamId), ...teams.filter(t => t.id !== contextTeamId)] : teams}
+              groups={resources.groups}
+              eventTemplates={resources.eventTemplates}
+              locationTemplates={resources.locationTemplates}
+              descTemplates={resources.descTemplates}
+              onSuccess={() => setOpen(false)}
+            />
+          )}
         </div>
       </DialogContent>
     </Dialog>

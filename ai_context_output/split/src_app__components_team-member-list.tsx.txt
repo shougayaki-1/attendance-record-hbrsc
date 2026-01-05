@@ -2,9 +2,9 @@ import { createClient } from "@/utils/supabase/server";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button"; // 追加
+import { Button } from "@/components/ui/button";
 import { Users as UsersIcon, UserPlus } from "lucide-react";
-import { MemberDialog } from "@/components/member-dialog"; // 変更
+import { MemberDialog } from "@/components/member-dialog";
 import { getGradeLabel, GradeConfig } from "@/lib/grade-logic";
 import { TEAM_CATEGORY } from "@/lib/constants";
 import { Role, hasRole } from "@/lib/permissions";
@@ -21,11 +21,11 @@ type Props = {
 export async function TeamMemberList({ teamId, teamCategory, gradeConfig, fMonth, fDay, userRole }: Props) {
     const supabase = await createClient();
 
-    // 必要なカラムのみ取得
+    // 必要なカラムのみ取得 (role を追加)
     const [membersRes, groupsRes] = await Promise.all([
         supabase
             .from("members")
-            .select("id, name, avatar_url, graduation_year, family_id, claim_code")
+            .select("id, name, avatar_url, graduation_year, family_id, claim_code, role")
             .eq("team_id", teamId)
             .eq("status", "active")
             .order("graduation_year", { ascending: true })
@@ -80,7 +80,7 @@ export async function TeamMemberList({ teamId, teamCategory, gradeConfig, fMonth
                                         <div className="font-bold text-sm text-slate-800 truncate">{member.name}</div>
                                         <div className="text-[10px] text-slate-400 font-medium">
                                             {teamCategory === TEAM_CATEGORY.SCHOOL
-                                                ? getGradeLabel(member.graduation_year, gradeConfig, fMonth, fDay)
+                                                ? (member.role && member.role !== 'general' ? "スタッフ" : getGradeLabel(member.graduation_year, gradeConfig, fMonth, fDay))
                                                 : "一般"}
                                         </div>
                                     </div>
