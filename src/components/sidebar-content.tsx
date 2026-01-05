@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { OptimizedAvatar } from "@/components/optimized-avatar";
 import {
     LayoutDashboard, Calendar, Bell, Settings,
@@ -141,17 +142,19 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                                                 asChild
                                                 onClick={onNavClick}
                                             >
-                                                <Link href={`/teams/${team.id}/dashboard`} title={team.name}>
-                                                    {/* 修正: min-w, min-h を追加してサイズを強制固定 */}
-                                                    <OptimizedAvatar
-                                                        src={team.logo_url}
-                                                        fallback={team.name.slice(0, 1)}
-                                                        className={cn(
-                                                            "h-8 w-8 min-h-8 min-w-8 border border-white shadow-sm shrink-0",
-                                                            isTeamActive && "ring-2 ring-primary/20"
-                                                        )}
-                                                        size={64}
-                                                    />
+                                                <Link href={`/teams/${team.id}/dashboard`} title={team.name} className="flex items-center w-full">
+                                                    {/* ★修正: divでラップしてサイズを32px(w-8 h-8)に強制固定 */}
+                                                    <div className="relative w-8 h-8 flex-shrink-0 mr-3">
+                                                        <OptimizedAvatar
+                                                            src={team.logo_url}
+                                                            fallback={team.name.slice(0, 1)}
+                                                            className={cn(
+                                                                "w-full h-full border border-white shadow-sm",
+                                                                isTeamActive && "ring-2 ring-primary/20"
+                                                            )}
+                                                            size={64}
+                                                        />
+                                                    </div>
                                                     <div className="flex-1 overflow-hidden text-left">
                                                         <div className={cn("truncate font-bold text-sm", isTeamActive ? "text-primary" : "text-text-main")}>
                                                             {team.name}
@@ -172,7 +175,7 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                                     onClick={onNavClick}
                                 >
                                     <Link href="/teams/create">
-                                        <div className="w-8 h-8 rounded-full border-2 border-dashed border-slate-300 flex items-center justify-center">
+                                        <div className="w-8 h-8 rounded-full border-2 border-dashed border-slate-300 flex items-center justify-center flex-shrink-0">
                                             <PlusCircle className="h-4 w-4" />
                                         </div>
                                         <span className="text-sm font-medium">チームを作成</span>
@@ -188,13 +191,15 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
 
             <div className="flex-none p-6 border-t bg-slate-50/50 z-10">
                 <div className="flex items-center gap-3 mb-3 px-2">
-                    {/* 修正: こちらもサイズを強制固定 */}
-                    <OptimizedAvatar
-                        src={globalData.userAvatarUrl}
-                        fallback={email[0]?.toUpperCase()}
-                        className="h-8 w-8 min-h-8 min-w-8 border border-white shadow-md shrink-0"
-                        size={64}
-                    />
+                    {/* ★修正: こちらもdivでラップしてサイズ固定 */}
+                    <div className="relative w-8 h-8 flex-shrink-0">
+                        <OptimizedAvatar
+                            src={globalData.userAvatarUrl}
+                            fallback={email[0]?.toUpperCase()}
+                            className="w-full h-full border border-white shadow-md"
+                            size={64}
+                        />
+                    </div>
 
                     <div className="flex-1 overflow-hidden">
                         <p className="truncate text-xs font-bold text-text-main">
