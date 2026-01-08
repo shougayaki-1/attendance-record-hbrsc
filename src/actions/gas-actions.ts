@@ -4,10 +4,13 @@ import { InvitationData } from "@/actions/member-invite-actions";
 import { format } from "date-fns";
 
 // 汎用メッセージ型
-export type MailMessage = { // ★exportを追加
+export type MailMessage = {
     recipient: string;
     subject: string;
     body: string;
+    senderName?: string; // ★追加: 送信者名
+    from?: string;       // ★追加: Fromアドレス (GAS側の制限あり)
+    replyTo?: string;    // ★追加: 返信先アドレス
 };
 
 type GasPayload = {
@@ -32,27 +35,29 @@ export async function sendBatchMailViaGas(teamName: string, invitations: Invitat
             `連携コード: ${inv.code || "----"}\n` +
             `認証PIN: ${inv.pin || "----"}\n\n` +
             `有効期限: ${format(new Date(inv.expires_at), "yyyy/MM/dd HH:mm")}\n\n` +
-            `--------------------------------\nAttendance App System`
+            `--------------------------------\nAttendance App System`,
+        senderName: `${teamName} 招待係`
     }));
 
     return await sendToGas(messages);
 }
 
 // 汎用通知用関数
-export async function sendNotificationMail(recipients: string[], subject: string, body: string) {
+export async function sendNotificationMail(recipients: string[], subject: string, body: string, options?: { senderName?: string, replyTo?: string }) {
     if (recipients.length === 0) return { success: true, count: 0 };
 
     const messages: MailMessage[] = recipients.map(email => ({
         recipient: email,
         subject: subject,
-        body: body + "\n\n--------------------------------\nAttendance App System"
+        body: body + "\n\n--------------------------------\nAttendance App System",
+        senderName: options?.senderName,
+        replyTo: options?.replyTo
     }));
 
     return await sendToGas(messages);
 }
 
 // 共通送信ロジック
-// ★exportを追加して外部から呼べるようにする
 export async function sendToGas(messages: MailMessage[]) {
     if (!GAS_URL || !API_TOKEN) {
         console.error("GAS Config Missing");

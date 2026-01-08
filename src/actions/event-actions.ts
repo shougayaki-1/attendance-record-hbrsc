@@ -56,6 +56,7 @@ export async function createEvent(formData: FormData): Promise<ActionResponse> {
 
     if (!(await requireManagerRole(supabase, teamId, user.id))) return { error: "権限がありません" };
 
+    // ★修正: ownerEmailの取得を削除し、元のシンプルなクエリに戻しました
     const { data: teamRaw } = await supabase.from("teams").select("*").eq("id", teamId).single();
     // 型キャスト
     const team = teamRaw as unknown as Team;
@@ -206,10 +207,17 @@ export async function createEvent(formData: FormData): Promise<ActionResponse> {
                         // 件名に略称を使用
                         const subjectPrefix = team?.abbreviation ? `【${team.abbreviation}】` : `【${team?.name}】`;
 
+                        // 差出人名
+                        const senderNameStr = team?.abbreviation
+                            ? `[${team.abbreviation}] 出欠アプリ`
+                            : `[${team?.name}] 出欠アプリ`;
+
                         messages.push({
                             recipient: email,
-                            subject: `${subjectPrefix} 予定のお知らせ`,
-                            body: mailBody
+                            subject: `${subjectPrefix} ${data.title}`,
+                            body: mailBody,
+                            senderName: senderNameStr,
+                            // ★修正: replyTo を削除 (GASのFromアドレス、つまりnoreply的な挙動になる)
                         });
                     }
                 }
@@ -250,6 +258,7 @@ export async function createRecurringEvents(formData: FormData): Promise<ActionR
     const valResult = baseValidation.safeParse({ title, eventType, location });
     if (!valResult.success) return { error: "入力エラーがあります", fieldErrors: valResult.error.flatten().fieldErrors };
 
+    // ★修正: ownerEmailの取得を削除し、元のシンプルなクエリに戻しました
     const { data: teamRaw } = await supabase.from("teams").select("*").eq("id", teamId).single();
     const team = teamRaw as unknown as Team;
 
@@ -378,6 +387,11 @@ export async function createRecurringEvents(formData: FormData): Promise<ActionR
                 const dateRangeStr = `${formatJst(startDate.toISOString(), "M/d")} 〜 ${formatJst(endDate.toISOString(), "M/d")}`;
                 const subjectPrefix = team?.abbreviation ? `【${team.abbreviation}】` : `【${team?.name}】`;
 
+                // 差出人名
+                const senderNameStr = team?.abbreviation
+                    ? `[${team.abbreviation}] 出欠アプリ`
+                    : `[${team?.name}] 出欠アプリ`;
+
                 let mailBody =
                     `${team?.name} に予定が一括追加されました。\n\n` +
                     `イベント名: ${title}\n` +
@@ -396,8 +410,11 @@ export async function createRecurringEvents(formData: FormData): Promise<ActionR
 
                 const messages: MailMessage[] = emails.map(email => ({
                     recipient: email,
-                    subject: `${subjectPrefix} 予定一括追加のお知らせ`,
-                    body: mailBody
+                    // ★修正: タイトルを件名に含める
+                    subject: `${subjectPrefix} ${title} (一括追加)`,
+                    body: mailBody,
+                    senderName: senderNameStr, // ★追加
+                    // ★修正: replyTo を削除
                 }));
 
                 sendToGas(messages).catch(e => console.error("Mail Send Error:", e));
