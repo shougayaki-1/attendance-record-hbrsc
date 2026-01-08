@@ -60,7 +60,7 @@ export async function generateInvitationPdf(invitations: InviteData[]) {
 
     const doc = new jsPDF();
 
-    // ★修正: フォントファイルをここで非同期読み込み
+    // フォントファイルをここで非同期読み込み
     await loadAndRegisterFont(doc);
 
     const pageWidth = doc.internal.pageSize.getWidth();
@@ -90,10 +90,13 @@ export async function generateInvitationPdf(invitations: InviteData[]) {
         doc.text(intro, margin, 55);
 
         // --- 3. ステップガイド (QR) ---
-        const stepY = 80;
+        // ★レイアウト調整: 位置を少し上にし、高さを確保
+        const stepY = 70;
+        const stepHeight = 105;
+
         doc.setFillColor(245, 247, 250);
         doc.setDrawColor(200, 200, 200);
-        doc.roundedRect(margin, stepY, contentWidth, 110, 3, 3, "FD");
+        doc.roundedRect(margin, stepY, contentWidth, stepHeight, 3, 3, "FD");
 
         doc.setFontSize(14);
         doc.setTextColor(34, 85, 204);
@@ -108,71 +111,83 @@ export async function generateInvitationPdf(invitations: InviteData[]) {
 
         doc.setFontSize(10);
         doc.setTextColor(80, 80, 80);
-        doc.text("スマホのカメラで読み取ってください。", pageWidth / 2, stepY + 92, { align: "center" });
+        doc.text("スマホのカメラで読み取ってください。", pageWidth / 2, stepY + 90, { align: "center" });
 
         doc.setTextColor(34, 85, 204);
         doc.setFontSize(11);
         const linkText = "▼ または、ブラウザで開く";
-        doc.text(linkText, pageWidth / 2, stepY + 100, { align: "center" });
+        doc.text(linkText, pageWidth / 2, stepY + 98, { align: "center" });
 
-        // --- 4. 連携情報 (PIN表示) ---
-        const infoY = 210;
+        // --- 4. 連携情報 (手動入力欄) ---
+        const infoY = stepY + stepHeight + 15;
+
         doc.setDrawColor(34, 85, 204);
         doc.setLineWidth(0.5);
         doc.line(margin, infoY, pageWidth - margin, infoY);
 
         doc.setFontSize(12);
         doc.setTextColor(34, 85, 204);
-        doc.text("うまくいかない場合（手動入力）", margin, infoY + 10);
+        doc.text("うまくいかない場合（手動入力）", margin, infoY + 8);
 
         doc.setFontSize(10);
         doc.setTextColor(50, 50, 50);
-        doc.text("アプリの「メンバー連携」から以下の情報を入力してください。", margin, infoY + 18);
+        doc.text("アプリの「メンバー連携」から以下の情報を入力してください。", margin, infoY + 15);
 
-        const boxY = infoY + 25;
-        const boxHeight = 45;
+        // ★修正: ボックスを大きくし、2段レイアウトに変更
+        const boxY = infoY + 20;
+        const boxHeight = 55;
 
         doc.setFillColor(250, 250, 250);
         doc.rect(margin, boxY, contentWidth, boxHeight, "F");
 
-        const labelY = boxY + 12;
-        const valueY = boxY + 22;
+        // 【1段目】対象メンバー (横幅いっぱい)
+        const row1LabelY = boxY + 10;
+        const row1ValueY = boxY + 18;
 
-        // 1. 対象メンバー
         doc.setFontSize(10);
         doc.setTextColor(100, 100, 100);
-        doc.text("対象メンバー:", margin + 10, labelY);
-        doc.setFontSize(14);
+        doc.text("対象メンバー:", margin + 10, row1LabelY);
+
+        doc.setFontSize(12); // フォントサイズ調整
         doc.setTextColor(50, 50, 50);
-        doc.text(data.memberName, margin + 10, valueY);
+        // 名前が長い場合に折り返す処理
+        const maxNameWidth = contentWidth - 20;
+        const splitName = doc.splitTextToSize(data.memberName, maxNameWidth);
+        doc.text(splitName, margin + 10, row1ValueY);
 
-        // 2. 連携コード
-        const codeX = margin + 60;
+        // 【2段目】連携コード & PIN (左右配置)
+        const row2LabelY = boxY + 32;
+        const row2ValueY = boxY + 44;
+
+        // 連携コード (左側)
+        const codeX = margin + 10;
         doc.setFontSize(10);
         doc.setTextColor(100, 100, 100);
-        doc.text("連携コード:", codeX, labelY);
+        doc.text("連携コード:", codeX, row2LabelY);
+
         doc.setFont("courier", "bold");
         doc.setFontSize(18);
         doc.setTextColor(0, 0, 0);
-        doc.text(data.code, codeX, valueY, { charSpace: 3 });
+        doc.text(data.code, codeX, row2ValueY, { charSpace: 3 });
 
-        // 3. PINコード
-        // 日本語フォントに戻す処理は loadAndRegisterFont でグローバルにセットされているため不要ですが、
-        // もし部分的にフォントを変える場合はここで doc.setFont("NotoSansJP") を呼ぶ
+        // フォントを日本語に戻す
         doc.setFont("NotoSansJP", "normal");
 
-        const pinX = margin + 120;
+        // 認証PIN (右側 - ずらす)
+        const pinX = margin + 90;
         doc.setFontSize(10);
         doc.setTextColor(100, 100, 100);
-        doc.text("認証PIN:", pinX, labelY);
+        doc.text("認証PIN:", pinX, row2LabelY);
+
         doc.setFont("courier", "bold");
         doc.setFontSize(18);
         doc.setTextColor(0, 0, 0);
-        doc.text(data.pin, pinX, valueY, { charSpace: 3 });
+        doc.text(data.pin, pinX, row2ValueY, { charSpace: 3 });
 
-        // 元のフォントに戻す
+        // 最後にフォントを戻す
         doc.setFont("NotoSansJP", "normal");
 
+        // フッター
         doc.setFontSize(9);
         doc.setTextColor(150, 150, 150);
         doc.text("Attendance App System", pageWidth / 2, pageHeight - 10, { align: "center" });
