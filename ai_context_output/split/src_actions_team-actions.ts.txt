@@ -2,32 +2,16 @@
 
 import { createClient } from "@/utils/supabase/server";
 import { revalidatePath } from "next/cache";
-import { teamConfigSchema } from "@/lib/schemas";
+import { teamConfigSchema, createTeamSchema } from "@/lib/schemas";
 import { ROLES } from "@/lib/constants";
+import { redirect } from "next/navigation";
 import { Database } from "@/types/supabase";
-import { z } from "zod";
 
 export type ActionResponse = {
     success?: boolean;
     error?: string;
     fieldErrors?: Record<string, string[]>;
     teamId?: string;
-};
-
-// チーム作成用バリデーションスキーマ（sportTypeを追加）
-const createTeamWizardSchema = z.object({
-    name: z.string().min(1, "チーム名を入力してください").max(50, "チーム名は50文字以内で入力してください"),
-    category: z.enum(["school", "general"]),
-    sportType: z.string().optional(),
-});
-
-// 競技別初期グループ定義
-const SPORT_GROUPS: Record<string, string[]> = {
-    baseball: ["投手", "捕手", "内野手", "外野手"],
-    soccer: ["FW", "MF", "DF", "GK"],
-    basketball: ["PG", "SG", "SF", "PF", "C"],
-    music: ["木管", "金管", "打楽器", "弦楽器"],
-    other: []
 };
 
 // チーム作成
@@ -39,10 +23,9 @@ export async function createTeam(formData: FormData): Promise<ActionResponse> {
     const rawData = {
         name: formData.get("name"),
         category: formData.get("category"),
-        sportType: formData.get("sportType"),
     };
 
-    const validated = createTeamWizardSchema.safeParse(rawData);
+    const validated = createTeamSchema.safeParse(rawData);
 
     if (!validated.success) {
         return {
@@ -51,7 +34,7 @@ export async function createTeam(formData: FormData): Promise<ActionResponse> {
         };
     }
 
-    const { name, category, sportType } = validated.data;
+    const { name, category } = validated.data;
 
     const { data: team, error } = await supabase
         .from("teams")
@@ -70,30 +53,17 @@ export async function createTeam(formData: FormData): Promise<ActionResponse> {
         return { error: "チーム作成に失敗しました" };
     }
 
-    // グループ作成
-    // 1. 基本グループ
-    const groupsToCreate = [
+    // デフォルトグループ（選手、スタッフ）の作成
+    await supabase.from("groups").insert([
         { team_id: team.id, name: "選手" },
         { team_id: team.id, name: "スタッフ" }
-    ];
-
-    // 2. 競技別グループ
-    if (sportType && SPORT_GROUPS[sportType]) {
-        SPORT_GROUPS[sportType].forEach(groupName => {
-            groupsToCreate.push({ team_id: team.id, name: groupName });
-        });
-    }
-
-    const { error: groupError } = await supabase.from("groups").insert(groupsToCreate);
-    if (groupError) {
-        console.error("Group Create Error:", groupError);
-    }
+    ]);
 
     revalidatePath("/");
     return { success: true, teamId: team.id };
 }
 
-// チーム設定更新 (既存のまま維持)
+// チーム設定更新
 export async function updateTeamConfig(formData: FormData): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -107,6 +77,10 @@ export async function updateTeamConfig(formData: FormData): Promise<ActionRespon
         fiscalMonth: parseInt(formData.get("fiscal_year_start_month") as string),
         fiscalDay: parseInt(formData.get("fiscal_year_start_day") as string),
         gradeConfig: formData.get("grade_config"),
+        // ★追加: 拡張フィールド
+        abbreviation: formData.get("abbreviation"),
+        fileRetentionDays: parseInt(formData.get("file_retention_days") as string),
+        deadlineMessage: formData.get("deadline_message"),
     };
 
     const validated = teamConfigSchema.safeParse(rawData);
@@ -117,12 +91,17 @@ export async function updateTeamConfig(formData: FormData): Promise<ActionRespon
         };
     }
 
-    const { teamId, name, eventTypeConfig, logoUrl, fiscalMonth, fiscalDay, gradeConfig } = validated.data;
+    const {
+        teamId, name, eventTypeConfig, logoUrl, fiscalMonth, fiscalDay, gradeConfig,
+        abbreviation, fileRetentionDays, deadlineMessage
+    } = validated.data;
 
+    // 基準年齢の取得
     const baseGraduationAge = formData.get("base_graduation_age")
         ? parseInt(formData.get("base_graduation_age") as string)
         : 12;
 
+    // 権限チェック
     const { data: team } = await supabase.from("teams").select("owner_id, logo_url").eq("id", teamId).single();
     if (!team) return { error: "チームが見つかりません" };
 
@@ -154,12 +133,17 @@ export async function updateTeamConfig(formData: FormData): Promise<ActionRespon
             fiscal_year_start_month: fiscalMonth,
             fiscal_year_start_day: fiscalDay,
             grade_config: gradeConfigJson,
-            base_graduation_age: baseGraduationAge
+            base_graduation_age: baseGraduationAge,
+            // ★追加: 更新フィールド
+            abbreviation: abbreviation || null,
+            file_retention_days: fileRetentionDays,
+            deadline_message: deadlineMessage || null,
         })
         .eq("id", teamId);
 
     if (error) return { error: "設定の保存に失敗しました" };
 
+    // 古いロゴの削除処理
     if (team.logo_url && team.logo_url !== logoUrl) {
         try {
             const match = team.logo_url.match(/\/images\/(.+)$/);
@@ -175,7 +159,7 @@ export async function updateTeamConfig(formData: FormData): Promise<ActionRespon
     return { success: true };
 }
 
-// チーム削除 (既存のまま維持)
+// チーム削除 (オーナーのみ)
 export async function deleteTeam(teamId: string): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -224,7 +208,7 @@ export async function deleteTeam(teamId: string): Promise<ActionResponse> {
     }
 }
 
-// チーム譲渡 (既存のまま維持)
+// チーム譲渡 (オーナーのみ)
 export async function transferTeamOwnership(teamId: string, newOwnerId: string): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -235,8 +219,10 @@ export async function transferTeamOwnership(teamId: string, newOwnerId: string):
 
     if (user.id === newOwnerId) return { error: "既にあなたがオーナーです。" };
 
+    // 新オーナーの既存権限を削除
     await supabase.from("team_admins").delete().eq("team_id", teamId).eq("user_id", newOwnerId);
 
+    // 譲渡実行
     const { error: transferError } = await supabase
         .from("teams")
         .update({ owner_id: newOwnerId } as Database['public']['Tables']['teams']['Update'])
@@ -244,6 +230,7 @@ export async function transferTeamOwnership(teamId: string, newOwnerId: string):
 
     if (transferError) return { error: "譲渡に失敗しました。" };
 
+    // 旧オーナーを管理者(Admin)として残す
     await supabase
         .from("team_admins")
         .upsert({ team_id: teamId, user_id: user.id, role: ROLES.ADMIN }, { onConflict: 'team_id, user_id' });

@@ -30,6 +30,10 @@ const nextConfig: NextConfig = {
   // React Compiler を有効化
   experimental: {
     reactCompiler: true,
+    // ★追加: Server Actionsのボディサイズ制限を緩和 (1MB -> 10MB)
+    serverActions: {
+      bodySizeLimit: '10mb',
+    },
   },
 };
 

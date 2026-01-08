@@ -1,15 +1,41 @@
 import { Database } from "@/types/supabase";
 
-// 基本テーブル型
-export type Team = Database['public']['Tables']['teams']['Row'];
-export type Event = Database['public']['Tables']['events']['Row'];
+// --- Google Drive 添付ファイル型 (エクスポート必須) ---
+export type AttachmentFile = {
+    id: string;
+    name: string;
+    webViewLink: string;
+    webContentLink: string;
+    mimeType: string;
+};
+
+// --- 基本テーブル型 (DB拡張反映) ---
+
+// Team型: 設定項目を追加
+export type Team = Database['public']['Tables']['teams']['Row'] & {
+    abbreviation?: string | null;
+    file_retention_days?: number | null;
+    deadline_message?: string | null;
+};
+
+// Event型: 期限と添付ファイルを追加
+export type Event = Database['public']['Tables']['events']['Row'] & {
+    response_deadline?: string | null;
+    allow_late_answer?: boolean | null;
+    attachments?: AttachmentFile[] | null; // jsonb[] を具体的な型へキャスト
+};
+
 export type Announcement = Database['public']['Tables']['announcements']['Row'];
+
+// Member型: birthdayはDB上はdate型だがアプリ内ではstring扱いすることが多い
 export type Member = Database['public']['Tables']['members']['Row'] & {
     birthday?: string | null;
 };
+
 export type Attendance = Database['public']['Tables']['attendances']['Row'];
 export type Group = Database['public']['Tables']['groups']['Row'];
 
+// --- テンプレート型 ---
 export type EventTemplate = Database['public']['Tables']['event_templates']['Row'];
 export type LocationTemplate = Database['public']['Tables']['location_templates']['Row'];
 export type DescriptionTemplate = Database['public']['Tables']['description_templates']['Row'];
@@ -17,7 +43,7 @@ export type AnnouncementTemplate = Database['public']['Tables']['announcement_te
 
 export type AnyTemplate = EventTemplate | LocationTemplate | DescriptionTemplate | AnnouncementTemplate;
 
-// 拡張型
+// --- 拡張型 ---
 export type EventWithTeam = Event & {
     teams: Pick<Team, 'name' | 'logo_url'> | null;
     attendances: Pick<Attendance, 'status' | 'note' | 'member_id'>[];
@@ -51,7 +77,6 @@ export type UnifiedMember = Member & {
     invite_token?: string | null;
 };
 
-// ★追加: 出欠リスト表示用のメンバー型
 export type MemberForList = Member & {
     teams: { category: string } | null;
     groups: { id: string; name: string }[];

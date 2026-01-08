@@ -2,7 +2,7 @@
 
 import { useState, useRef } from "react";
 import { Button } from "@/components/ui/button";
-import { Loader2, Upload, X, FileText, Paperclip } from "lucide-react";
+import { Loader2, X, FileText, Paperclip } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { AttachmentFile } from "@/types/app";
@@ -55,7 +55,8 @@ export function FileUpload({ teamId, files, onChange, className }: Props) {
             }
         } catch (error) {
             console.error(error);
-            toast.error("通信エラーが発生しました", { id: toastId });
+            // ★エラーメッセージを修正
+            toast.error("通信エラーが発生しました。ファイルサイズが大きすぎる可能性があります。", { id: toastId });
         } finally {
             setIsUploading(false);
         }

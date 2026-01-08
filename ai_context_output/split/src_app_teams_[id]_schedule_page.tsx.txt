@@ -4,7 +4,7 @@ import { PaginationControls } from "@/components/ui/pagination-controls";
 import { redirect } from "next/navigation";
 import { Role, hasRole } from "@/lib/permissions";
 import { ROLES } from "@/lib/constants";
-import { EventWithTeam } from "@/types/app";
+import { EventWithTeam, AttachmentFile } from "@/types/app";
 
 export default async function TeamSchedulePage({
     params,
@@ -40,7 +40,6 @@ export default async function TeamSchedulePage({
     today.setHours(0, 0, 0, 0);
 
     // 1. リスト表示用
-    // ★修正: attendances(status, note, member_id) に変更して型定義と合わせる
     const listQuery = supabase
         .from("events")
         .select("*, teams(name, logo_url), attendances(status, note, member_id)", { count: "exact" })
@@ -69,7 +68,7 @@ export default async function TeamSchedulePage({
     const now = new Date();
     const isManager = hasRole(role, 'manager');
 
-    // 型変換関数。Supabaseの戻り値をアプリ内型にマップする。
+    // 型変換関数
     const formatEvents = (eventList: typeof rawEvents): EventWithTeam[] => {
         return eventList.map(e => {
             const teamData = Array.isArray(e.teams) ? e.teams[0] : e.teams;
@@ -77,7 +76,9 @@ export default async function TeamSchedulePage({
             return {
                 ...e,
                 teams: teamData ? { name: teamData.name, logo_url: teamData.logo_url } : null,
-                attendances: e.attendances || []
+                attendances: e.attendances || [],
+                // ★修正: Json型をAttachmentFile[]型へキャスト
+                attachments: e.attachments ? (e.attachments as unknown as AttachmentFile[]) : []
             };
         });
     };

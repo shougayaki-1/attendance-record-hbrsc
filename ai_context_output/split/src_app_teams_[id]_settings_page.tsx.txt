@@ -2,6 +2,7 @@ import { createClient } from "@/utils/supabase/server";
 import { SettingsClient } from "./settings-client";
 import { Role, hasRole } from "@/lib/permissions";
 import { redirect } from "next/navigation";
+import { Team } from "@/types/app"; // ★追加: 型をインポート
 
 export default async function TeamSettingsPage({ params }: { params: Promise<{ id: string }> }) {
     const { id: teamId } = await params;
@@ -18,7 +19,10 @@ export default async function TeamSettingsPage({ params }: { params: Promise<{ i
         supabase.from("team_admins").select("user_id, role, profiles(name)").eq("team_id", teamId)
     ]);
 
-    const team = teamRes.data;
+    // ★修正: 取得したデータを拡張型(Team)としてキャストする
+    // (まだSupabaseの型定義ファイル自体は更新されていないため、unknownを経由してキャストします)
+    const team = teamRes.data as unknown as Team;
+
     if (!team) redirect("/");
 
     let userRole: Role = 'general';
