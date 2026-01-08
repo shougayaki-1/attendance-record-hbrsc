@@ -158,6 +158,7 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
         attendanceMap.set(a.member_id, a);
     });
 
+    // ★修正: 全メンバー(membersForStats)をループしてリストを作成し、未回答者を含める
     const formattedAttendances = membersForStats.map((member) => {
         const ans = attendanceMap.get(member.id);
         return {
@@ -167,10 +168,10 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
             isRead: readMemberIds.has(member.id),
             member: {
                 name: member.name,
-                avatar_url: member.avatar_url,
-                graduation_year: member.graduation_year,
-                teams: member.teams,
-                role: member.role
+                avatar_url: member.avatar_url || null,
+                graduation_year: member.graduation_year || null,
+                teams: member.teams || null,
+                role: member.role || null
             }
         };
     });

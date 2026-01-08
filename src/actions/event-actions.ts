@@ -13,7 +13,7 @@ import { requireManagerRole } from "@/lib/auth-check";
 import { getTargetEmails, isGasEmailEnabled } from "@/lib/mail-utils";
 import { sendToGas, MailMessage } from "@/actions/gas-actions";
 import { Database } from "@/types/supabase";
-import { AttachmentFile, Team, EventWithMyAttendance } from "@/types/app"; // ★修正: EventWithMyAttendance を追加
+import { AttachmentFile, Team, EventWithMyAttendance } from "@/types/app";
 
 export type ActionResponse = {
     success?: boolean;

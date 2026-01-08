@@ -226,7 +226,6 @@ export type Database = {
           }
         ]
       }
-      // ★新規追加: イベント既読管理
       event_reads: {
         Row: {
           event_id: string
@@ -325,7 +324,6 @@ export type Database = {
           target_group_ids: string[] | null
           team_id: string
           title: string
-          // ★追加
           response_deadline: string | null
           allow_late_answer: boolean | null
           attachments: Json[] | null
@@ -344,7 +342,6 @@ export type Database = {
           target_group_ids?: string[] | null
           team_id: string
           title: string
-          // ★追加
           response_deadline?: string | null
           allow_late_answer?: boolean | null
           attachments?: Json[] | null
@@ -363,7 +360,6 @@ export type Database = {
           target_group_ids?: string[] | null
           team_id?: string
           title?: string
-          // ★追加
           response_deadline?: string | null
           allow_late_answer?: boolean | null
           attachments?: Json[] | null
@@ -820,7 +816,6 @@ export type Database = {
           owner_id: string
           billing_plan: string
           is_gas_enabled: boolean
-          // ★追加
           abbreviation: string | null
           file_retention_days: number | null
           deadline_message: string | null
@@ -840,7 +835,6 @@ export type Database = {
           owner_id: string
           billing_plan?: string
           is_gas_enabled?: boolean
-          // ★追加
           abbreviation?: string | null
           file_retention_days?: number | null
           deadline_message?: string | null
@@ -856,11 +850,10 @@ export type Database = {
           grade_config?: Json | null
           id?: string
           logo_url?: string | null
-          name?: string
+          name: string
           owner_id?: string
           billing_plan?: string
           is_gas_enabled?: boolean
-          // ★追加
           abbreviation?: string | null
           file_retention_days?: number | null
           deadline_message?: string | null
