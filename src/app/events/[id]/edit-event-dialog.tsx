@@ -9,7 +9,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Edit, Loader2, MapPin, Plus, CalendarClock, Trash2, X, Clock, Target } from "lucide-react";
+import { Edit, Loader2, MapPin, Plus, CalendarClock, Trash2, X, Clock } from "lucide-react";
 import { format } from "date-fns";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
@@ -47,7 +47,6 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
 
     const initialScheduledAt = event.scheduled_at ? toLocalISOString(new Date(event.scheduled_at)) : "";
 
-    // ★追加: 期限と添付ファイル
     const initialDeadline = event.response_deadline ? toLocalISOString(new Date(event.response_deadline)) : "";
     const initialAttachments: AttachmentFile[] = event.attachments ? (event.attachments as any) : [];
 
@@ -69,12 +68,10 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
         description: event.description || "",
         scheduledAt: initialScheduledAt,
         gradeOffsets: initialGradeOffsets as string[],
-        // ★追加
         responseDeadline: initialDeadline,
         allowLateAnswer: event.allow_late_answer || false,
     });
 
-    // ★追加
     const [attachments, setAttachments] = useState<AttachmentFile[]>(initialAttachments);
 
     const eventTypes = teamConfig || ['練習', '試合', 'その他'];
@@ -94,7 +91,6 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
             submitData.set("locationUrl", formData.locationUrl);
             submitData.set("description", formData.description);
 
-            // 日時処理
             if (formData.scheduledAt) submitData.set("scheduledAt", new Date(formData.scheduledAt).toISOString());
             if (formData.responseDeadline) submitData.set("responseDeadline", new Date(formData.responseDeadline).toISOString());
             submitData.set("allowLateAnswer", String(formData.allowLateAnswer));
@@ -184,7 +180,6 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                 </DialogHeader>
 
                 <form onSubmit={handleSubmit} className="space-y-6 py-4 w-full">
-                    {/* 日時・基本情報 */}
                     <div className="space-y-4">
                         <div className="space-y-2">
                             <Label>日付</Label>
@@ -275,7 +270,6 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                         )}
                     </div>
 
-                    {/* ★追加: 添付ファイル */}
                     <div className="space-y-2 pt-2 border-t">
                         <Label>添付ファイル</Label>
                         <FileUpload
@@ -285,7 +279,7 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                         />
                     </div>
 
-                    {/* ★追加: 回答期限 */}
+                    {/* 回答期限 (修正版) */}
                     <div className="space-y-2 pt-2 border-t w-full overflow-hidden">
                         <Label className="flex items-center gap-2 text-slate-700 font-bold">
                             <Clock className="h-4 w-4 text-red-500" /> 回答期限 (任意)
@@ -303,18 +297,26 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                                     variant="ghost"
                                     size="icon"
                                     className="h-10 w-10 shrink-0 rounded-xl bg-white border border-slate-200"
-                                    onClick={() => setFormData({ ...formData, responseDeadline: "" })}
+                                    onClick={() => {
+                                        setFormData({ ...formData, responseDeadline: "", allowLateAnswer: false });
+                                    }}
                                 >
                                     <X className="h-5 w-5" />
                                 </Button>
                             )}
                         </div>
-                        {formData.responseDeadline && (
-                            <div className="flex items-center gap-2 mt-2">
-                                <Switch checked={formData.allowLateAnswer} onCheckedChange={c => setFormData({ ...formData, allowLateAnswer: c })} id="edit-allow-late" />
-                                <Label htmlFor="edit-allow-late" className="font-normal text-xs text-slate-600">期限後の回答を受け付ける</Label>
-                            </div>
-                        )}
+
+                        <div className={cn("flex items-center gap-2 mt-2 transition-opacity", !formData.responseDeadline && "opacity-50")}>
+                            <Switch
+                                checked={formData.allowLateAnswer}
+                                onCheckedChange={c => setFormData({ ...formData, allowLateAnswer: c })}
+                                id="edit-allow-late"
+                                disabled={!formData.responseDeadline}
+                            />
+                            <Label htmlFor="edit-allow-late" className="font-normal text-xs text-slate-600 cursor-pointer">
+                                期限後の回答を受け付ける
+                            </Label>
+                        </div>
                     </div>
 
                     <div className="space-y-2 pt-2 border-t">

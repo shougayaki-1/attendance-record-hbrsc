@@ -14,7 +14,6 @@ type Props = {
     memberId: string;
     initialStatus: string;
     initialNote: string;
-    // ★追加
     disabled?: boolean;
     disabledMessage?: string;
 };
@@ -59,7 +58,6 @@ export function PublicAttendanceToggle({ token, memberId, initialStatus, initial
 
     return (
         <div className="w-full space-y-3 bg-white p-1 rounded-xl relative">
-            {/* 無効時のメッセージ */}
             {disabled && disabledMessage && (
                 <div className="bg-slate-100 border border-slate-200 text-slate-500 text-xs p-2 rounded-lg flex items-center gap-2 mb-2">
                     <Lock className="h-3 w-3 shrink-0" />
@@ -74,48 +72,52 @@ export function PublicAttendanceToggle({ token, memberId, initialStatus, initial
                 disabled={disabled}
                 className={cn("w-full grid grid-cols-4 gap-2", disabled && "opacity-60 grayscale")}
             >
+                {/* 出席: Blue 700 */}
                 <ToggleGroupItem
                     value={ATTENDANCE_STATUS.PRESENT}
                     className={cn(
                         "h-12 justify-center gap-1.5 border-2 transition-all rounded-xl bg-white px-1",
-                        "data-[state=on]:bg-green-600 data-[state=on]:text-white data-[state=on]:border-green-600 data-[state=on]:shadow-md",
-                        "hover:bg-green-50 border-slate-100"
+                        "data-[state=on]:bg-[#1976D2] data-[state=on]:text-white data-[state=on]:border-[#1976D2] data-[state=on]:shadow-md",
+                        "hover:bg-blue-50 hover:text-[#1565C0] border-slate-100"
                     )}
                 >
                     <CheckCircle2 className="h-4 w-4" />
                     <span className="font-bold text-xs sm:text-sm">出席</span>
                 </ToggleGroupItem>
 
+                {/* 遅刻: Amber 700 */}
                 <ToggleGroupItem
                     value={ATTENDANCE_STATUS.LATE}
                     className={cn(
                         "h-12 justify-center gap-1.5 border-2 transition-all rounded-xl bg-white px-1",
-                        "data-[state=on]:bg-yellow-500 data-[state=on]:text-white data-[state=on]:border-yellow-500 data-[state=on]:shadow-md",
-                        "hover:bg-yellow-50 border-slate-100"
+                        "data-[state=on]:bg-[#FBC02D] data-[state=on]:text-white data-[state=on]:border-[#FBC02D] data-[state=on]:shadow-md",
+                        "hover:bg-amber-50 hover:text-[#F9A825] border-slate-100"
                     )}
                 >
                     <Clock className="h-4 w-4" />
                     <span className="font-bold text-xs sm:text-sm">遅刻</span>
                 </ToggleGroupItem>
 
+                {/* 早退: Amber 700 */}
                 <ToggleGroupItem
                     value={ATTENDANCE_STATUS.EARLY_LEAVE}
                     className={cn(
                         "h-12 justify-center gap-1.5 border-2 transition-all rounded-xl bg-white px-1",
-                        "data-[state=on]:bg-orange-500 data-[state=on]:text-white data-[state=on]:border-orange-500 data-[state=on]:shadow-md",
-                        "hover:bg-orange-50 border-slate-100"
+                        "data-[state=on]:bg-[#FBC02D] data-[state=on]:text-white data-[state=on]:border-[#FBC02D] data-[state=on]:shadow-md",
+                        "hover:bg-amber-50 hover:text-[#F9A825] border-slate-100"
                     )}
                 >
                     <LogOut className="h-4 w-4" />
                     <span className="font-bold text-xs sm:text-sm">早退</span>
                 </ToggleGroupItem>
 
+                {/* 欠席: Red 700 */}
                 <ToggleGroupItem
                     value={ATTENDANCE_STATUS.ABSENT}
                     className={cn(
                         "h-12 justify-center gap-1.5 border-2 transition-all rounded-xl bg-white px-1",
-                        "data-[state=on]:bg-red-500 data-[state=on]:text-white data-[state=on]:border-red-500 data-[state=on]:shadow-md",
-                        "hover:bg-red-50 border-slate-100"
+                        "data-[state=on]:bg-[#D32F2F] data-[state=on]:text-white data-[state=on]:border-[#D32F2F] data-[state=on]:shadow-md",
+                        "hover:bg-red-50 hover:text-[#C62828] border-slate-100"
                     )}
                 >
                     <XCircle className="h-4 w-4" />

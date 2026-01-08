@@ -20,7 +20,7 @@ import { FormError } from "@/components/ui/form-error";
 import { GlobalData, EventWithMyAttendance, AttachmentFile } from "@/types/app";
 import { TEAM_CATEGORY } from "@/lib/constants";
 import { GroupTreeSelect } from "@/components/group-tree-select";
-import { FileUpload } from "@/components/ui/file-upload"; // 新規コンポーネント
+import { FileUpload } from "@/components/ui/file-upload";
 
 type GradeOption = { offset: number; label: string; };
 
@@ -43,7 +43,6 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
     const [targetType, setTargetType] = useState<"all" | "select">("all");
     const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
 
-    // ★追加ステート
     const [responseDeadline, setResponseDeadline] = useState("");
     const [allowLateAnswer, setAllowLateAnswer] = useState(false);
     const [attachments, setAttachments] = useState<AttachmentFile[]>([]);
@@ -66,7 +65,7 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
 
     useEffect(() => {
         setSelectedGroupIds([]);
-        setAttachments([]); // チーム変更でリセット
+        setAttachments([]);
         if (currentTeam?.event_type_config && currentTeam.event_type_config.length > 0) {
             setFormData(prev => ({ ...prev, eventType: currentTeam.event_type_config![0] }));
         }
@@ -180,7 +179,6 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
             fd.set("scheduledAt", new Date(formData.scheduledAt).toISOString());
         }
 
-        // ★追加項目のセット
         if (responseDeadline) {
             fd.set("responseDeadline", new Date(responseDeadline).toISOString());
         }
@@ -413,7 +411,6 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
                 )}
             </div>
 
-            {/* 添付ファイルエリア */}
             <div className="space-y-2 pt-2 border-t">
                 <Label className="text-sm font-bold text-slate-700">添付ファイル</Label>
                 <FileUpload
@@ -423,7 +420,7 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
                 />
             </div>
 
-            {/* 回答期限エリア */}
+            {/* 回答期限エリア (修正: 常時表示・Disable制御) */}
             <div className="space-y-2 pt-2 border-t w-full overflow-hidden">
                 <Label className="flex items-center gap-2 text-slate-700 font-bold">
                     <Clock className="h-4 w-4 text-red-500" /> 回答期限 (任意)
@@ -441,19 +438,27 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
                             variant="ghost"
                             size="icon"
                             className="h-11 w-11 shrink-0 rounded-xl bg-white border border-slate-200"
-                            onClick={() => setResponseDeadline("")}
+                            onClick={() => {
+                                setResponseDeadline("");
+                                setAllowLateAnswer(false);
+                            }}
                         >
                             <X className="h-5 w-5" />
                         </Button>
                     )}
                 </div>
-                {/* 今回はOFF推奨だが機能としては残す */}
-                {responseDeadline && (
-                    <div className="flex items-center gap-2 mt-2">
-                        <Switch checked={allowLateAnswer} onCheckedChange={setAllowLateAnswer} id="allow-late" />
-                        <Label htmlFor="allow-late" className="font-normal text-xs text-slate-600">期限後の回答を受け付ける</Label>
-                    </div>
-                )}
+
+                <div className={cn("flex items-center gap-2 mt-2 transition-opacity", !responseDeadline && "opacity-50")}>
+                    <Switch
+                        checked={allowLateAnswer}
+                        onCheckedChange={setAllowLateAnswer}
+                        id="allow-late"
+                        disabled={!responseDeadline}
+                    />
+                    <Label htmlFor="allow-late" className="font-normal text-xs text-slate-600 cursor-pointer">
+                        期限後の回答を受け付ける
+                    </Label>
+                </div>
             </div>
 
             <div className="space-y-3 pt-2 border-t">

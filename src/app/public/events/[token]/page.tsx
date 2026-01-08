@@ -147,32 +147,30 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
     const attendances = attendancesRes.data || [];
     const readMemberIds = new Set(readsRes.data?.map(r => r.member_id) || []);
 
-    // 自分の回答状況マップ（フォーム表示用）
     const myAnswers = new Map();
     attendances.forEach((a: any) => {
         myAnswers.set(a.member_id, { status: a.status, note: a.note });
     });
 
-    // ★修正: 回答状況マップ（リスト表示用 - updated_at含む）
+    // リスト表示用マップ (updated_at含む)
     const attendanceMap = new Map();
     attendances.forEach((a: any) => {
         attendanceMap.set(a.member_id, a);
     });
 
-    // ★修正: 全メンバー(membersForStats)をループしてリストを作成
     const formattedAttendances = membersForStats.map((member) => {
         const ans = attendanceMap.get(member.id);
         return {
             status: ans?.status || 'undecided',
             note: ans?.note || null,
-            updated_at: ans?.updated_at || null, // 追加
-            isRead: readMemberIds.has(member.id), // 追加
+            updated_at: ans?.updated_at || null,
+            isRead: readMemberIds.has(member.id),
             member: {
                 name: member.name,
-                avatar_url: member.avatar_url || null,
-                graduation_year: member.graduation_year || null,
-                teams: member.teams || null,
-                role: member.role || null
+                avatar_url: member.avatar_url,
+                graduation_year: member.graduation_year,
+                teams: member.teams,
+                role: member.role
             }
         };
     });
@@ -282,6 +280,7 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
                     fMonth={fMonth}
                     fDay={fDay}
                     gradeConfig={gradeConfig}
+                    responseDeadline={event.response_deadline} // ★追加: 期限を渡す
                 />
             </div>
         </div>

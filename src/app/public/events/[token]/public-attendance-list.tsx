@@ -21,9 +21,10 @@ type Props = {
     fMonth: number;
     fDay: number;
     gradeConfig: GradeConfig[];
+    responseDeadline?: string | null; // ★追加
 };
 
-export function PublicAttendanceList({ attendances, fMonth, fDay, gradeConfig }: Props) {
+export function PublicAttendanceList({ attendances, fMonth, fDay, gradeConfig, responseDeadline }: Props) {
     const [filterStatus, setFilterStatus] = useState("all");
     const [sortOrder, setSortOrder] = useState<"name" | "grade">("grade");
 
@@ -82,7 +83,9 @@ export function PublicAttendanceList({ attendances, fMonth, fDay, gradeConfig }:
                     fixedHeaderContent={() => (
                         <TableRow>
                             <TableHead className="pl-4 font-bold text-slate-600 w-[200px] bg-slate-50/50">名前</TableHead>
-                            <TableHead className="text-center font-bold text-slate-600 w-[100px] bg-slate-50/50">回答</TableHead>
+                            <TableHead className="text-center font-bold text-slate-600 w-[80px] bg-slate-50/50">回答</TableHead>
+                            {/* ★追加: 更新日時列 */}
+                            <TableHead className="text-center font-bold text-slate-600 w-[120px] bg-slate-50/50">更新日時</TableHead>
                             <TableHead className="font-bold text-slate-600 min-w-[150px] bg-slate-50/50">備考</TableHead>
                         </TableRow>
                     )}
@@ -97,6 +100,7 @@ export function PublicAttendanceList({ attendances, fMonth, fDay, gradeConfig }:
                             fMonth={fMonth}
                             fDay={fDay}
                             gradeConfig={gradeConfig}
+                            responseDeadline={responseDeadline} // ★追加
                         />
                     )}
                 />

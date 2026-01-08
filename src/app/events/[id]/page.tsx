@@ -11,7 +11,7 @@ import { AddToCalendarButton } from "@/components/add-to-calendar";
 import { LinkifiedText } from "@/components/linkified-text";
 import { AttendanceToggle } from "@/app/family/attendance-toggle";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
-import { Role } from "@/lib/permissions";
+import { Role, hasRole } from "@/lib/permissions";
 import { safeParseGradeConfig } from "@/lib/type-guards";
 import { MarkEventRead } from "@/components/mark-event-read";
 import { AttachmentList } from "@/components/attachment-list";
@@ -58,7 +58,6 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
     const canAnswer = !isDeadlineExpired || eventRaw.allow_late_answer || false;
     const deadlineMessage = teamData.deadline_message || "回答期限を過ぎました。変更がある場合はコーチへ直接ご連絡ください。";
 
-    // ★追加: 既読データを取得
     const [lt, dt, rawMembers, attendances, familyUser, eventReads] = await Promise.all([
         supabase.from("location_templates").select("*").eq("team_id", eventRaw.team_id),
         supabase.from("description_templates").select("*").eq("team_id", eventRaw.team_id),
@@ -75,10 +74,9 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
             .order("name", { ascending: true }),
         supabase.from("attendances").select("*").eq("event_id", id),
         supabase.from("family_users").select("family_id").eq("user_id", user.id).single(),
-        supabase.from("event_reads").select("member_id").eq("event_id", id) // 既読
+        supabase.from("event_reads").select("member_id").eq("event_id", id)
     ]);
 
-    // 既読メンバーIDのSet
     const readMemberIds = new Set(eventReads.data?.map(r => r.member_id) || []);
 
     const { data: staffUsers } = await supabase
@@ -259,7 +257,8 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
                 fDay={fDay}
                 gradeConfig={gradeConfig}
                 teamCategory={teamData.category}
-                readMemberIds={readMemberIds} // ★追加: 既読セットを渡す
+                readMemberIds={readMemberIds}
+                responseDeadline={eventRaw.response_deadline} // ★追加: 期限を渡す
             />
         </div>
     );

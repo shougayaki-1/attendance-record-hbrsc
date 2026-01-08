@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { TableCell } from "@/components/ui/table";
-import { MoreVertical, MessageSquare, CheckCircle2, XCircle } from "lucide-react";
+import { MoreVertical, MessageSquare, CheckCircle2, XCircle, AlertTriangle } from "lucide-react";
 import { CoachCheckButton } from "./coach-check-button";
 import { getGradeLabel } from "@/lib/grade-logic";
 import { ATTENDANCE_STATUS, ROLES, TEAM_CATEGORY } from "@/lib/constants";
@@ -20,7 +20,8 @@ type Props = {
     fMonth: number;
     fDay: number;
     onUpdateStatus: (memberId: string, newStatus: string) => void;
-    isRead: boolean; // ★追加
+    isRead: boolean;
+    responseDeadline?: string | null; // ★追加
 };
 
 export function AttendanceRow({
@@ -30,12 +31,16 @@ export function AttendanceRow({
     fMonth,
     fDay,
     onUpdateStatus,
-    isRead
+    isRead,
+    responseDeadline
 }: Props) {
     const canVerify = hasRole(userRole, ROLES.COACH);
     const canEdit = hasRole(userRole, ROLES.MANAGER);
 
     const status = attendance?.status || ATTENDANCE_STATUS.UNDECIDED;
+
+    // 期限後回答の判定
+    const isLate = responseDeadline && attendance?.updated_at && new Date(attendance.updated_at) > new Date(responseDeadline);
 
     const renderBadge = () => {
         switch (status) {
@@ -83,15 +88,25 @@ export function AttendanceRow({
                 </div>
             </TableCell>
             <TableCell className="text-center align-top py-4">
-                <div className="flex flex-col items-center gap-1">
-                    {renderBadge()}
-                    {attendance?.updated_at && (
-                        <span className="text-[9px] text-slate-300 font-mono">
+                {renderBadge()}
+            </TableCell>
+
+            {/* ★追加: 更新日時列 */}
+            <TableCell className="text-center align-top py-4">
+                {attendance?.updated_at && (
+                    <div className="flex flex-col items-center">
+                        <span className="text-xs text-slate-600 font-mono">
                             {format(new Date(attendance.updated_at), "MM/dd HH:mm")}
                         </span>
-                    )}
-                </div>
+                        {isLate && (
+                            <Badge variant="outline" className="text-[9px] text-red-500 border-red-200 bg-red-50 mt-1 gap-1 px-1 py-0 h-4">
+                                <AlertTriangle className="h-2.5 w-2.5" /> 期限後
+                            </Badge>
+                        )}
+                    </div>
+                )}
             </TableCell>
+
             <TableCell className="text-xs text-slate-500 hidden md:table-cell align-top py-4">
                 {attendance?.note && (
                     <div className="bg-yellow-50 p-2 rounded-lg border border-yellow-100 text-[10px] font-medium text-yellow-800 flex items-start gap-1">

@@ -28,10 +28,11 @@ type Props = {
     fDay: number;
     gradeConfig: GradeConfig[];
     teamCategory: string;
-    readMemberIds?: Set<string>; // ★追加
+    readMemberIds?: Set<string>;
+    responseDeadline?: string | null; // ★追加
 };
 
-export function AttendanceList({ eventId, members, attendances: initialAttendances, userRole, fMonth, fDay, gradeConfig, teamCategory, readMemberIds }: Props) {
+export function AttendanceList({ eventId, members, attendances: initialAttendances, userRole, fMonth, fDay, gradeConfig, teamCategory, readMemberIds, responseDeadline }: Props) {
     const [filterStatus, setFilterStatus] = useState("all");
     const [sortOrder, setSortOrder] = useState<"name" | "grade">("grade");
     const [activeTab, setActiveTab] = useState("list");
@@ -41,7 +42,8 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
         (state, { memberId, newStatus }: { memberId: string; newStatus: AttendanceStatus }) => {
             const exists = state.find(a => a.member_id === memberId);
             if (exists) {
-                return state.map(a => a.member_id === memberId ? { ...a, status: newStatus } : a);
+                // 更新日時も暫定的に現在時刻にする
+                return state.map(a => a.member_id === memberId ? { ...a, status: newStatus, updated_at: new Date().toISOString() } : a);
             } else {
                 return [...state, {
                     id: `temp-${memberId}`,
@@ -151,7 +153,9 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
                         fixedHeaderContent={() => (
                             <TableRow>
                                 <TableHead className="pl-4 font-bold text-slate-600 w-[200px] bg-slate-50/50">名前</TableHead>
-                                <TableHead className="text-center font-bold text-slate-600 w-[100px] bg-slate-50/50">回答</TableHead>
+                                <TableHead className="text-center font-bold text-slate-600 w-[80px] bg-slate-50/50">回答</TableHead>
+                                {/* ★追加: 更新日時列 */}
+                                <TableHead className="text-center font-bold text-slate-600 w-[120px] bg-slate-50/50">更新日時</TableHead>
                                 <TableHead className="hidden md:table-cell font-bold text-slate-600 min-w-[150px] bg-slate-50/50">備考</TableHead>
                                 {canVerify && <TableHead className="text-center font-bold text-slate-600 w-[80px] bg-slate-50/50">確認</TableHead>}
                                 {canEdit && <TableHead className="w-10 bg-slate-50/50"></TableHead>}
@@ -168,7 +172,8 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
                                     fMonth={fMonth}
                                     fDay={fDay}
                                     onUpdateStatus={handleUpdateStatus}
-                                    isRead={readMemberIds?.has(m.id) || false} // ★追加: 既読フラグ
+                                    isRead={readMemberIds?.has(m.id) || false}
+                                    responseDeadline={responseDeadline} // ★追加
                                 />
                             );
                         }}
@@ -189,7 +194,7 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
                     fDay={fDay}
                     gradeConfig={gradeConfig}
                     teamCategory={teamCategory}
-                    readMemberIds={readMemberIds} // ★追加
+                    readMemberIds={readMemberIds}
                 />
             </TabsContent>
         </Tabs>

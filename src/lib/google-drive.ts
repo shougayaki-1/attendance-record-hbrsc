@@ -4,7 +4,9 @@ import { Readable } from 'stream';
 // 環境変数のチェックと取得
 const getAuth = () => {
     const clientEmail = process.env.GOOGLE_CLIENT_EMAIL;
-    const privateKey = process.env.GOOGLE_PRIVATE_KEY?.replace(/\\n/g, '\n'); // 改行コードの修正
+    const privateKey = process.env.GOOGLE_PRIVATE_KEY?.replace(/\\n/g, '\n');
+    // ★追加: なりすまし対象のメールアドレス
+    const impersonateEmail = process.env.GOOGLE_IMPERSONATE_EMAIL;
 
     if (!clientEmail || !privateKey) {
         console.error("Google Drive Auth Error: Missing credentials");
@@ -16,7 +18,10 @@ const getAuth = () => {
             client_email: clientEmail,
             private_key: privateKey,
         },
-        scopes: ['https://www.googleapis.com/auth/drive.file'],
+        // ★重要: 管理者ユーザーになりすまして認証する設定
+        // これにより、サービスアカウントではなく管理者の容量を使用します
+        clientOptions: impersonateEmail ? { subject: impersonateEmail } : undefined,
+        scopes: ['https://www.googleapis.com/auth/drive'],
     });
 };
 
@@ -30,15 +35,13 @@ const getDriveService = () => {
 export type DriveFile = {
     id: string;
     name: string;
-    webViewLink: string; // プレビュー用URL
-    webContentLink: string; // ダウンロード用URL
+    webViewLink: string;
+    webContentLink: string;
     mimeType: string;
 };
 
 /**
  * Google Driveへファイルをアップロードする
- * @param file アップロードするファイル
- * @param folderId 保存先フォルダID (環境変数または引数)
  */
 export async function uploadToDrive(
     file: File,
@@ -69,6 +72,8 @@ export async function uploadToDrive(
             requestBody: fileMetadata,
             media: media,
             fields: 'id, name, webViewLink, webContentLink, mimeType',
+            // ★追加: 共有ドライブやなりすまし時のサポート用オプション
+            supportsAllDrives: true,
         });
 
         const uploadedFile = response.data;
@@ -81,6 +86,8 @@ export async function uploadToDrive(
                     role: 'reader',
                     type: 'anyone',
                 },
+                // ★追加: 共有ドライブサポート
+                supportsAllDrives: true,
             });
         }
 
@@ -92,9 +99,13 @@ export async function uploadToDrive(
             mimeType: uploadedFile.mimeType!,
         };
 
-    } catch (error) {
+    } catch (error: any) {
         console.error("Google Drive Upload Error:", error);
-        throw error;
+        // エラー詳細をログに出す
+        if (error.response) {
+            console.error(JSON.stringify(error.response.data, null, 2));
+        }
+        throw new Error("Google Driveへのアップロードに失敗しました");
     }
 }
 
@@ -106,7 +117,11 @@ export async function deleteFromDrive(fileId: string): Promise<boolean> {
     if (!drive) return false;
 
     try {
-        await drive.files.delete({ fileId });
+        await drive.files.delete({
+            fileId,
+            // ★追加
+            supportsAllDrives: true
+        });
         return true;
     } catch (error) {
         console.error("Google Drive Delete Error:", error);

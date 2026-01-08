@@ -3,7 +3,7 @@
 import { OptimizedAvatar } from "@/components/optimized-avatar";
 import { Badge } from "@/components/ui/badge";
 import { TableCell } from "@/components/ui/table";
-import { MessageSquare, CheckCircle2, XCircle } from "lucide-react";
+import { MessageSquare, CheckCircle2, XCircle, AlertTriangle } from "lucide-react";
 import { getGradeLabel, GradeConfig } from "@/lib/grade-logic";
 import { ATTENDANCE_STATUS, TEAM_CATEGORY } from "@/lib/constants";
 import { format } from "date-fns";
@@ -25,6 +25,7 @@ type Props = {
     fMonth: number;
     fDay: number;
     gradeConfig: GradeConfig[];
+    responseDeadline?: string | null; // ★追加
 };
 
 export function PublicAttendanceRow({
@@ -35,8 +36,12 @@ export function PublicAttendanceRow({
     updatedAt,
     fMonth,
     fDay,
-    gradeConfig
+    gradeConfig,
+    responseDeadline
 }: Props) {
+    // 期限後回答の判定
+    const isLate = responseDeadline && updatedAt && new Date(updatedAt) > new Date(responseDeadline);
+
     const renderBadge = () => {
         switch (status) {
             case ATTENDANCE_STATUS.PRESENT:
@@ -74,16 +79,26 @@ export function PublicAttendanceRow({
                     </div>
                 </div>
             </TableCell>
-            <TableCell className="text-center w-[100px] align-top py-4">
-                <div className="flex flex-col items-center gap-1">
-                    {renderBadge()}
-                    {updatedAt && (
-                        <span className="text-[9px] text-slate-300 font-mono">
+            <TableCell className="text-center w-[80px] align-top py-4">
+                {renderBadge()}
+            </TableCell>
+
+            {/* ★追加: 更新日時列 */}
+            <TableCell className="text-center align-top py-4 w-[120px]">
+                {updatedAt && (
+                    <div className="flex flex-col items-center">
+                        <span className="text-xs text-slate-600 font-mono">
                             {format(new Date(updatedAt), "MM/dd HH:mm")}
                         </span>
-                    )}
-                </div>
+                        {isLate && (
+                            <Badge variant="outline" className="text-[9px] text-red-500 border-red-200 bg-red-50 mt-1 gap-1 px-1 py-0 h-4">
+                                <AlertTriangle className="h-2.5 w-2.5" /> 期限後
+                            </Badge>
+                        )}
+                    </div>
+                )}
             </TableCell>
+
             <TableCell className="text-xs text-slate-500 min-w-[150px] align-top py-4">
                 {note && (
                     <div className="bg-yellow-50 p-2 rounded-lg border border-yellow-100 text-[10px] font-medium text-yellow-800 flex items-start gap-1">
