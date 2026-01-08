@@ -2,15 +2,17 @@
 
 import React, { useState } from "react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { TableHead, TableRow, TableCell } from "@/components/ui/table"; // Table, TableBody, TableHeader は削除
+import { TableHead, TableRow, TableCell } from "@/components/ui/table";
 import { ATTENDANCE_STATUS } from "@/lib/constants";
 import { PublicAttendanceRow, PublicMember } from "./public-attendance-row";
 import { GradeConfig } from "@/lib/grade-logic";
-import { TableVirtuoso } from "react-virtuoso"; // ★追加
+import { TableVirtuoso } from "react-virtuoso";
 
 type AttendanceItem = {
     status: string;
     note: string | null;
+    updated_at: string | null;
+    isRead: boolean;
     member: PublicMember;
 };
 
@@ -68,7 +70,6 @@ export function PublicAttendanceList({ attendances, fMonth, fDay, gradeConfig }:
             </div>
 
             <div className="rounded-2xl border bg-white overflow-hidden shadow-sm">
-                {/* ★修正: TableVirtuosoを使用 */}
                 <TableVirtuoso
                     style={{ height: 500 }}
                     data={filteredAttendances}
@@ -91,6 +92,8 @@ export function PublicAttendanceList({ attendances, fMonth, fDay, gradeConfig }:
                             member={a.member}
                             status={a.status}
                             note={a.note}
+                            isRead={a.isRead}
+                            updatedAt={a.updated_at}
                             fMonth={fMonth}
                             fDay={fDay}
                             gradeConfig={gradeConfig}

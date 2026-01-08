@@ -4,13 +4,14 @@ import { OptimizedAvatar } from "@/components/optimized-avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { TableCell } from "@/components/ui/table"; // TableRowは削除
-import { MoreVertical, MessageSquare } from "lucide-react";
+import { TableCell } from "@/components/ui/table";
+import { MoreVertical, MessageSquare, CheckCircle2, XCircle } from "lucide-react";
 import { CoachCheckButton } from "./coach-check-button";
 import { getGradeLabel } from "@/lib/grade-logic";
 import { ATTENDANCE_STATUS, ROLES, TEAM_CATEGORY } from "@/lib/constants";
 import { Role, hasRole } from "@/lib/permissions";
 import { Attendance, MemberForList } from "@/types/app";
+import { format } from "date-fns";
 
 type Props = {
     member: MemberForList;
@@ -19,6 +20,7 @@ type Props = {
     fMonth: number;
     fDay: number;
     onUpdateStatus: (memberId: string, newStatus: string) => void;
+    isRead: boolean; // ★追加
 };
 
 export function AttendanceRow({
@@ -27,7 +29,8 @@ export function AttendanceRow({
     userRole,
     fMonth,
     fDay,
-    onUpdateStatus
+    onUpdateStatus,
+    isRead
 }: Props) {
     const canVerify = hasRole(userRole, ROLES.COACH);
     const canEdit = hasRole(userRole, ROLES.MANAGER);
@@ -37,19 +40,29 @@ export function AttendanceRow({
     const renderBadge = () => {
         switch (status) {
             case ATTENDANCE_STATUS.PRESENT:
-                return <Badge className="bg-green-100 text-green-700 border-green-200 hover:bg-green-100">出席</Badge>;
+                return <Badge className="bg-[#1976D2] hover:bg-[#1565C0]">出席</Badge>;
             case ATTENDANCE_STATUS.ABSENT:
-                return <Badge variant="destructive">欠席</Badge>;
+                return <Badge className="bg-[#D32F2F] hover:bg-[#C62828]">欠席</Badge>;
             case ATTENDANCE_STATUS.LATE:
-                return <Badge variant="secondary" className="bg-yellow-100 text-yellow-800 border-yellow-200">遅刻</Badge>;
+                return <Badge className="bg-[#FBC02D] hover:bg-[#F9A825] text-white">遅刻</Badge>;
             case ATTENDANCE_STATUS.EARLY_LEAVE:
-                return <Badge variant="secondary" className="bg-orange-100 text-orange-800 border-orange-200">早退</Badge>;
+                return <Badge className="bg-[#FBC02D] hover:bg-[#F9A825] text-white">早退</Badge>;
             default:
-                return <Badge variant="outline" className="text-slate-400 border-slate-200">未回答</Badge>;
+                if (isRead) {
+                    return (
+                        <Badge variant="outline" className="text-green-600 border-green-200 bg-green-50 gap-1">
+                            <CheckCircle2 className="h-3 w-3" /> 既読
+                        </Badge>
+                    );
+                }
+                return (
+                    <Badge variant="outline" className="text-slate-400 border-slate-200 gap-1 bg-white">
+                        <XCircle className="h-3 w-3" /> 未読
+                    </Badge>
+                );
         }
     };
 
-    // ★修正: TableRow (tr) を削除し、中身のセルだけを返す
     return (
         <>
             <TableCell className="pl-4 align-top py-4">
@@ -70,7 +83,14 @@ export function AttendanceRow({
                 </div>
             </TableCell>
             <TableCell className="text-center align-top py-4">
-                {renderBadge()}
+                <div className="flex flex-col items-center gap-1">
+                    {renderBadge()}
+                    {attendance?.updated_at && (
+                        <span className="text-[9px] text-slate-300 font-mono">
+                            {format(new Date(attendance.updated_at), "MM/dd HH:mm")}
+                        </span>
+                    )}
+                </div>
             </TableCell>
             <TableCell className="text-xs text-slate-500 hidden md:table-cell align-top py-4">
                 {attendance?.note && (

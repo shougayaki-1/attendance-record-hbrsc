@@ -9,7 +9,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Edit, Loader2, MapPin, Plus, CalendarClock, Trash2, X } from "lucide-react";
+import { Edit, Loader2, MapPin, Plus, CalendarClock, Trash2, X, Clock, Target } from "lucide-react";
 import { format } from "date-fns";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
@@ -18,7 +18,9 @@ import { useRouter } from "next/navigation";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DEFAULT_GRADE_CONFIG, getCurrentFiscalYear, GradeConfig } from "@/lib/grade-logic";
 import { FormError } from "@/components/ui/form-error";
-import { Event, Team, LocationTemplate, DescriptionTemplate } from "@/types/app";
+import { Event, Team, LocationTemplate, DescriptionTemplate, AttachmentFile } from "@/types/app";
+import { FileUpload } from "@/components/ui/file-upload";
+import { Switch } from "@/components/ui/switch";
 
 type Props = {
     event: Event;
@@ -43,11 +45,12 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
     const startDate = new Date(event.start_at);
     const endDate = event.end_at ? new Date(event.end_at) : null;
 
-    const initialScheduledAt = event.scheduled_at
-        ? toLocalISOString(new Date(event.scheduled_at))
-        : "";
+    const initialScheduledAt = event.scheduled_at ? toLocalISOString(new Date(event.scheduled_at)) : "";
 
-    // 文字列で日付管理するように変更（OS準拠のdate picker用）
+    // ★追加: 期限と添付ファイル
+    const initialDeadline = event.response_deadline ? toLocalISOString(new Date(event.response_deadline)) : "";
+    const initialAttachments: AttachmentFile[] = event.attachments ? (event.attachments as any) : [];
+
     const [dateStr, setDateStr] = useState<string>(format(startDate, "yyyy-MM-dd"));
 
     const fMonth = team?.fiscal_year_start_month || 4;
@@ -66,7 +69,13 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
         description: event.description || "",
         scheduledAt: initialScheduledAt,
         gradeOffsets: initialGradeOffsets as string[],
+        // ★追加
+        responseDeadline: initialDeadline,
+        allowLateAnswer: event.allow_late_answer || false,
     });
+
+    // ★追加
+    const [attachments, setAttachments] = useState<AttachmentFile[]>(initialAttachments);
 
     const eventTypes = teamConfig || ['練習', '試合', 'その他'];
     const gradeOptions = (team.grade_config as unknown as GradeConfig[]) || DEFAULT_GRADE_CONFIG;
@@ -85,9 +94,11 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
             submitData.set("locationUrl", formData.locationUrl);
             submitData.set("description", formData.description);
 
-            if (formData.scheduledAt) {
-                submitData.set("scheduledAt", new Date(formData.scheduledAt).toISOString());
-            }
+            // 日時処理
+            if (formData.scheduledAt) submitData.set("scheduledAt", new Date(formData.scheduledAt).toISOString());
+            if (formData.responseDeadline) submitData.set("responseDeadline", new Date(formData.responseDeadline).toISOString());
+            submitData.set("allowLateAnswer", String(formData.allowLateAnswer));
+            submitData.set("attachments", JSON.stringify(attachments));
 
             if (dateStr) {
                 const startDateTime = new Date(dateStr);
@@ -119,6 +130,7 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                 toast.success("イベントを更新しました");
                 setOpen(false);
                 setIsSubmitting(false);
+                router.refresh();
             }
         } catch (error) {
             toast.error("更新に失敗しました");
@@ -172,6 +184,7 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                 </DialogHeader>
 
                 <form onSubmit={handleSubmit} className="space-y-6 py-4 w-full">
+                    {/* 日時・基本情報 */}
                     <div className="space-y-4">
                         <div className="space-y-2">
                             <Label>日付</Label>
@@ -184,7 +197,6 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                             />
                             <FormError messages={errors.startAt} />
                         </div>
-                        {/* 時間入力：フレックスラップ対応 */}
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                             <div className="space-y-2">
                                 <Label>開始</Label>
@@ -203,7 +215,6 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                             <SelectTrigger className="rounded-xl h-10"><SelectValue /></SelectTrigger>
                             <SelectContent>{eventTypes.map((t) => (<SelectItem key={t} value={t}>{t}</SelectItem>))}</SelectContent>
                         </Select>
-                        <FormError messages={errors.eventType} />
                     </div>
 
                     <div className="space-y-2">
@@ -235,7 +246,6 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                                 className={cn("rounded-xl h-10 w-full", errors.location && "border-red-300")}
                             />
                         </div>
-                        <FormError messages={errors.location} />
                         <div className="relative pt-1">
                             <MapPin className="absolute left-2 top-3.5 h-4 w-4 text-gray-400" />
                             <Input
@@ -245,7 +255,6 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                                 onChange={e => setFormData({ ...formData, locationUrl: e.target.value })}
                             />
                         </div>
-                        <FormError messages={errors.locationUrl} />
                     </div>
 
                     <div className="space-y-2">
@@ -255,7 +264,6 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                             onChange={e => setFormData({ ...formData, description: e.target.value })}
                             className={cn("min-h-[100px] rounded-xl w-full", errors.description && "border-red-300")}
                         />
-                        <FormError messages={errors.description} />
                         {descriptionTemplates.length > 0 && (
                             <div className="flex flex-wrap gap-2 pt-1">
                                 {descriptionTemplates.map(d => (
@@ -267,7 +275,49 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                         )}
                     </div>
 
-                    <div className="space-y-2">
+                    {/* ★追加: 添付ファイル */}
+                    <div className="space-y-2 pt-2 border-t">
+                        <Label>添付ファイル</Label>
+                        <FileUpload
+                            teamId={event.team_id}
+                            files={attachments}
+                            onChange={setAttachments}
+                        />
+                    </div>
+
+                    {/* ★追加: 回答期限 */}
+                    <div className="space-y-2 pt-2 border-t w-full overflow-hidden">
+                        <Label className="flex items-center gap-2 text-slate-700 font-bold">
+                            <Clock className="h-4 w-4 text-red-500" /> 回答期限 (任意)
+                        </Label>
+                        <div className="flex gap-2 items-center w-full">
+                            <Input
+                                type="datetime-local"
+                                value={formData.responseDeadline}
+                                onChange={(e) => setFormData({ ...formData, responseDeadline: e.target.value })}
+                                className="rounded-xl h-10 flex-1 min-w-0 bg-white"
+                            />
+                            {formData.responseDeadline && (
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-10 w-10 shrink-0 rounded-xl bg-white border border-slate-200"
+                                    onClick={() => setFormData({ ...formData, responseDeadline: "" })}
+                                >
+                                    <X className="h-5 w-5" />
+                                </Button>
+                            )}
+                        </div>
+                        {formData.responseDeadline && (
+                            <div className="flex items-center gap-2 mt-2">
+                                <Switch checked={formData.allowLateAnswer} onCheckedChange={c => setFormData({ ...formData, allowLateAnswer: c })} id="edit-allow-late" />
+                                <Label htmlFor="edit-allow-late" className="font-normal text-xs text-slate-600">期限後の回答を受け付ける</Label>
+                            </div>
+                        )}
+                    </div>
+
+                    <div className="space-y-2 pt-2 border-t">
                         <Label>対象学年（未選択なら全員）</Label>
                         <div className="grid grid-cols-3 gap-2 p-3 bg-slate-50 rounded-2xl border">
                             {gradeOptions.map((opt: any) => (
@@ -299,7 +349,7 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                                     type="button"
                                     variant="ghost"
                                     size="icon"
-                                    className="h-10 w-10 shrink-0 rounded-xl bg-white border border-slate-200 hover:bg-red-50 text-slate-500 hover:text-red-500"
+                                    className="h-10 w-10 shrink-0 rounded-xl bg-white border border-slate-200"
                                     onClick={() => setFormData({ ...formData, scheduledAt: "" })}
                                 >
                                     <X className="h-5 w-5" />
@@ -307,7 +357,6 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                             )}
                         </div>
                         <FormError messages={errors.scheduledAt} />
-                        <p className="text-[10px] text-slate-400">設定しない（空欄の）場合は即時公開扱いになります。</p>
                     </div>
 
                     <DialogFooter className="flex items-center justify-between gap-2 sm:justify-between">

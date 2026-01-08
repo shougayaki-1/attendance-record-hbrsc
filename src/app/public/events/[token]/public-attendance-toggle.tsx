@@ -3,8 +3,8 @@
 import { useState, useOptimistic, startTransition } from "react";
 import { updateAttendanceByToken } from "@/actions/public-actions";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { Textarea } from "@/components/ui/textarea"; // Input -> Textarea
-import { CheckCircle2, XCircle, Clock, LogOut } from "lucide-react";
+import { Textarea } from "@/components/ui/textarea";
+import { CheckCircle2, XCircle, Clock, LogOut, Lock } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { ATTENDANCE_STATUS } from "@/lib/constants";
@@ -14,9 +14,12 @@ type Props = {
     memberId: string;
     initialStatus: string;
     initialNote: string;
+    // ★追加
+    disabled?: boolean;
+    disabledMessage?: string;
 };
 
-export function PublicAttendanceToggle({ token, memberId, initialStatus, initialNote }: Props) {
+export function PublicAttendanceToggle({ token, memberId, initialStatus, initialNote, disabled = false, disabledMessage }: Props) {
     const [note, setNote] = useState(initialNote || "");
     const [currentStatus, setCurrentStatus] = useState(initialStatus);
     const [optimisticStatus, setOptimisticStatus] = useOptimistic(
@@ -25,6 +28,8 @@ export function PublicAttendanceToggle({ token, memberId, initialStatus, initial
     );
 
     async function handleValueChange(value: string) {
+        if (disabled) return;
+
         const nextStatus = value || ATTENDANCE_STATUS.UNDECIDED;
         if (nextStatus === optimisticStatus) return;
 
@@ -43,7 +48,7 @@ export function PublicAttendanceToggle({ token, memberId, initialStatus, initial
     }
 
     async function handleNoteBlur() {
-        if (note === initialNote) return;
+        if (disabled || note === initialNote) return;
         try {
             await updateAttendanceByToken(token, memberId, optimisticStatus, note);
             toast.success("備考を保存しました");
@@ -53,12 +58,21 @@ export function PublicAttendanceToggle({ token, memberId, initialStatus, initial
     }
 
     return (
-        <div className="w-full space-y-3 bg-white p-1 rounded-xl">
+        <div className="w-full space-y-3 bg-white p-1 rounded-xl relative">
+            {/* 無効時のメッセージ */}
+            {disabled && disabledMessage && (
+                <div className="bg-slate-100 border border-slate-200 text-slate-500 text-xs p-2 rounded-lg flex items-center gap-2 mb-2">
+                    <Lock className="h-3 w-3 shrink-0" />
+                    <span>{disabledMessage}</span>
+                </div>
+            )}
+
             <ToggleGroup
                 type="single"
                 value={optimisticStatus}
                 onValueChange={handleValueChange}
-                className="w-full grid grid-cols-4 gap-2"
+                disabled={disabled}
+                className={cn("w-full grid grid-cols-4 gap-2", disabled && "opacity-60 grayscale")}
             >
                 <ToggleGroupItem
                     value={ATTENDANCE_STATUS.PRESENT}
@@ -110,11 +124,12 @@ export function PublicAttendanceToggle({ token, memberId, initialStatus, initial
             </ToggleGroup>
 
             <Textarea
-                placeholder="備考 (遅刻・早退の時間や理由など)"
+                placeholder={disabled ? "受付終了" : "備考 (遅刻・早退の時間や理由など)"}
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 onBlur={handleNoteBlur}
-                className="text-sm bg-slate-50 border-slate-200 rounded-xl min-h-[60px] resize-y"
+                disabled={disabled}
+                className={cn("text-sm bg-slate-50 border-slate-200 rounded-xl min-h-[60px] resize-y", disabled && "opacity-60 cursor-not-allowed")}
             />
         </div>
     );

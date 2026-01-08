@@ -226,6 +226,40 @@ export type Database = {
           }
         ]
       }
+      // ★新規追加: イベント既読管理
+      event_reads: {
+        Row: {
+          event_id: string
+          member_id: string
+          read_at: string | null
+        }
+        Insert: {
+          event_id: string
+          member_id: string
+          read_at?: string | null
+        }
+        Update: {
+          event_id?: string
+          member_id?: string
+          read_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "event_reads_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "events"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "event_reads_member_id_fkey"
+            columns: ["member_id"]
+            isOneToOne: false
+            referencedRelation: "members"
+            referencedColumns: ["id"]
+          }
+        ]
+      }
       event_templates: {
         Row: {
           created_at: string | null
@@ -291,6 +325,10 @@ export type Database = {
           target_group_ids: string[] | null
           team_id: string
           title: string
+          // ★追加
+          response_deadline: string | null
+          allow_late_answer: boolean | null
+          attachments: Json[] | null
         }
         Insert: {
           created_at?: string | null
@@ -306,6 +344,10 @@ export type Database = {
           target_group_ids?: string[] | null
           team_id: string
           title: string
+          // ★追加
+          response_deadline?: string | null
+          allow_late_answer?: boolean | null
+          attachments?: Json[] | null
         }
         Update: {
           created_at?: string | null
@@ -321,6 +363,10 @@ export type Database = {
           target_group_ids?: string[] | null
           team_id?: string
           title?: string
+          // ★追加
+          response_deadline?: string | null
+          allow_late_answer?: boolean | null
+          attachments?: Json[] | null
         }
         Relationships: [
           {
@@ -530,6 +576,7 @@ export type Database = {
           used_at: string | null
           email: string | null
           code: string | null
+          pin: string | null
         }
         Insert: {
           created_at?: string | null
@@ -543,6 +590,7 @@ export type Database = {
           used_at?: string | null
           email?: string | null
           code?: string | null
+          pin?: string | null
         }
         Update: {
           created_at?: string | null
@@ -556,6 +604,7 @@ export type Database = {
           used_at?: string | null
           email?: string | null
           code?: string | null
+          pin?: string | null
         }
         Relationships: [
           {
@@ -771,6 +820,10 @@ export type Database = {
           owner_id: string
           billing_plan: string
           is_gas_enabled: boolean
+          // ★追加
+          abbreviation: string | null
+          file_retention_days: number | null
+          deadline_message: string | null
         }
         Insert: {
           base_graduation_age?: number | null
@@ -787,6 +840,10 @@ export type Database = {
           owner_id: string
           billing_plan?: string
           is_gas_enabled?: boolean
+          // ★追加
+          abbreviation?: string | null
+          file_retention_days?: number | null
+          deadline_message?: string | null
         }
         Update: {
           base_graduation_age?: number | null
@@ -803,6 +860,10 @@ export type Database = {
           owner_id?: string
           billing_plan?: string
           is_gas_enabled?: boolean
+          // ★追加
+          abbreviation?: string | null
+          file_retention_days?: number | null
+          deadline_message?: string | null
         }
         Relationships: [
           {

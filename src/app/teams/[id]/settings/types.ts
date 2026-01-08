@@ -1,13 +1,14 @@
-import { Database } from "@/types/supabase";
 import { Role } from "@/lib/permissions";
 import {
+    Team,
     EventTemplate,
     LocationTemplate,
     DescriptionTemplate,
     AnnouncementTemplate
 } from "@/types/app";
 
-export type Team = Database['public']['Tables']['teams']['Row'];
+// ここで Team を再エクスポートします
+export type { Team };
 
 export type StaffCandidate = {
     id: string;

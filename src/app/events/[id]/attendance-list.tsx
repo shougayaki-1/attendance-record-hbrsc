@@ -2,7 +2,7 @@
 
 import React, { useState, useOptimistic, startTransition } from "react";
 import { updateAttendance } from "@/actions/family-actions";
-import { Table, TableBody, TableHead, TableHeader, TableRow, TableCell } from "@/components/ui/table";
+import { Table, TableHead, TableRow, TableCell } from "@/components/ui/table";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ATTENDANCE_STATUS, ROLES } from "@/lib/constants";
@@ -15,7 +15,7 @@ import { Attendance, MemberForList } from "@/types/app";
 import { Database } from "@/types/supabase";
 import { GradeConfig } from "@/lib/grade-logic";
 import { List, PieChart } from "lucide-react";
-import { TableVirtuoso } from "react-virtuoso"; // ★追加
+import { TableVirtuoso } from "react-virtuoso";
 
 type AttendanceStatus = Database['public']['Enums']['attendance_status'];
 
@@ -28,9 +28,10 @@ type Props = {
     fDay: number;
     gradeConfig: GradeConfig[];
     teamCategory: string;
+    readMemberIds?: Set<string>; // ★追加
 };
 
-export function AttendanceList({ eventId, members, attendances: initialAttendances, userRole, fMonth, fDay, gradeConfig, teamCategory }: Props) {
+export function AttendanceList({ eventId, members, attendances: initialAttendances, userRole, fMonth, fDay, gradeConfig, teamCategory, readMemberIds }: Props) {
     const [filterStatus, setFilterStatus] = useState("all");
     const [sortOrder, setSortOrder] = useState<"name" | "grade">("grade");
     const [activeTab, setActiveTab] = useState("list");
@@ -138,12 +139,10 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
                 />
 
                 <div className="rounded-2xl border bg-white overflow-hidden shadow-sm">
-                    {/* ★修正: TableVirtuosoを使用 */}
                     <TableVirtuoso
                         style={{ height: 500 }}
                         data={processedMembers}
                         components={{
-                            // Shadcn UIのTableスタイルを適用
                             Table: (props) => <table {...props} className="w-full caption-bottom text-sm" />,
                             TableHead: React.forwardRef((props, ref) => <thead {...props} ref={ref} className="bg-slate-50/50 [&_tr]:border-b" />),
                             TableRow: (props) => <tr {...props} className="border-b transition-colors hover:bg-muted/50 data-[state=selected]:bg-muted" />,
@@ -169,6 +168,7 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
                                     fMonth={fMonth}
                                     fDay={fDay}
                                     onUpdateStatus={handleUpdateStatus}
+                                    isRead={readMemberIds?.has(m.id) || false} // ★追加: 既読フラグ
                                 />
                             );
                         }}
@@ -189,6 +189,7 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
                     fDay={fDay}
                     gradeConfig={gradeConfig}
                     teamCategory={teamCategory}
+                    readMemberIds={readMemberIds} // ★追加
                 />
             </TabsContent>
         </Tabs>

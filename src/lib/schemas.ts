@@ -14,6 +14,12 @@ export const eventSchema = z.object({
     startAt: z.string().datetime({ message: "開始日時の形式が正しくありません" }),
     endAt: z.string().datetime().optional().nullable().or(z.literal("")),
     scheduledAt: z.string().datetime().optional().nullable().or(z.literal("")),
+
+    // ★追加: 期限と添付ファイル
+    responseDeadline: z.string().datetime().optional().nullable().or(z.literal("")),
+    allowLateAnswer: z.coerce.boolean().optional(),
+    attachments: z.string().optional(), // JSON文字列として受け取る
+
     targetGradYears: z.array(z.number()).optional(),
     targetGroupIds: z.array(z.string().uuid()).optional(),
 });
@@ -30,7 +36,6 @@ export const announcementSchema = z.object({
 });
 
 // --- メンバー用 ---
-// ★修正: birthMonthをoptionalにし、birthdayを追加。roleの判定を緩める（サーバー側で制御するため）
 export const memberSchema = z.object({
     teamId: z.string().uuid(),
     name: z.string().min(1, "名前を入力してください").max(50, "名前は50文字以内で入力してください"),
@@ -56,6 +61,12 @@ export const teamConfigSchema = z.object({
     logoUrl: z.string().optional(),
     fiscalMonth: z.number().min(1).max(12),
     fiscalDay: z.number().min(1).max(31),
+
+    // ★追加: 略称、保存期間、メッセージ
+    abbreviation: z.string().max(10, "略称は10文字以内で入力してください").optional().nullable().or(z.literal("")),
+    fileRetentionDays: z.number().min(1).max(365).default(30),
+    deadlineMessage: z.string().max(200, "メッセージは200文字以内で入力してください").optional().nullable().or(z.literal("")),
+
     gradeConfig: z.string().optional().refine((val) => {
         if (!val) return true;
         try {

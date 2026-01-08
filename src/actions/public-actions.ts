@@ -19,6 +19,9 @@ function createAdminClient() {
     );
 }
 
+// ... updateAttendanceByToken, linkMembersByAttendanceToken は変更なし (省略) ...
+// 以下、既存の関数を維持した上で、末尾に追加してください
+
 export async function updateAttendanceByToken(
     token: string,
     memberId: string,
@@ -37,15 +40,12 @@ export async function updateAttendanceByToken(
     if (!tokenData) throw new Error("無効なリンクです");
 
     // 2. 更新しようとしているメンバーが、このメールアドレス（親）に関連する子供か確認
-
-    // メールアドレスからユーザーIDを特定
     const { data: profiles } = await supabaseAdmin
         .from("profiles")
         .select("id")
         .eq("email", tokenData.email);
 
     const userIds = profiles?.map(p => p.id) || [];
-
     let isAuthorized = false;
 
     // パターンA: メンバー自身のメールアドレスと一致
@@ -55,9 +55,7 @@ export async function updateAttendanceByToken(
         .eq("id", memberId)
         .single();
 
-    if (member && member.email === tokenData.email) {
-        isAuthorized = true;
-    }
+    if (member && member.email === tokenData.email) isAuthorized = true;
 
     // パターンB: 家族の保護者のメールアドレスと一致
     if (!isAuthorized && member?.family_id && userIds.length > 0) {
@@ -93,8 +91,8 @@ export async function updateAttendanceByToken(
     revalidatePath(`/public/events/${token}`);
 }
 
-// トークンを元にメンバーを連携させる関数
 export async function linkMembersByAttendanceToken(attendanceToken: string) {
+    // ... (既存のコード) ...
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
 
@@ -102,7 +100,6 @@ export async function linkMembersByAttendanceToken(attendanceToken: string) {
 
     const supabaseAdmin = createAdminClient();
 
-    // 1. トークンからメールアドレスを取得
     const { data: tokenData } = await supabaseAdmin
         .from("attendance_tokens")
         .select("email")
@@ -111,14 +108,12 @@ export async function linkMembersByAttendanceToken(attendanceToken: string) {
 
     if (!tokenData) return { error: "無効なリンクです" };
 
-    // 2. メールアドレスの一致確認 (大文字小文字を区別しない)
     if (tokenData.email.trim().toLowerCase() !== user.email.trim().toLowerCase()) {
         return {
             error: `このリンクは ${tokenData.email} 様専用です。\nログイン中のアカウント (${user.email}) と一致しません。`
         };
     }
 
-    // 3. 家族グループの確保
     let familyId = null;
     const { data: familyUser } = await supabaseAdmin
         .from("family_users")
@@ -129,7 +124,6 @@ export async function linkMembersByAttendanceToken(attendanceToken: string) {
     if (familyUser) {
         familyId = familyUser.family_id;
     } else {
-        // なければ作成
         const { data: newFamily } = await supabaseAdmin
             .from("families")
             .insert({ name: "My Family", owner_id: user.id })
@@ -143,15 +137,13 @@ export async function linkMembersByAttendanceToken(attendanceToken: string) {
 
     if (!familyId) return { error: "家族グループの作成に失敗しました" };
 
-    // 4. 未連携メンバーの検索 (メールアドレスが一致し、family_idが未設定のメンバー)
     const { data: targets } = await supabaseAdmin
         .from("members")
         .select("id")
-        .ilike("email", tokenData.email) // Case-insensitive match
+        .ilike("email", tokenData.email)
         .is("family_id", null);
 
     if (!targets || targets.length === 0) {
-        // 既に連携済みの場合もここに来る
         return {
             success: true,
             count: 0,
@@ -161,12 +153,11 @@ export async function linkMembersByAttendanceToken(attendanceToken: string) {
 
     const targetIds = targets.map(m => m.id);
 
-    // 5. 更新実行 (連携)
     const { error } = await supabaseAdmin
         .from("members")
         .update({
             family_id: familyId,
-            claim_code: null // コード入力を不要にするためクリア
+            claim_code: null
         })
         .in("id", targetIds);
 
@@ -174,4 +165,74 @@ export async function linkMembersByAttendanceToken(attendanceToken: string) {
 
     revalidatePath("/");
     return { success: true, count: targetIds.length };
+}
+
+// ★追加: 公開ページ閲覧時の既読処理
+export async function markPublicEventAsRead(token: string) {
+    const supabaseAdmin = createAdminClient();
+
+    // 1. トークンからイベントIDとメールアドレスを取得
+    const { data: tokenData } = await supabaseAdmin
+        .from("attendance_tokens")
+        .select("event_id, email")
+        .eq("token", token)
+        .single();
+
+    if (!tokenData) return;
+
+    // 2. イベントのチームIDを取得
+    const { data: event } = await supabaseAdmin
+        .from("events")
+        .select("team_id")
+        .eq("id", tokenData.event_id)
+        .single();
+
+    if (!event) return;
+
+    // 3. このメールアドレスに紐づく、または家族に紐づくメンバーを特定
+    // A. メンバー自身のメール
+    const { data: directMembers } = await supabaseAdmin
+        .from("members")
+        .select("id")
+        .eq("email", tokenData.email)
+        .eq("team_id", event.team_id);
+
+    const memberIds = new Set<string>(directMembers?.map(m => m.id) || []);
+
+    // B. 保護者経由
+    const { data: profiles } = await supabaseAdmin
+        .from("profiles")
+        .select("id")
+        .eq("email", tokenData.email);
+
+    const userIds = profiles?.map(p => p.id) || [];
+    if (userIds.length > 0) {
+        const { data: familyUsers } = await supabaseAdmin
+            .from("family_users")
+            .select("family_id")
+            .in("user_id", userIds);
+
+        const familyIds = familyUsers?.map(f => f.family_id) || [];
+        if (familyIds.length > 0) {
+            const { data: familyMembers } = await supabaseAdmin
+                .from("members")
+                .select("id")
+                .in("family_id", familyIds)
+                .eq("team_id", event.team_id);
+            familyMembers?.forEach(m => memberIds.add(m.id));
+        }
+    }
+
+    if (memberIds.size === 0) return;
+
+    // 4. 既読をつける
+    const upsertData = Array.from(memberIds).map(mid => ({
+        event_id: tokenData.event_id,
+        member_id: mid,
+        read_at: new Date().toISOString()
+    }));
+
+    await supabaseAdmin
+        .from("event_reads")
+        .upsert(upsertData, { onConflict: 'event_id, member_id', ignoreDuplicates: true });
 }

@@ -1,12 +1,16 @@
 "use client";
 
-import { useMemo } from "react";
-import { MemberForList, Attendance } from "@/types/app"; // ★修正: typesからインポート
+import { useMemo, useState } from "react";
+import { MemberForList, Attendance } from "@/types/app";
 import { ATTENDANCE_STATUS, TEAM_CATEGORY } from "@/lib/constants";
 import { getGradeLabel, GradeConfig } from "@/lib/grade-logic";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from "recharts";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { OptimizedAvatar } from "@/components/optimized-avatar";
+import { Badge } from "@/components/ui/badge";
+import { CheckCircle2, XCircle } from "lucide-react";
 
 type Props = {
     members: MemberForList[];
@@ -15,19 +19,23 @@ type Props = {
     fDay: number;
     gradeConfig: GradeConfig[];
     teamCategory: string;
+    readMemberIds?: Set<string>; // ★追加
 };
 
+// CUD推奨配色 (Material Design 準拠)
 const COLORS = {
-    present: "#16a34a", // green-600
-    absent: "#ef4444",  // red-500
-    late: "#eab308",    // yellow-500
-    early_leave: "#f97316", // orange-500
-    undecided: "#cbd5e1" // slate-300
+    present: "#1976D2",     // Blue 700 (出席)
+    absent: "#D32F2F",      // Red 700 (欠席)
+    late: "#FBC02D",        // Amber 700 (遅刻/早退)
+    undecided: "#78909C"    // Blue Grey 400 (未回答)
 };
 
-type StatusKey = keyof typeof COLORS;
+type StatusKey = 'present' | 'absent' | 'late' | 'early_leave' | 'undecided';
 
-export function AttendanceStats({ members, attendances, fMonth, fDay, gradeConfig, teamCategory }: Props) {
+export function AttendanceStats({ members, attendances, fMonth, fDay, gradeConfig, teamCategory, readMemberIds }: Props) {
+    // ドリルダウン用のState
+    const [selectedSegment, setSelectedSegment] = useState<{ label: string, members: MemberForList[], statusType?: string } | null>(null);
+
     const stats = useMemo(() => {
         // ステータスごとの初期化
         const total = members.length;
@@ -39,96 +47,124 @@ export function AttendanceStats({ members, attendances, fMonth, fDay, gradeConfi
             undecided: 0
         };
 
-        // 学年ごと、グループごとの集計用
-        const gradeStats: Record<string, typeof counts & { total: number }> = {};
-        const groupStats: Record<string, typeof counts & { total: number }> = {};
-
-        // マッピング作成
         const attendanceMap = new Map(attendances.map(a => [a.member_id, a.status]));
+
+        // グループ分け用データ
+        const gradeMap: Record<string, MemberForList[]> = {};
+        const groupMap: Record<string, MemberForList[]> = {};
 
         members.forEach(member => {
             const status = (attendanceMap.get(member.id) || ATTENDANCE_STATUS.UNDECIDED) as StatusKey;
             counts[status]++;
 
-            // 学年集計 (学校カテゴリのみ)
+            // 学年ごとのメンバーリスト作成
             if (teamCategory === TEAM_CATEGORY.SCHOOL) {
                 const grade = getGradeLabel(member.graduation_year, gradeConfig, fMonth, fDay) || "その他";
-                if (!gradeStats[grade]) gradeStats[grade] = { present: 0, absent: 0, late: 0, early_leave: 0, undecided: 0, total: 0 };
-                gradeStats[grade][status]++;
-                gradeStats[grade].total++;
+                if (!gradeMap[grade]) gradeMap[grade] = [];
+                gradeMap[grade].push(member);
             }
 
-            // グループ集計
+            // グループごとのメンバーリスト作成
             if (member.groups && member.groups.length > 0) {
                 member.groups.forEach(g => {
-                    if (!groupStats[g.name]) groupStats[g.name] = { present: 0, absent: 0, late: 0, early_leave: 0, undecided: 0, total: 0 };
-                    groupStats[g.name][status]++;
-                    groupStats[g.name].total++;
+                    if (!groupMap[g.name]) groupMap[g.name] = [];
+                    groupMap[g.name].push(member);
                 });
             }
         });
 
-        // チャート用データ
+        // チャート用データ (遅刻と早退はまとめる)
         const pieData = [
-            { name: "出席", value: counts.present, color: COLORS.present },
-            { name: "遅刻", value: counts.late, color: COLORS.late },
-            { name: "早退", value: counts.early_leave, color: COLORS.early_leave },
-            { name: "欠席", value: counts.absent, color: COLORS.absent },
-            { name: "未回答", value: counts.undecided, color: COLORS.undecided },
+            { name: "出席", value: counts.present, color: COLORS.present, type: 'present' },
+            { name: "遅刻/早退", value: counts.late + counts.early_leave, color: COLORS.late, type: 'late' },
+            { name: "欠席", value: counts.absent, color: COLORS.absent, type: 'absent' },
+            { name: "未回答", value: counts.undecided, color: COLORS.undecided, type: 'undecided' },
         ].filter(d => d.value > 0);
 
-        return { total, counts, gradeStats, groupStats, pieData };
+        return { total, counts, gradeMap, groupMap, pieData, attendanceMap };
     }, [members, attendances, fMonth, fDay, gradeConfig, teamCategory]);
 
-    const renderProgressBar = (data: typeof stats.counts & { total: number }) => {
-        const presentRate = data.total > 0 ? ((data.present + data.late + data.early_leave) / data.total) * 100 : 0;
+    // プログレスバーの計算ヘルパー
+    const calculateStats = (memberList: MemberForList[]) => {
+        const localCounts = { present: 0, late: 0, absent: 0, undecided: 0, total: memberList.length };
+        memberList.forEach(m => {
+            const s = stats.attendanceMap.get(m.id) || ATTENDANCE_STATUS.UNDECIDED;
+            if (s === 'present') localCounts.present++;
+            else if (s === 'late' || s === 'early_leave') localCounts.late++;
+            else if (s === 'absent') localCounts.absent++;
+            else localCounts.undecided++;
+        });
+        return localCounts;
+    };
+
+    const renderProgressBar = (data: { present: number, late: number, total: number }) => {
+        const presentRate = data.total > 0 ? ((data.present + data.late) / data.total) * 100 : 0;
         return (
             <div className="flex items-center gap-2 text-xs">
-                <Progress value={presentRate} className="h-2 w-full" indicatorClassName="bg-green-600" />
-                <span className="font-bold w-12 text-right">{data.present + data.late + data.early_leave}/{data.total}</span>
+                <Progress value={presentRate} className="h-2 w-full bg-slate-200" indicatorClassName="bg-[#1976D2]" />
+                <span className="font-bold w-12 text-right">{data.present + data.late}/{data.total}</span>
             </div>
         );
     };
 
-    const StatRow = ({ label, data }: { label: string, data: typeof stats.counts & { total: number } }) => (
-        <div className="flex items-center justify-between py-2 border-b last:border-0">
-            <div className="w-24 font-bold text-sm text-slate-700 truncate">{label}</div>
-            <div className="flex-1 px-4">
-                {renderProgressBar(data)}
+    const StatRow = ({ label, memberList }: { label: string, memberList: MemberForList[] }) => {
+        const data = calculateStats(memberList);
+        return (
+            <div
+                className="flex items-center justify-between py-2 border-b last:border-0 cursor-pointer hover:bg-slate-50 transition-colors px-2 rounded-lg"
+                onClick={() => setSelectedSegment({ label, members: memberList })}
+            >
+                <div className="w-24 font-bold text-sm text-slate-700 truncate">{label}</div>
+                <div className="flex-1 px-4">
+                    {renderProgressBar(data)}
+                </div>
+                <div className="flex gap-2 text-[10px] text-slate-500 w-32 justify-end">
+                    {data.absent > 0 && <span className="text-[#D32F2F] font-bold">欠{data.absent}</span>}
+                    {data.undecided > 0 && <span className="text-[#78909C]">未{data.undecided}</span>}
+                </div>
             </div>
-            <div className="flex gap-2 text-[10px] text-slate-500 w-32 justify-end">
-                {data.absent > 0 && <span className="text-red-500 font-bold">欠{data.absent}</span>}
-                {data.undecided > 0 && <span className="text-slate-400">未{data.undecided}</span>}
-            </div>
-        </div>
-    );
+        );
+    };
+
+    const handlePieClick = (data: any) => {
+        // 全メンバーの中から、そのステータスの人を抽出
+        const type = data.type;
+        const targetMembers = members.filter(m => {
+            const s = stats.attendanceMap.get(m.id) || ATTENDANCE_STATUS.UNDECIDED;
+            if (type === 'present') return s === 'present';
+            if (type === 'absent') return s === 'absent';
+            if (type === 'late') return s === 'late' || s === 'early_leave';
+            return s === 'undecided';
+        });
+        setSelectedSegment({ label: data.name, members: targetMembers, statusType: type });
+    };
 
     return (
         <div className="space-y-6 animate-in fade-in zoom-in-95 duration-300">
-            {/* 全体サマリー */}
+            {/* サマリーカード */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                <Card className="border-0 shadow-sm bg-green-50">
+                <Card className="border-0 shadow-sm bg-blue-50">
                     <CardContent className="p-4 text-center">
-                        <div className="text-2xl font-extrabold text-green-600">{stats.counts.present}</div>
-                        <div className="text-xs font-bold text-green-700/60">出席</div>
+                        <div className="text-2xl font-extrabold text-[#1976D2]">{stats.counts.present}</div>
+                        <div className="text-xs font-bold text-blue-700/60">出席</div>
                     </CardContent>
                 </Card>
-                <Card className="border-0 shadow-sm bg-yellow-50">
+                <Card className="border-0 shadow-sm bg-amber-50">
                     <CardContent className="p-4 text-center">
-                        <div className="text-2xl font-extrabold text-yellow-600">{stats.counts.late + stats.counts.early_leave}</div>
-                        <div className="text-xs font-bold text-yellow-700/60">遅刻/早退</div>
+                        <div className="text-2xl font-extrabold text-[#FBC02D]">{stats.counts.late + stats.counts.early_leave}</div>
+                        <div className="text-xs font-bold text-amber-700/60">遅刻/早退</div>
                     </CardContent>
                 </Card>
                 <Card className="border-0 shadow-sm bg-red-50">
                     <CardContent className="p-4 text-center">
-                        <div className="text-2xl font-extrabold text-red-500">{stats.counts.absent}</div>
+                        <div className="text-2xl font-extrabold text-[#D32F2F]">{stats.counts.absent}</div>
                         <div className="text-xs font-bold text-red-700/60">欠席</div>
                     </CardContent>
                 </Card>
-                <Card className="border-0 shadow-sm bg-slate-50">
+                <Card className="border-0 shadow-sm bg-slate-100">
                     <CardContent className="p-4 text-center">
-                        <div className="text-2xl font-extrabold text-slate-500">{stats.counts.undecided}</div>
-                        <div className="text-xs font-bold text-slate-600/60">未回答</div>
+                        <div className="text-2xl font-extrabold text-[#78909C]">{stats.counts.undecided}</div>
+                        <div className="text-xs font-bold text-slate-500">未回答</div>
                     </CardContent>
                 </Card>
             </div>
@@ -144,17 +180,16 @@ export function AttendanceStats({ members, attendances, fMonth, fDay, gradeConfi
                                     data={stats.pieData}
                                     innerRadius={50}
                                     outerRadius={70}
-                                    paddingAngle={5}
+                                    paddingAngle={2}
                                     dataKey="value"
+                                    onClick={handlePieClick}
+                                    cursor="pointer"
                                 >
                                     {stats.pieData.map((entry, index) => (
                                         <Cell key={`cell-${index}`} fill={entry.color} strokeWidth={0} />
                                     ))}
                                 </Pie>
-                                <Tooltip
-                                    contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 12px rgba(0,0,0,0.1)' }}
-                                    itemStyle={{ fontSize: '12px', fontWeight: 'bold' }}
-                                />
+                                <Tooltip />
                             </PieChart>
                         </ResponsiveContainer>
                         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
@@ -166,30 +201,30 @@ export function AttendanceStats({ members, attendances, fMonth, fDay, gradeConfi
                     </CardContent>
                 </Card>
 
-                {/* 詳細テーブル */}
+                {/* 詳細リスト */}
                 <Card className="border-0 shadow-soft md:col-span-2">
                     <CardHeader className="pb-2 border-b"><CardTitle className="text-sm font-bold text-slate-500">内訳詳細</CardTitle></CardHeader>
                     <CardContent className="p-0">
                         <div className="p-4 space-y-6">
                             {teamCategory === TEAM_CATEGORY.SCHOOL && (
                                 <div>
-                                    <h4 className="text-xs font-bold text-slate-400 mb-2 uppercase tracking-wider">学年別</h4>
+                                    <h4 className="text-xs font-bold text-slate-400 mb-2 uppercase tracking-wider">学年別 (クリックで詳細)</h4>
                                     <div className="space-y-1">
-                                        {Object.entries(stats.gradeStats)
+                                        {Object.entries(stats.gradeMap)
                                             .sort((a, b) => a[0].localeCompare(b[0]))
-                                            .map(([grade, data]) => (
-                                                <StatRow key={grade} label={grade} data={data} />
+                                            .map(([grade, list]) => (
+                                                <StatRow key={grade} label={grade} memberList={list} />
                                             ))}
                                     </div>
                                 </div>
                             )}
 
-                            {Object.keys(stats.groupStats).length > 0 && (
+                            {Object.keys(stats.groupMap).length > 0 && (
                                 <div>
-                                    <h4 className="text-xs font-bold text-slate-400 mb-2 uppercase tracking-wider">グループ別</h4>
+                                    <h4 className="text-xs font-bold text-slate-400 mb-2 uppercase tracking-wider">グループ別 (クリックで詳細)</h4>
                                     <div className="space-y-1">
-                                        {Object.entries(stats.groupStats).map(([group, data]) => (
-                                            <StatRow key={group} label={group} data={data} />
+                                        {Object.entries(stats.groupMap).map(([group, list]) => (
+                                            <StatRow key={group} label={group} memberList={list} />
                                         ))}
                                     </div>
                                 </div>
@@ -198,6 +233,51 @@ export function AttendanceStats({ members, attendances, fMonth, fDay, gradeConfi
                     </CardContent>
                 </Card>
             </div>
+
+            {/* ドリルダウンモーダル */}
+            <Dialog open={!!selectedSegment} onOpenChange={(o) => !o && setSelectedSegment(null)}>
+                <DialogContent className="max-h-[80vh] overflow-hidden flex flex-col">
+                    <DialogHeader>
+                        <DialogTitle>{selectedSegment?.label} のメンバー ({selectedSegment?.members.length}名)</DialogTitle>
+                    </DialogHeader>
+                    <div className="flex-1 overflow-y-auto space-y-2 p-1">
+                        {selectedSegment?.members.map(m => {
+                            const status = stats.attendanceMap.get(m.id) || ATTENDANCE_STATUS.UNDECIDED;
+                            const isRead = readMemberIds?.has(m.id);
+
+                            return (
+                                <div key={m.id} className="flex items-center justify-between p-3 bg-slate-50 rounded-xl border border-slate-100">
+                                    <div className="flex items-center gap-3">
+                                        <OptimizedAvatar src={m.avatar_url} fallback={m.name[0]} className="h-8 w-8" />
+                                        <span className="font-bold text-sm text-slate-700">{m.name}</span>
+                                    </div>
+                                    <div>
+                                        {status === 'undecided' ? (
+                                            isRead ? (
+                                                <Badge variant="outline" className="text-green-600 border-green-200 bg-green-50 gap-1">
+                                                    <CheckCircle2 className="h-3 w-3" /> 既読
+                                                </Badge>
+                                            ) : (
+                                                <Badge variant="outline" className="text-slate-400 border-slate-200 bg-white gap-1">
+                                                    <XCircle className="h-3 w-3" /> 未読
+                                                </Badge>
+                                            )
+                                        ) : (
+                                            <Badge className={
+                                                status === 'present' ? "bg-[#1976D2]" :
+                                                    status === 'absent' ? "bg-[#D32F2F]" :
+                                                        "bg-[#FBC02D]"
+                                            }>
+                                                {status === 'present' ? "出席" : status === 'absent' ? "欠席" : "遅刻/早退"}
+                                            </Badge>
+                                        )}
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                </DialogContent>
+            </Dialog>
         </div>
     );
 }

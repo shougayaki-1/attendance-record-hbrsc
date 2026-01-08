@@ -2,10 +2,11 @@
 
 import { OptimizedAvatar } from "@/components/optimized-avatar";
 import { Badge } from "@/components/ui/badge";
-import { TableCell } from "@/components/ui/table"; // TableRow削除
-import { MessageSquare } from "lucide-react";
+import { TableCell } from "@/components/ui/table";
+import { MessageSquare, CheckCircle2, XCircle } from "lucide-react";
 import { getGradeLabel, GradeConfig } from "@/lib/grade-logic";
 import { ATTENDANCE_STATUS, TEAM_CATEGORY } from "@/lib/constants";
+import { format } from "date-fns";
 
 export type PublicMember = {
     name: string;
@@ -19,6 +20,8 @@ type Props = {
     member: PublicMember;
     status: string;
     note: string | null;
+    isRead: boolean;
+    updatedAt: string | null;
     fMonth: number;
     fDay: number;
     gradeConfig: GradeConfig[];
@@ -28,6 +31,8 @@ export function PublicAttendanceRow({
     member,
     status,
     note,
+    isRead,
+    updatedAt,
     fMonth,
     fDay,
     gradeConfig
@@ -35,19 +40,21 @@ export function PublicAttendanceRow({
     const renderBadge = () => {
         switch (status) {
             case ATTENDANCE_STATUS.PRESENT:
-                return <Badge className="bg-green-100 text-green-700 border-green-200 hover:bg-green-100 px-3 py-1 text-xs">出席</Badge>;
+                return <Badge className="bg-[#1976D2] hover:bg-[#1565C0] px-3 py-1 text-xs">出席</Badge>;
             case ATTENDANCE_STATUS.ABSENT:
-                return <Badge variant="destructive" className="px-3 py-1 text-xs">欠席</Badge>;
+                return <Badge className="bg-[#D32F2F] hover:bg-[#C62828] px-3 py-1 text-xs">欠席</Badge>;
             case ATTENDANCE_STATUS.LATE:
-                return <Badge variant="secondary" className="bg-yellow-100 text-yellow-800 border-yellow-200 px-3 py-1 text-xs">遅刻</Badge>;
+                return <Badge className="bg-[#FBC02D] hover:bg-[#F9A825] text-white px-3 py-1 text-xs">遅刻</Badge>;
             case ATTENDANCE_STATUS.EARLY_LEAVE:
-                return <Badge variant="secondary" className="bg-orange-100 text-orange-800 border-orange-200 px-3 py-1 text-xs">早退</Badge>;
+                return <Badge className="bg-[#FBC02D] hover:bg-[#F9A825] text-white px-3 py-1 text-xs">早退</Badge>;
             default:
-                return <Badge variant="outline" className="text-slate-400 border-slate-200 px-3 py-1 text-xs">未回答</Badge>;
+                if (isRead) {
+                    return <Badge variant="outline" className="text-green-600 border-green-200 bg-green-50 px-3 py-1 text-xs gap-1"><CheckCircle2 className="w-3 h-3" />既読</Badge>;
+                }
+                return <Badge variant="outline" className="text-slate-400 border-slate-200 px-3 py-1 text-xs gap-1 bg-white"><XCircle className="w-3 h-3" />未読</Badge>;
         }
     };
 
-    // ★修正: TableRow (tr) を削除
     return (
         <>
             <TableCell className="pl-4 w-[200px] align-top py-4">
@@ -68,7 +75,14 @@ export function PublicAttendanceRow({
                 </div>
             </TableCell>
             <TableCell className="text-center w-[100px] align-top py-4">
-                {renderBadge()}
+                <div className="flex flex-col items-center gap-1">
+                    {renderBadge()}
+                    {updatedAt && (
+                        <span className="text-[9px] text-slate-300 font-mono">
+                            {format(new Date(updatedAt), "MM/dd HH:mm")}
+                        </span>
+                    )}
+                </div>
             </TableCell>
             <TableCell className="text-xs text-slate-500 min-w-[150px] align-top py-4">
                 {note && (

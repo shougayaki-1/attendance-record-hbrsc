@@ -12,7 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Separator } from "@/components/ui/separator";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ImageUpload } from "@/components/ui/image-upload";
-import { CalendarClock, FileText, GraduationCap, Loader2, UserCheck, Trash2, Library } from "lucide-react";
+import { CalendarClock, FileText, GraduationCap, Loader2, UserCheck, Trash2, Library, Settings2 } from "lucide-react";
 import { toast } from "sonner";
 import { ROLES, TEAM_CATEGORY } from "@/lib/constants";
 import { FormError } from "@/components/ui/form-error";
@@ -57,6 +57,7 @@ export function GeneralSettings({ team, userRole, staffCandidates }: Props) {
         }
     };
 
+    // ... (handleTransfer, handleDeleteTeam は変更なし)
     const handleTransfer = async () => {
         if (!selectedNewOwner) return;
         const candidate = staffCandidates.find(c => c.id === selectedNewOwner);
@@ -88,6 +89,7 @@ export function GeneralSettings({ team, userRole, staffCandidates }: Props) {
                     <input type="hidden" name="logo_url" value={logoUrl} />
 
                     <CardContent className="space-y-8 pt-6 px-4 md:px-6">
+                        {/* ロゴとチーム名 */}
                         <div className="space-y-4">
                             <Label className="text-base font-bold">チームロゴ</Label>
                             <div className="flex justify-center md:justify-start">
@@ -95,15 +97,72 @@ export function GeneralSettings({ team, userRole, staffCandidates }: Props) {
                             </div>
                         </div>
                         <Separator />
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                            <div className="space-y-2">
+                                <Label className="text-base font-bold">チーム名</Label>
+                                <Input
+                                    name="name"
+                                    defaultValue={team.name}
+                                    required
+                                    className={cn("h-12 rounded-xl text-lg font-bold w-full", errors.name && "border-red-300")}
+                                />
+                                <FormError messages={errors.name} />
+                            </div>
+                            <div className="space-y-2">
+                                <Label className="text-base font-bold">略称 (メール件名用)</Label>
+                                <Input
+                                    name="abbreviation"
+                                    defaultValue={team.abbreviation || ""}
+                                    placeholder="例: ホワイトベアーズ → WB"
+                                    className="h-12 rounded-xl"
+                                />
+                                <p className="text-[10px] text-slate-400">
+                                    メール通知の件名に【略称】として表示されます。
+                                </p>
+                                <FormError messages={errors.abbreviation} />
+                            </div>
+                        </div>
+
+                        {/* 追加設定ブロック */}
+                        <Separator />
                         <div className="space-y-4">
-                            <Label className="text-base font-bold">チーム名</Label>
-                            <Input
-                                name="name"
-                                defaultValue={team.name}
-                                required
-                                className={cn("h-12 rounded-xl text-lg font-bold w-full", errors.name && "border-red-300")}
-                            />
-                            <FormError messages={errors.name} />
+                            <div className="flex items-center gap-2 text-primary">
+                                <Settings2 className="h-5 w-5" /><Label className="text-base font-bold">詳細設定</Label>
+                            </div>
+
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                                <div className="space-y-2">
+                                    <Label className="text-sm font-bold text-slate-600">ファイル保存期間</Label>
+                                    <div className="flex items-center gap-2">
+                                        <Input
+                                            type="number"
+                                            name="file_retention_days"
+                                            defaultValue={team.file_retention_days || 30}
+                                            min={1}
+                                            max={365}
+                                            className="h-11 rounded-xl w-32"
+                                        />
+                                        <span className="text-sm">日</span>
+                                    </div>
+                                    <p className="text-[10px] text-slate-400">
+                                        Google Driveにアップロードされたファイルの保持期間です。
+                                    </p>
+                                    <FormError messages={errors.fileRetentionDays} />
+                                </div>
+
+                                <div className="space-y-2">
+                                    <Label className="text-sm font-bold text-slate-600">期限切れメッセージ</Label>
+                                    <Input
+                                        name="deadline_message"
+                                        defaultValue={team.deadline_message || "回答期限を過ぎました。変更がある場合はコーチへ直接ご連絡ください。"}
+                                        className="h-11 rounded-xl w-full"
+                                    />
+                                    <p className="text-[10px] text-slate-400">
+                                        回答期限を過ぎたイベント詳細画面に表示されるメッセージです。
+                                    </p>
+                                    <FormError messages={errors.deadlineMessage} />
+                                </div>
+                            </div>
                         </div>
 
                         {team.category === TEAM_CATEGORY.SCHOOL && (
@@ -113,7 +172,6 @@ export function GeneralSettings({ team, userRole, staffCandidates }: Props) {
                                     <div className="flex items-center gap-2 text-primary">
                                         <CalendarClock className="h-5 w-5" /><Label className="text-base font-bold">年度更新の基準日</Label>
                                     </div>
-                                    {/* flex-wrap でスマホ時に折り返せるようにする */}
                                     <div className="flex flex-col sm:flex-row gap-4">
                                         <div className="flex-1 space-y-1">
                                             <Label className="text-[10px]">月</Label>
@@ -169,6 +227,7 @@ export function GeneralSettings({ team, userRole, staffCandidates }: Props) {
                 </form>
             </Card>
 
+            {/* 以下、アーカイブや削除のカードはそのまま維持 */}
             {team.category === TEAM_CATEGORY.SCHOOL && (
                 <Card className="border-0 shadow-soft rounded-3xl bg-blue-50/30 border-2 border-blue-100">
                     <CardHeader className="px-4 md:px-6">
