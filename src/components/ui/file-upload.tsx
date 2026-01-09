@@ -2,7 +2,7 @@
 
 import { useState, useRef } from "react";
 import { Button } from "@/components/ui/button";
-import { Loader2, X, FileText, Paperclip } from "lucide-react";
+import { Loader2, X, FileText, Paperclip, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { AttachmentFile } from "@/types/app";
@@ -23,48 +23,65 @@ export function FileUpload({ teamId, files, onChange, className }: Props) {
         const fileList = e.target.files;
         if (!fileList || fileList.length === 0) return;
 
-        await processUpload(fileList[0]);
-
-        // Inputをリセット
-        if (fileInputRef.current) fileInputRef.current.value = "";
-    };
-
-    const processUpload = async (file: File) => {
-        // 容量チェック (例: 10MB)
-        if (file.size > 10 * 1024 * 1024) {
-            toast.error("ファイルサイズは10MB以下にしてください");
-            return;
-        }
-
         setIsUploading(true);
-        const toastId = toast.loading("Google Driveへアップロード中...");
+        const toastId = toast.loading(`${fileList.length}件のファイルをアップロード中...`);
+
+        // 成功したファイルを格納する配列
+        const uploadedFiles: AttachmentFile[] = [];
+        let errorCount = 0;
 
         try {
-            const formData = new FormData();
-            formData.append("file", file);
+            // 順番にアップロード処理
+            for (let i = 0; i < fileList.length; i++) {
+                const file = fileList[i];
 
-            const res = await uploadFileAction(formData, teamId);
+                // 容量チェック (50MBまで緩和)
+                // ※ 注意: next.config.ts の bodySizeLimit も合わせて増やす必要があります
+                if (file.size > 50 * 1024 * 1024) {
+                    toast.error(`${file.name}: サイズが大きすぎます (50MB以下)`, { id: toastId });
+                    errorCount++;
+                    continue;
+                }
 
-            if (res.success && res.file) {
-                // ファイル情報をリストに追加
-                const newFiles = [...files, res.file];
-                onChange(newFiles as AttachmentFile[]);
-                toast.success("アップロードしました", { id: toastId });
-            } else {
-                toast.error(res.error || "アップロードに失敗しました", { id: toastId });
+                try {
+                    const formData = new FormData();
+                    formData.append("file", file);
+
+                    const res = await uploadFileAction(formData, teamId);
+
+                    if (res.success && res.file) {
+                        uploadedFiles.push(res.file);
+                    } else {
+                        console.error(`Upload failed for ${file.name}:`, res.error);
+                        errorCount++;
+                    }
+                } catch (error) {
+                    console.error(error);
+                    errorCount++;
+                }
             }
-        } catch (error) {
-            console.error(error);
-            // ★エラーメッセージを修正
-            toast.error("通信エラーが発生しました。ファイルサイズが大きすぎる可能性があります。", { id: toastId });
+
+            // 既存のリストに追加
+            if (uploadedFiles.length > 0) {
+                onChange([...files, ...uploadedFiles]);
+            }
+
+            if (errorCount > 0) {
+                toast.error(`${uploadedFiles.length}件成功、${errorCount}件失敗しました`, { id: toastId });
+            } else {
+                toast.success("すべてアップロードしました", { id: toastId });
+            }
+
+        } catch (e) {
+            toast.error("予期せぬエラーが発生しました", { id: toastId });
         } finally {
             setIsUploading(false);
+            // Inputをリセット
+            if (fileInputRef.current) fileInputRef.current.value = "";
         }
     };
 
     const removeFile = (fileId: string) => {
-        // DB上の参照リストから消すだけで、Driveからは消さない（他で使われている可能性があるため）
-        // ※完全に消すなら deleteFileAction を呼ぶが、今回は保存期間での自動削除に任せる方針とする
         const newFiles = files.filter(f => f.id !== fileId);
         onChange(newFiles);
     };
@@ -102,7 +119,7 @@ export function FileUpload({ teamId, files, onChange, className }: Props) {
                     ref={fileInputRef}
                     className="hidden"
                     onChange={handleFileChange}
-                // Google Driveが受け付ける形式なら何でもOKだが、ある程度絞るなら accept を指定
+                    multiple // ★複数選択を許可
                 />
                 <Button
                     type="button"
@@ -116,10 +133,10 @@ export function FileUpload({ teamId, files, onChange, className }: Props) {
                     ) : (
                         <Paperclip className="h-5 w-5" />
                     )}
-                    {isUploading ? "アップロード中..." : "ファイルを添付 (Google Drive)"}
+                    {isUploading ? "アップロード中..." : "ファイルを添付 (複数可/50MB迄)"}
                 </Button>
                 <p className="text-[10px] text-slate-400 mt-1 pl-1">
-                    ※アップロードされたファイルは「リンクを知っている全員」が閲覧可能になります。
+                    ※Google Driveに保存され、リンクを知っている全員が閲覧可能になります。
                 </p>
             </div>
         </div>

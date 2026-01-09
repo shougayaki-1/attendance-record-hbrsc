@@ -98,7 +98,9 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
 
             if (dateStr) {
                 const startDateTime = new Date(dateStr);
-                const [sh, sm] = formData.startTime.split(":").map(Number);
+                // ★修正: 時間がない場合は00:00
+                const timeStr = formData.startTime || "00:00";
+                const [sh, sm] = timeStr.split(":").map(Number);
                 startDateTime.setHours(sh, sm);
                 submitData.set("startAt", startDateTime.toISOString());
 
@@ -194,8 +196,9 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                             <div className="space-y-2">
-                                <Label>開始</Label>
-                                <Input type="time" value={formData.startTime} onChange={e => setFormData({ ...formData, startTime: e.target.value })} required className="rounded-xl h-10 w-full" />
+                                <Label>開始 (任意)</Label>
+                                {/* ★修正: required 削除 */}
+                                <Input type="time" value={formData.startTime} onChange={e => setFormData({ ...formData, startTime: e.target.value })} className="rounded-xl h-10 w-full" />
                             </div>
                             <div className="space-y-2">
                                 <Label>終了 (任意)</Label>
@@ -279,7 +282,6 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                         />
                     </div>
 
-                    {/* 回答期限 (修正版) */}
                     <div className="space-y-2 pt-2 border-t w-full overflow-hidden">
                         <Label className="flex items-center gap-2 text-slate-700 font-bold">
                             <Clock className="h-4 w-4 text-red-500" /> 回答期限 (任意)
@@ -336,7 +338,6 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                         </div>
                     </div>
 
-                    {/* 予約投稿エリア */}
                     <div className="space-y-2 pt-2 border-t w-full overflow-hidden">
                         <Label className="flex items-center gap-2 text-slate-700"><CalendarClock className="h-4 w-4" /> 予約投稿日時</Label>
                         <div className="flex gap-2 items-center w-full">

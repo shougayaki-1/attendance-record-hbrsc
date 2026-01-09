@@ -28,3 +28,10 @@ export function toJstDate(dateStr: string): Date {
     const localOffset = date.getTimezoneOffset() * 60 * 1000;
     return new Date(date.getTime() + jstOffset + localOffset);
 }
+
+// ★追加: 時間を非表示にするかどうかの判定ロジック
+// 開始が00:00(JST) かつ 終了時間がnull の場合 true
+export function shouldHideTime(startAt: string | Date, endAt: string | Date | null | undefined): boolean {
+    const timeStr = formatJst(startAt, "HH:mm");
+    return timeStr === "00:00" && !endAt;
+}

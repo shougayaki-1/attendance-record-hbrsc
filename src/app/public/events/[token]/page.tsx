@@ -14,6 +14,7 @@ import { MemberForList, Team } from "@/types/app";
 import { AttachmentList } from "@/components/attachment-list";
 import { MarkPublicEventRead } from "@/components/mark-public-event-read";
 import { cn } from "@/lib/utils";
+import { formatJst, shouldHideTime } from "@/lib/date-utils"; // ★追加
 
 function createAdminClient() {
     return createClient<Database>(
@@ -58,6 +59,9 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
     const deadlineMessage = teamData.deadline_message || "回答期限を過ぎました。変更がある場合はコーチへ直接ご連絡ください。";
 
     const attachments = event.attachments ? (event.attachments as any[]) : [];
+
+    // ★追加: 時間非表示判定
+    const hideTime = shouldHideTime(event.start_at, event.end_at);
 
     // 3. この親の子供（回答対象）を取得
     const { data: profiles } = await supabase.from("profiles").select("id").eq("email", tokenData.email);
@@ -158,7 +162,6 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
         attendanceMap.set(a.member_id, a);
     });
 
-    // ★修正: 全メンバー(membersForStats)をループしてリストを作成し、未回答者を含める
     const formattedAttendances = membersForStats.map((member) => {
         const ans = attendanceMap.get(member.id);
         return {
@@ -196,7 +199,15 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
                 <CardContent className="space-y-4">
                     <div className="flex items-center gap-3 text-sm">
                         <Calendar className="h-5 w-5 text-primary" />
-                        <span className="font-bold">{format(new Date(event.start_at), "M月d日 (E) HH:mm", { locale: ja })}</span>
+                        <div className="font-bold">
+                            {formatJst(event.start_at, "M月d日 (E)")}
+                            {/* ★修正: 時間表示制御 */}
+                            {!hideTime && (
+                                <span className="ml-2">
+                                    {formatJst(event.start_at, "HH:mm")}
+                                </span>
+                            )}
+                        </div>
                     </div>
                     {event.location && (
                         <div className="flex items-center gap-3 text-sm">
@@ -281,7 +292,7 @@ export default async function PublicEventPage({ params }: { params: Promise<{ to
                     fMonth={fMonth}
                     fDay={fDay}
                     gradeConfig={gradeConfig}
-                    responseDeadline={event.response_deadline} // ★追加: 期限を渡す
+                    responseDeadline={event.response_deadline}
                 />
             </div>
         </div>

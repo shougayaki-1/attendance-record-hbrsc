@@ -8,7 +8,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CalendarDays, List, MapPin, Clock, CheckCircle2, AlertCircle } from "lucide-react";
-import { formatJst, isSameDayJst, toJstDate } from "@/lib/date-utils";
+import { formatJst, isSameDayJst, toJstDate, shouldHideTime } from "@/lib/date-utils"; // ★追加
 import { ja } from "date-fns/locale";
 import { format as fnsFormat } from "date-fns";
 import { EventWithTeam, EventWithMyAttendance } from "@/types/app";
@@ -25,7 +25,6 @@ export function EventsClient({ events, calendarEvents = [], teams, isTeamContext
     const [viewMode, setViewMode] = useState<"list" | "calendar">("list");
     const [selectedDate, setSelectedDate] = useState<Date | undefined>(new Date());
 
-    // --- Optimistic UI Implementation ---
     const [optimisticEvents, setOptimisticEvents] = useState<EventWithMyAttendance[]>([]);
 
     useEffect(() => {
@@ -66,6 +65,8 @@ export function EventsClient({ events, calendarEvents = [], teams, isTeamContext
 
     const EventCard = ({ event }: { event: EventWithMyAttendance }) => {
         const isOptimistic = event.id.startsWith("temp-");
+        // ★追加: 時間非表示判定
+        const hideTime = shouldHideTime(event.start_at, event.end_at);
 
         let statusBadge = null;
         if (!isOptimistic && event.myAttendance && event.myAttendance.required > 0) {
@@ -93,14 +94,13 @@ export function EventsClient({ events, calendarEvents = [], teams, isTeamContext
                 className={`block w-full ${isOptimistic ? "pointer-events-none" : ""}`}
             >
                 <Card className={`hover:shadow-md transition active:scale-[0.99] border-slate-100 rounded-xl overflow-hidden ${isOptimistic ? "opacity-70 bg-slate-50 border-dashed" : ""}`}>
-                    <CardContent className="p-4 flex gap-4 items-start"> {/* items-center -> items-start に変更して上揃え */}
+                    <CardContent className="p-4 flex gap-4 items-start">
                         <div className="flex-shrink-0 flex flex-col items-center justify-center bg-primary-light rounded-lg w-14 h-14 text-primary border border-blue-100 mt-0.5">
                             <span className="text-sm font-bold">{formatJst(event.start_at, "M/d")}</span>
                             <span className="text-xs">{formatJst(event.start_at, "E")}</span>
                         </div>
 
                         <div className="flex-1 min-w-0 flex flex-col gap-2">
-                            {/* タイトル部分: 独立した行にして truncate を削除、複数行表示を許可 */}
                             <div>
                                 <h3 className="font-bold text-base text-slate-800 leading-snug break-words">
                                     {event.title}
@@ -108,7 +108,6 @@ export function EventsClient({ events, calendarEvents = [], teams, isTeamContext
                                 </h3>
                             </div>
 
-                            {/* バッジ部分: タイトルの下に配置し、折り返しを許可 */}
                             <div className="flex flex-wrap items-center gap-2">
                                 {statusBadge}
                                 {!isTeamContext && event.teams && (
@@ -118,9 +117,11 @@ export function EventsClient({ events, calendarEvents = [], teams, isTeamContext
                                 )}
                             </div>
 
-                            {/* 日時・場所情報 */}
                             <div className="text-xs text-slate-500 flex flex-col gap-1 mt-1">
-                                <span className="flex items-center gap-1"><Clock className="h-3 w-3" />{formatJst(event.start_at, "HH:mm")}</span>
+                                {/* ★修正: 時間表示制御 */}
+                                {!hideTime && (
+                                    <span className="flex items-center gap-1"><Clock className="h-3 w-3" />{formatJst(event.start_at, "HH:mm")}</span>
+                                )}
                                 {event.location && <span className="flex items-center gap-1 truncate"><MapPin className="h-3 w-3" />{event.location}</span>}
                             </div>
                         </div>
