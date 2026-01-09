@@ -9,7 +9,7 @@ import {
 import { Checkbox } from "@/components/ui/checkbox";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
-import { GraduationCap, Loader2, AlertCircle } from "lucide-react";
+import { GraduationCap, Loader2, AlertCircle, Download } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
@@ -34,9 +34,9 @@ export function ArchiveMembersDialog({ teamId }: Props) {
     const fetchCandidates = async () => {
         setLoading(true);
         setMembers([]);
-        
+
         const res = await getArchivableMembers(teamId);
-        
+
         if (res.error) {
             toast.error(res.error);
             setOpen(false);
@@ -63,6 +63,31 @@ export function ArchiveMembersDialog({ teamId }: Props) {
             newSet.add(id);
         }
         setSelectedIds(newSet);
+    };
+
+    // ★追加: CSVダウンロード
+    const handleDownloadCsv = async () => {
+        if (members.length === 0) return;
+
+        const Papa = (await import("papaparse")).default;
+
+        // 表示されている候補者全員を出力（選択状態に関わらず候補者リストとして出力）
+        const data = members.map(m => ({
+            ID: m.id,
+            名前: m.name,
+            卒業年度: m.graduation_year || "",
+        }));
+
+        const csv = Papa.unparse(data);
+        const blob = new Blob([new Uint8Array([0xEF, 0xBB, 0xBF]), csv], { type: "text/csv;charset=utf-8;" });
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(blob);
+        const dateStr = new Date().toISOString().split('T')[0];
+        link.setAttribute("download", `archive_candidates_${dateStr}.csv`);
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        toast.success("アーカイブ候補者リストをダウンロードしました");
     };
 
     const handleExecute = async () => {
@@ -99,7 +124,7 @@ export function ArchiveMembersDialog({ teamId }: Props) {
                         卒業アーカイブ確認
                     </DialogTitle>
                     <DialogDescription>
-                        現在の年度設定に基づき、卒業したと思われるメンバーを検出しました。<br/>
+                        現在の年度設定に基づき、卒業したと思われるメンバーを検出しました。<br />
                         アーカイブするメンバーを選択してください。
                     </DialogDescription>
                 </DialogHeader>
@@ -120,21 +145,30 @@ export function ArchiveMembersDialog({ teamId }: Props) {
                         <div className="space-y-2">
                             <div className="flex justify-between items-center px-2 pb-2 border-b">
                                 <span className="text-xs font-bold text-slate-500">対象: {members.length}名</span>
-                                <span className="text-xs font-bold text-blue-600">選択中: {selectedIds.size}名</span>
+                                {/* ★追加: ダウンロードボタン */}
+                                <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={handleDownloadCsv}
+                                    className="h-6 text-[10px] text-blue-600 hover:bg-blue-50 px-2"
+                                    title="このリストをCSVでダウンロード"
+                                >
+                                    <Download className="h-3 w-3 mr-1" /> 候補者をDL
+                                </Button>
                             </div>
                             {members.map((member) => (
-                                <div 
-                                    key={member.id} 
+                                <div
+                                    key={member.id}
                                     className={cn(
                                         "flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-all",
-                                        selectedIds.has(member.id) 
-                                            ? "bg-blue-50 border-blue-200 shadow-sm" 
+                                        selectedIds.has(member.id)
+                                            ? "bg-blue-50 border-blue-200 shadow-sm"
                                             : "bg-white border-slate-100 hover:bg-slate-50"
                                     )}
                                     onClick={() => toggleSelection(member.id)}
                                 >
-                                    <Checkbox 
-                                        checked={selectedIds.has(member.id)} 
+                                    <Checkbox
+                                        checked={selectedIds.has(member.id)}
                                         onCheckedChange={() => toggleSelection(member.id)}
                                         className="border-slate-300 data-[state=checked]:bg-blue-600 data-[state=checked]:border-blue-600"
                                     />
@@ -161,9 +195,9 @@ export function ArchiveMembersDialog({ teamId }: Props) {
                     <Button variant="ghost" onClick={() => setOpen(false)} disabled={processing} className="rounded-xl">
                         キャンセル
                     </Button>
-                    <Button 
-                        onClick={handleExecute} 
-                        disabled={processing || selectedIds.size === 0 || loading} 
+                    <Button
+                        onClick={handleExecute}
+                        disabled={processing || selectedIds.size === 0 || loading}
                         className="rounded-xl font-bold bg-blue-600 hover:bg-blue-700 w-32"
                     >
                         {processing ? <Loader2 className="h-4 w-4 animate-spin" /> : "実行する"}

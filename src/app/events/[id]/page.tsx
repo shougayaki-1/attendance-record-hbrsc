@@ -17,7 +17,7 @@ import { MarkEventRead } from "@/components/mark-event-read";
 import { AttachmentList } from "@/components/attachment-list";
 import { Team } from "@/types/app";
 import { cn } from "@/lib/utils";
-import { formatJst, shouldHideTime } from "@/lib/date-utils"; // ★追加
+import { formatJst, shouldHideTime } from "@/lib/date-utils";
 
 export default async function EventDetailPage({ params }: { params: Promise<{ id: string }> }) {
     const { id } = await params;
@@ -59,7 +59,7 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
     const canAnswer = !isDeadlineExpired || eventRaw.allow_late_answer || false;
     const deadlineMessage = teamData.deadline_message || "回答期限を過ぎました。変更がある場合はコーチへ直接ご連絡ください。";
 
-    // ★追加: 時間非表示判定
+    // 時間非表示判定
     const hideTime = shouldHideTime(eventRaw.start_at, eventRaw.end_at);
 
     const [lt, dt, rawMembers, attendances, familyUser, eventReads] = await Promise.all([
@@ -183,7 +183,6 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
                             <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center text-blue-600 shrink-0"><Clock className="w-5 h-5" /></div>
                             <div>
                                 <p className="font-bold text-slate-800">{formatJst(eventRaw.start_at, "yyyy年M月d日 (E)")}</p>
-                                {/* ★修正: 時間表示制御 */}
                                 {!hideTime && (
                                     <p className="text-slate-500 font-medium">
                                         {formatJst(eventRaw.start_at, "HH:mm")} {eventRaw.end_at && `〜 ${formatJst(eventRaw.end_at, "HH:mm")}`}
@@ -268,6 +267,8 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
                 teamCategory={teamData.category}
                 readMemberIds={readMemberIds}
                 responseDeadline={eventRaw.response_deadline}
+                eventTitle={eventRaw.title} // ★追加
+                eventDate={eventRaw.start_at} // ★追加
             />
         </div>
     );

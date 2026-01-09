@@ -5,16 +5,16 @@ import { UnifiedMember } from "@/types/app";
 import { OptimizedAvatar } from "@/components/optimized-avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { TableHead, TableRow, TableCell } from "@/components/ui/table"; // Table, TableBody, TableHeader 削除
-import { CheckCircle2, Edit2, Copy, Shield, Crown, Link as LinkIcon } from "lucide-react";
+import { TableHead, TableRow, TableCell } from "@/components/ui/table";
+import { CheckCircle2, Edit2, Copy, Shield, Crown, Link as LinkIcon, Undo2 } from "lucide-react";
 import { GradeConfig, getGradeLabel } from "@/lib/grade-logic";
-import { TEAM_CATEGORY } from "@/lib/constants";
+import { TEAM_CATEGORY, MEMBER_STATUS } from "@/lib/constants";
 import { MemberDetailModal } from "@/components/member-detail-modal";
 import { Database } from "@/types/supabase";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { MemberClaimSheetButton } from "@/components/member-claim-sheet-button";
-import { TableVirtuoso } from "react-virtuoso"; // ★追加
+import { TableVirtuoso } from "react-virtuoso";
 
 type Group = Database['public']['Tables']['groups']['Row'];
 
@@ -27,6 +27,8 @@ type Props = {
     fMonth: number;
     fDay: number;
     onEditMember: (member: UnifiedMember) => void;
+    // ★追加: クイック復元用のハンドラ
+    onQuickRestore?: (member: UnifiedMember) => void;
 };
 
 export function MemberList({
@@ -37,11 +39,9 @@ export function MemberList({
     gradeConfig,
     fMonth,
     fDay,
-    onEditMember
+    onEditMember,
+    onQuickRestore
 }: Props) {
-    // メンバーが0件の場合のハンドリングはコンテナ内で行うか、Virtuosoの空表示を使う
-    // ここでは単純化のためVirtuoso下に配置
-
     const groupMap = new Map(groups.map(g => [g.id, g.name]));
 
     const copyCode = (code: string) => {
@@ -57,7 +57,6 @@ export function MemberList({
 
     return (
         <div className="bg-white h-full w-full">
-            {/* ★修正: TableVirtuosoを使用。高さは親コンテナいっぱい (h-full) */}
             <TableVirtuoso
                 style={{ height: '100%', minHeight: '500px' }}
                 data={members}
@@ -75,7 +74,7 @@ export function MemberList({
                         <TableHead className="w-[80px] bg-slate-50">学年</TableHead>
                         <TableHead className="w-[200px] bg-slate-50">グループ</TableHead>
                         <TableHead className="w-[160px] bg-slate-50">連携状態</TableHead>
-                        <TableHead className="w-[100px] bg-slate-50"></TableHead>
+                        <TableHead className="w-[120px] bg-slate-50"></TableHead>
                     </TableRow>
                 )}
                 itemContent={(index, m) => (
@@ -175,6 +174,21 @@ export function MemberList({
 
                         <TableCell>
                             <div className="flex items-center gap-1 justify-end">
+                                {/* ★追加: アーカイブ済みの場合のクイック復元ボタン */}
+                                {m.status === MEMBER_STATUS.ARCHIVED && onQuickRestore && (
+                                    <Button
+                                        variant="outline"
+                                        size="sm"
+                                        className="h-8 px-2 text-xs font-bold text-amber-600 border-amber-200 hover:bg-amber-50"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            onQuickRestore(m);
+                                        }}
+                                    >
+                                        <Undo2 className="h-3 w-3 mr-1" /> 復元
+                                    </Button>
+                                )}
+
                                 {!m.family_id && !m.is_owner && m.claim_code && m.pin && (
                                     <MemberClaimSheetButton
                                         teamName={teamName}

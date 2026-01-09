@@ -2,10 +2,11 @@
 
 import React, { useState, useOptimistic, startTransition } from "react";
 import { updateAttendance } from "@/actions/family-actions";
-import { Table, TableHead, TableRow, TableCell } from "@/components/ui/table";
+import { TableHead, TableRow, TableCell } from "@/components/ui/table";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ATTENDANCE_STATUS, ROLES } from "@/lib/constants";
+import { Button } from "@/components/ui/button"; // 追加
+import { ATTENDANCE_STATUS, ROLES, TEAM_CATEGORY } from "@/lib/constants";
 import { Role, hasRole } from "@/lib/permissions";
 import { toast } from "sonner";
 import { AttendanceSummary } from "./attendance-summary";
@@ -13,9 +14,10 @@ import { AttendanceRow } from "./attendance-row";
 import { AttendanceStats } from "./attendance-stats";
 import { Attendance, MemberForList } from "@/types/app";
 import { Database } from "@/types/supabase";
-import { GradeConfig } from "@/lib/grade-logic";
-import { List, PieChart } from "lucide-react";
+import { getGradeLabel, GradeConfig } from "@/lib/grade-logic";
+import { List, PieChart, Download, Loader2 } from "lucide-react"; // アイコン追加
 import { TableVirtuoso } from "react-virtuoso";
+import { format } from "date-fns"; // 追加
 
 type AttendanceStatus = Database['public']['Enums']['attendance_status'];
 
@@ -29,20 +31,30 @@ type Props = {
     gradeConfig: GradeConfig[];
     teamCategory: string;
     readMemberIds?: Set<string>;
-    responseDeadline?: string | null; // ★追加
+    responseDeadline?: string | null;
+    eventTitle?: string; // ★追加
+    eventDate?: string; // ★追加
 };
 
-export function AttendanceList({ eventId, members, attendances: initialAttendances, userRole, fMonth, fDay, gradeConfig, teamCategory, readMemberIds, responseDeadline }: Props) {
+const STATUS_LABELS: Record<string, string> = {
+    [ATTENDANCE_STATUS.PRESENT]: "出席",
+    [ATTENDANCE_STATUS.ABSENT]: "欠席",
+    [ATTENDANCE_STATUS.LATE]: "遅刻",
+    [ATTENDANCE_STATUS.EARLY_LEAVE]: "早退",
+    [ATTENDANCE_STATUS.UNDECIDED]: "未回答",
+};
+
+export function AttendanceList({ eventId, members, attendances: initialAttendances, userRole, fMonth, fDay, gradeConfig, teamCategory, readMemberIds, responseDeadline, eventTitle, eventDate }: Props) {
     const [filterStatus, setFilterStatus] = useState("all");
     const [sortOrder, setSortOrder] = useState<"name" | "grade">("grade");
     const [activeTab, setActiveTab] = useState("list");
+    const [isDownloading, setIsDownloading] = useState(false); // ★追加
 
     const [optimisticAttendances, setOptimisticAttendances] = useOptimistic(
         initialAttendances,
         (state, { memberId, newStatus }: { memberId: string; newStatus: AttendanceStatus }) => {
             const exists = state.find(a => a.member_id === memberId);
             if (exists) {
-                // 更新日時も暫定的に現在時刻にする
                 return state.map(a => a.member_id === memberId ? { ...a, status: newStatus, updated_at: new Date().toISOString() } : a);
             } else {
                 return [...state, {
@@ -78,6 +90,59 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
         }
     };
 
+    // ★追加: CSVダウンロード処理
+    const handleDownloadCsv = async () => {
+        setIsDownloading(true);
+        try {
+            const Papa = (await import("papaparse")).default;
+
+            const csvData = members.map(m => {
+                const att = optimisticAttendances.find(a => a.member_id === m.id);
+                const statusLabel = STATUS_LABELS[att?.status || ATTENDANCE_STATUS.UNDECIDED];
+
+                // 学年/役職ラベル
+                const attribute = teamCategory === TEAM_CATEGORY.SCHOOL
+                    ? (m.role && m.role !== 'general' ? "スタッフ" : getGradeLabel(m.graduation_year, gradeConfig, fMonth, fDay))
+                    : "一般";
+
+                // グループ名（カンマ区切り）
+                const groupNames = m.groups ? m.groups.map(g => g.name).join(", ") : "";
+
+                // 更新日時
+                const updated = att?.updated_at ? format(new Date(att.updated_at), "yyyy/MM/dd HH:mm") : "";
+
+                return {
+                    "名前": m.name,
+                    "属性": attribute,
+                    "グループ": groupNames,
+                    "出欠": statusLabel,
+                    "備考": att?.note || "",
+                    "更新日時": updated
+                };
+            });
+
+            const csv = Papa.unparse(csvData);
+            const blob = new Blob([new Uint8Array([0xEF, 0xBB, 0xBF]), csv], { type: "text/csv;charset=utf-8;" });
+            const link = document.createElement("a");
+            link.href = URL.createObjectURL(blob);
+
+            // ファイル名生成
+            const datePrefix = eventDate ? format(new Date(eventDate), "yyyyMMdd") : "event";
+            const safeTitle = (eventTitle || "出欠一覧").replace(/[\\/:*?"<>|]/g, "_");
+            link.setAttribute("download", `${datePrefix}_${safeTitle}_出欠一覧.csv`);
+
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            toast.success("ダウンロードしました");
+        } catch (e) {
+            console.error(e);
+            toast.error("CSV生成に失敗しました");
+        } finally {
+            setIsDownloading(false);
+        }
+    };
+
     const processedMembers = members
         .filter(m => {
             const att = optimisticAttendances.find(a => a.member_id === m.id);
@@ -86,7 +151,7 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
             return status === filterStatus;
         })
         .sort((a, b) => {
-            if (sortOrder === "name") return a.name.localeCompare(b.name);
+            if (sortOrder === "name") return a.name.localeCompare(b.name, "ja");
             const gradeA = a.graduation_year || 9999;
             const gradeB = b.graduation_year || 9999;
             return gradeA - gradeB;
@@ -94,7 +159,7 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
 
     return (
         <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-            <div className="flex flex-col sm:flex-row justify-between items-end sm:items-center gap-4 mb-4">
+            <div className="flex flex-col md:flex-row justify-between items-end md:items-center gap-4 mb-4">
                 <TabsList className="bg-slate-100 rounded-xl h-10 p-1">
                     <TabsTrigger value="list" className="rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-sm px-4 text-xs font-bold gap-2">
                         <List className="h-4 w-4" /> 名簿リスト
@@ -105,9 +170,23 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
                 </TabsList>
 
                 {activeTab === "list" && (
-                    <div className="flex gap-2 w-full sm:w-auto">
+                    <div className="flex flex-wrap gap-2 w-full md:w-auto justify-end">
+                        {/* ★追加: ダウンロードボタン */}
+                        {canEdit && (
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={handleDownloadCsv}
+                                disabled={isDownloading}
+                                className="h-9 rounded-xl border-slate-200 text-slate-600 font-bold bg-white hover:bg-slate-50"
+                            >
+                                {isDownloading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4 mr-2" />}
+                                CSV
+                            </Button>
+                        )}
+
                         <Select value={filterStatus} onValueChange={setFilterStatus}>
-                            <SelectTrigger className="h-9 w-full sm:w-28 bg-white rounded-xl text-xs shadow-sm">
+                            <SelectTrigger className="h-9 w-28 bg-white rounded-xl text-xs shadow-sm">
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -120,7 +199,7 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
                             </SelectContent>
                         </Select>
                         <Select value={sortOrder} onValueChange={(v) => setSortOrder(v as "name" | "grade")}>
-                            <SelectTrigger className="h-9 w-full sm:w-28 bg-white rounded-xl text-xs shadow-sm">
+                            <SelectTrigger className="h-9 w-28 bg-white rounded-xl text-xs shadow-sm">
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -154,7 +233,6 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
                             <TableRow>
                                 <TableHead className="pl-4 font-bold text-slate-600 w-[200px] bg-slate-50/50">名前</TableHead>
                                 <TableHead className="text-center font-bold text-slate-600 w-[80px] bg-slate-50/50">回答</TableHead>
-                                {/* ★追加: 更新日時列 */}
                                 <TableHead className="text-center font-bold text-slate-600 w-[120px] bg-slate-50/50">更新日時</TableHead>
                                 <TableHead className="hidden md:table-cell font-bold text-slate-600 min-w-[150px] bg-slate-50/50">備考</TableHead>
                                 {canVerify && <TableHead className="text-center font-bold text-slate-600 w-[80px] bg-slate-50/50">確認</TableHead>}
@@ -173,7 +251,7 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
                                     fDay={fDay}
                                     onUpdateStatus={handleUpdateStatus}
                                     isRead={readMemberIds?.has(m.id) || false}
-                                    responseDeadline={responseDeadline} // ★追加
+                                    responseDeadline={responseDeadline}
                                 />
                             );
                         }}

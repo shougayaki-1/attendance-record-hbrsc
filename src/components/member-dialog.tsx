@@ -3,13 +3,13 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { UnifiedMember } from "@/types/app";
-import { addMemberSimple, updateMember, deleteMember, unarchiveMember } from "@/app/teams/[id]/members/actions";
+import { addMemberSimple, updateMember, deleteMember, unarchiveMember, archiveMember } from "@/app/teams/[id]/members/actions"; // ★archiveMember追加
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Undo2, Loader2, Shield, User, UserCog, CalendarDays, Mail, Clock } from "lucide-react";
+import { Undo2, Loader2, Shield, User, UserCog, CalendarDays, Mail, Clock, Archive, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { FormError } from "@/components/ui/form-error";
 import { cn } from "@/lib/utils";
@@ -22,12 +22,9 @@ import { MemberOptimisticAction } from "@/app/teams/[id]/members/types";
 type Group = Database['public']['Tables']['groups']['Row'];
 
 type Props = {
-    // 制御モード（親が管理する場合）
     open?: boolean;
     onOpenChange?: (open: boolean) => void;
-    // 非制御モード（ボタンを表示して自己完結する場合）
     trigger?: React.ReactNode;
-
     member: UnifiedMember | null;
     teamId: string;
     teamCategory: string;
@@ -54,10 +51,8 @@ export function MemberDialog({
     onOptimisticUpdate
 }: Props) {
     const router = useRouter();
-    // 内部State（非制御モード用）
     const [internalOpen, setInternalOpen] = useState(false);
 
-    // 制御・非制御の判定
     const isControlled = controlledOpen !== undefined;
     const open = isControlled ? controlledOpen : internalOpen;
     const setOpen = isControlled ? setControlledOpen : setInternalOpen;
@@ -78,7 +73,6 @@ export function MemberDialog({
             setAvatarUrl(member?.avatar_url || "");
             setErrors({});
             if (member) {
-                // 編集モード
                 setRegType(member.role === 'general' || !member.role ? "player" : "staff");
                 setSelectedGroupIds(member.group_ids || []);
                 setBirthday(member.birthday || "");
@@ -86,13 +80,11 @@ export function MemberDialog({
                 setEmail(member.email || "");
                 setName(member.name || "");
             } else {
-                // 新規モード
                 setRegType("player");
                 setBirthday("");
                 setRole("general");
                 setEmail("");
                 setName("");
-                // 初期化時は「選手」グループを選択状態にする
                 const playerGroup = groups.find(g => g.name === "選手");
                 setSelectedGroupIds(playerGroup ? [playerGroup.id] : []);
             }
@@ -143,13 +135,12 @@ export function MemberDialog({
                 birthday: birthday || null,
                 graduation_year: tempGradYear,
                 group_ids: selectedGroupIds,
-                status: MEMBER_STATUS.ACTIVE,
+                status: member?.status || MEMBER_STATUS.ACTIVE,
                 avatar_url: avatarUrl || null,
                 birth_month: birthday ? new Date(birthday).getMonth() + 1 : 4,
                 claim_code: member?.claim_code || (member ? null : "WAITING..."),
                 created_at: member?.created_at || new Date().toISOString(),
                 family_id: member?.family_id || null,
-                // teamsプロパティ削除 (UnifiedMember型に合わせる)
             };
 
             onOptimisticUpdate(member
@@ -177,7 +168,6 @@ export function MemberDialog({
                 if (res.fieldErrors) console.error(res.fieldErrors);
                 toast.error(res.error || "保存に失敗しました");
             } else if (!onOptimisticUpdate) {
-                // Optimistic Updateを使わない場合はリフレッシュ
                 router.refresh();
             }
         } catch (e) {
@@ -189,7 +179,7 @@ export function MemberDialog({
 
     const handleDelete = async () => {
         if (!member) return;
-        if (!confirm("本当に削除しますか？")) return;
+        if (!confirm("本当に削除しますか？\n（出欠データなども消えます。卒業生はアーカイブを推奨します）")) return;
 
         if (onOptimisticUpdate) {
             onOptimisticUpdate({ type: "delete", id: member.id });
@@ -206,9 +196,30 @@ export function MemberDialog({
         else if (!onOptimisticUpdate) router.refresh();
     };
 
+    // アーカイブ実行（新規追加）
+    const handleArchive = async () => {
+        if (!member) return;
+        if (!confirm("このメンバーをアーカイブしますか？\n（リストから非表示になりますが、データは残ります）")) return;
+
+        if (onOptimisticUpdate) {
+            onOptimisticUpdate({ type: "archive", id: member.id });
+        }
+
+        setOpen && setOpen(false);
+        toast.success("アーカイブしました");
+
+        setIsSubmitting(true);
+        const res = await archiveMember(member.id, teamId);
+        setIsSubmitting(false);
+
+        if (res?.error) toast.error(res.error);
+        else if (!onOptimisticUpdate) router.refresh();
+    };
+
+    // 復元実行
     const handleUnarchive = async () => {
         if (!member) return;
-        if (!confirm("復元しますか？")) return;
+        if (!confirm("このメンバーを復元しますか？")) return;
 
         if (onOptimisticUpdate) {
             const restoredMember = { ...member, status: MEMBER_STATUS.ACTIVE };
@@ -370,13 +381,25 @@ export function MemberDialog({
                     <DialogFooter className="pt-4 flex justify-between gap-2">
                         {member && !member.is_owner ? (
                             member.status === 'archived' ? (
-                                <Button type="button" variant="outline" onClick={handleUnarchive} disabled={isSubmitting}>
-                                    <Undo2 className="mr-2 h-4 w-4" /> 復元
-                                </Button>
+                                // アーカイブ済みの場合は「復元」と「削除」
+                                <div className="flex gap-2">
+                                    <Button type="button" variant="outline" onClick={handleUnarchive} disabled={isSubmitting}>
+                                        <Undo2 className="mr-2 h-4 w-4" /> 復元
+                                    </Button>
+                                    <Button type="button" variant="ghost" className="text-red-400 hover:text-red-500 hover:bg-red-50" onClick={handleDelete} disabled={isSubmitting}>
+                                        <Trash2 className="h-4 w-4" />
+                                    </Button>
+                                </div>
                             ) : (
-                                <Button type="button" variant="ghost" className="text-red-500 hover:text-red-600 hover:bg-red-50" onClick={handleDelete} disabled={isSubmitting}>
-                                    削除
-                                </Button>
+                                // 現役の場合は「アーカイブ」と「削除」
+                                <div className="flex gap-2">
+                                    <Button type="button" variant="outline" className="text-amber-600 border-amber-200 hover:bg-amber-50" onClick={handleArchive} disabled={isSubmitting}>
+                                        <Archive className="mr-2 h-4 w-4" /> アーカイブ
+                                    </Button>
+                                    <Button type="button" variant="ghost" className="text-slate-400 hover:text-red-500 hover:bg-red-50" onClick={handleDelete} disabled={isSubmitting}>
+                                        <Trash2 className="h-4 w-4" />
+                                    </Button>
+                                </div>
                             )
                         ) : <div />}
 

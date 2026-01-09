@@ -704,3 +704,23 @@ export async function getMemberFamilyDetails(teamId: string, targetId: string, t
 
     return result;
 }
+
+// ★追加: アーカイブ済みメンバーのCSV出力用データ取得
+export async function getArchivedMembersForDownload(teamId: string) {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return { error: "Unauthorized" };
+    if (!(await requireAdminRole(supabase, teamId, user.id))) return { error: "権限がありません" };
+
+    const { data: members } = await supabase
+        .from("members")
+        .select(`
+            id, name, birthday, email, role, graduation_year, claim_code, family_id,
+            group_members(groups(name))
+        `)
+        .eq("team_id", teamId)
+        .eq("status", "archived")
+        .order("graduation_year", { ascending: false });
+
+    return { success: true, members: members || [] };
+}

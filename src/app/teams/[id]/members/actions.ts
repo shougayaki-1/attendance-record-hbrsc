@@ -17,7 +17,6 @@ export type ActionResponse = {
     count?: number;
 };
 
-// 型定義
 export type FamilyDetails = {
     self: { id: string; name: string; avatar_url: string | null; role?: string; email?: string | null; };
     parents: { id: string; name: string; avatar_url: string | null; email: string | null; }[];
@@ -33,7 +32,7 @@ function createAdminClient() {
     );
 }
 
-// グループ作成・更新
+// ... (upsertGroup, deleteGroup, ensureDefaultGroups, syncMemberGroups, syncAllTeamMembersGroups, addMemberSimple は変更なし)
 export async function upsertGroup(formData: FormData): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -82,7 +81,6 @@ export async function upsertGroup(formData: FormData): Promise<ActionResponse> {
     return { success: true };
 }
 
-// グループ削除
 export async function deleteGroup(id: string, teamId: string): Promise<ActionResponse> {
     const supabase = await createClient();
     const { error } = await supabase.from("groups").delete().eq("id", id);
@@ -91,7 +89,6 @@ export async function deleteGroup(id: string, teamId: string): Promise<ActionRes
     return { success: true };
 }
 
-// --- グループ自動同期ロジック ---
 export async function ensureDefaultGroups(teamId: string) {
     const supabase = createAdminClient();
     const { data: groups } = await supabase.from("groups").select("name").eq("team_id", teamId);
@@ -223,7 +220,6 @@ async function saveManualGroups(supabaseAdmin: any, memberId: string, groupIds: 
     }
 }
 
-// --- メンバー追加 ---
 export async function addMemberSimple(formData: FormData): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -288,7 +284,6 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
         graduationYear = calculateGraduationYearFromDob(data.birthday, baseAge, fMonth, fDay);
     }
 
-    // AdminClientを作成 (RLS回避)
     const supabaseAdmin = createAdminClient();
 
     let retryCount = 0;
@@ -327,7 +322,6 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
     await ensureDefaultGroups(teamId);
     await syncMemberGroups(teamId, insertedId);
 
-    // 招待状の作成処理 (メールアドレスの有無に関わらず作成する)
     if (insertedId) {
         try {
             let expiresAt: Date;
@@ -341,7 +335,6 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
 
             let existingInvite = null;
 
-            // メールアドレスがある場合のみ、既存の招待を探して名寄せを試みる
             if (email) {
                 const { data } = await supabaseAdmin
                     .from("member_invitations")
@@ -355,7 +348,6 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
             }
 
             if (existingInvite) {
-                // 既存の招待にメンバーを追加（兄弟対応）
                 const mergedTargets = Array.from(new Set([...existingInvite.target_member_ids, insertedId]));
                 const roles = ['general', 'coach', 'manager', 'admin'];
                 const currentRole = data.role || 'general';
@@ -370,7 +362,6 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
                 }).eq("id", existingInvite.id);
 
             } else {
-                // 新規招待を作成（メールなしの場合もここを通る）
                 const token = crypto.randomUUID();
                 const code = Math.random().toString(36).substring(2, 8).toUpperCase();
                 const pin = Math.floor(1000 + Math.random() * 9000).toString();
@@ -398,7 +389,6 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
 
 export const addMember = addMemberSimple;
 
-// --- メンバー更新 ---
 export async function updateMember(formData: FormData): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -460,7 +450,6 @@ export async function updateMember(formData: FormData): Promise<ActionResponse> 
         graduationYear = calculateGraduationYearFromDob(data.birthday, baseAge, fMonth, fDay);
     }
 
-    // AdminClientを作成 (RLS回避)
     const supabaseAdmin = createAdminClient();
 
     if (data.role) {
@@ -505,7 +494,6 @@ export async function updateMember(formData: FormData): Promise<ActionResponse> 
     return { success: true };
 }
 
-// --- メンバー削除 ---
 export async function deleteMember(memberId: string, teamId: string): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -560,6 +548,24 @@ export async function unarchiveMember(memberId: string, teamId: string): Promise
     return { success: true };
 }
 
+// ★追加: 単体アーカイブ機能
+export async function archiveMember(memberId: string, teamId: string): Promise<ActionResponse> {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return { error: "Unauthorized" };
+    if (!(await requireAdminRole(supabase, teamId, user.id))) return { error: "権限がありません" };
+
+    const { error } = await supabase
+        .from("members")
+        .update({ status: 'archived' })
+        .eq("id", memberId);
+
+    if (error) return { error: "アーカイブに失敗しました" };
+
+    revalidatePath(`/teams/${teamId}/members`);
+    return { success: true };
+}
+
 export async function updateUserRole(teamId: string, userId: string, newRole: string): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -585,6 +591,7 @@ export async function updateUserRole(teamId: string, userId: string, newRole: st
     return { success: true };
 }
 
+// ... (getArchivableMembers, bulkArchiveMembers, getMemberFamilyDetails は変更なし)
 export async function getArchivableMembers(teamId: string) {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();

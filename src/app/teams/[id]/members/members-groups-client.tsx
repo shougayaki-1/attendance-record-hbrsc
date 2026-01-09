@@ -15,14 +15,14 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { getGradeLabel, GradeConfig } from "@/lib/grade-logic";
 import { Database } from "@/types/supabase";
 import { toast } from "sonner";
-import { syncAllTeamMembersGroups } from "./actions";
+import { syncAllTeamMembersGroups, unarchiveMember } from "./actions";
 
 import { GroupList } from "./group-list";
 import { MemberList } from "./member-list";
-import { MemberDialog } from "@/components/member-dialog"; // ★変更: 共通コンポーネントからインポート
+import { MemberDialog } from "@/components/member-dialog";
 import { GroupDialog } from "./group-dialog";
 import { InvitationManagerDialog } from "./invitation-manager-dialog";
-import { InvitationData } from "@/actions/member-invite-actions"; // ★修正: actionsからインポート
+import { InvitationData } from "@/actions/member-invite-actions";
 import { MemberOptimisticAction, GroupOptimisticAction } from "./types";
 
 type Group = Database['public']['Tables']['groups']['Row'];
@@ -175,6 +175,21 @@ export function MembersGroupsClient({
         setIsGroupDialogOpen(true);
     };
 
+    const handleQuickRestore = async (member: UnifiedMember) => {
+        if (!confirm(`${member.name} を復元しますか？`)) return;
+
+        // Optimistic Update
+        const restoredMember = { ...member, status: MEMBER_STATUS.ACTIVE };
+        handleOptimisticMemberUpdate({ type: "update", member: restoredMember });
+        toast.success("復元しました");
+
+        // Server Action
+        const res = await unarchiveMember(member.id, teamId);
+        if (res?.error) {
+            toast.error(res.error);
+        }
+    };
+
     const handleSyncGroups = async () => {
         if (!confirm("全メンバーのグループ所属を再計算しますか？")) return;
         setIsSyncing(true);
@@ -311,7 +326,8 @@ export function MembersGroupsClient({
 
                             <CsvManager
                                 teamId={teamId}
-                                members={initialMembers}
+                                members={initialMembers} // ここは初期ロード時の全メンバー
+                                groups={optimisticGroups} // ★追加: 現在のグループ一覧を渡す
                                 fMonth={fMonth}
                                 fDay={fDay}
                                 gradeConfig={gradeConfig}
@@ -335,6 +351,7 @@ export function MembersGroupsClient({
                         fMonth={fMonth}
                         fDay={fDay}
                         onEditMember={handleEditMember}
+                        onQuickRestore={handleQuickRestore}
                     />
                 </div>
             </Card>
