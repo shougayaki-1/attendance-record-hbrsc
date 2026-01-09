@@ -19,9 +19,7 @@ function createAdminClient() {
     );
 }
 
-// ... updateAttendanceByToken, linkMembersByAttendanceToken は変更なし (省略) ...
-// 以下、既存の関数を維持した上で、末尾に追加してください
-
+// ... updateAttendanceByToken は変更なし (省略) ...
 export async function updateAttendanceByToken(
     token: string,
     memberId: string,
@@ -92,14 +90,14 @@ export async function updateAttendanceByToken(
 }
 
 export async function linkMembersByAttendanceToken(attendanceToken: string) {
-    // ... (既存のコード) ...
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
 
-    if (!user || !user.email) return { error: "ログインしてください" };
+    if (!user) return { error: "ログインしてください" };
 
     const supabaseAdmin = createAdminClient();
 
+    // 1. トークンの検証
     const { data: tokenData } = await supabaseAdmin
         .from("attendance_tokens")
         .select("email")
@@ -108,12 +106,10 @@ export async function linkMembersByAttendanceToken(attendanceToken: string) {
 
     if (!tokenData) return { error: "無効なリンクです" };
 
-    if (tokenData.email.trim().toLowerCase() !== user.email.trim().toLowerCase()) {
-        return {
-            error: `このリンクは ${tokenData.email} 様専用です。\nログイン中のアカウント (${user.email}) と一致しません。`
-        };
-    }
+    // ★変更点: メールアドレスの一致チェックを削除しました。
+    // トークンを持っている＝そのメールを受信した本人（または家族）とみなして連携を許可します。
 
+    // 2. ユーザーの家族IDを取得または作成
     let familyId = null;
     const { data: familyUser } = await supabaseAdmin
         .from("family_users")
@@ -137,6 +133,7 @@ export async function linkMembersByAttendanceToken(attendanceToken: string) {
 
     if (!familyId) return { error: "家族グループの作成に失敗しました" };
 
+    // 3. トークンに紐づくメールアドレスを持つ、未連携のメンバーを探す
     const { data: targets } = await supabaseAdmin
         .from("members")
         .select("id")
@@ -144,6 +141,7 @@ export async function linkMembersByAttendanceToken(attendanceToken: string) {
         .is("family_id", null);
 
     if (!targets || targets.length === 0) {
+        // 対象がいない＝既に連携済み、もしくは該当メンバーがいない
         return {
             success: true,
             count: 0,
@@ -153,6 +151,7 @@ export async function linkMembersByAttendanceToken(attendanceToken: string) {
 
     const targetIds = targets.map(m => m.id);
 
+    // 4. 連携実行
     const { error } = await supabaseAdmin
         .from("members")
         .update({
@@ -167,7 +166,6 @@ export async function linkMembersByAttendanceToken(attendanceToken: string) {
     return { success: true, count: targetIds.length };
 }
 
-// ★追加: 公開ページ閲覧時の既読処理
 export async function markPublicEventAsRead(token: string) {
     const supabaseAdmin = createAdminClient();
 
