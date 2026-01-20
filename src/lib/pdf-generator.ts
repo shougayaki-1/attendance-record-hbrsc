@@ -10,13 +10,21 @@ export type InviteData = {
 
 // ArrayBufferをBase64に変換するヘルパー関数
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
-    let binary = '';
-    const bytes = new Uint8Array(buffer);
-    const len = bytes.byteLength;
-    for (let i = 0; i < len; i++) {
-        binary += String.fromCharCode(bytes[i]);
+    // ブラウザ環境で window.btoa が使える場合
+    if (typeof window !== 'undefined' && typeof window.btoa === 'function') {
+        let binary = '';
+        const bytes = new Uint8Array(buffer);
+        const len = bytes.byteLength;
+        for (let i = 0; i < len; i++) {
+            // TypeScriptの厳格な設定(noUncheckedIndexedAccess)に対応するため非nullアサーションを使用
+            // ループ範囲はbyteLengthで制限されているため、実行時にundefinedになることはない
+            binary += String.fromCharCode(bytes[i]!);
+        }
+        return window.btoa(binary);
+    } else {
+        // Node.js環境用 (Bufferを使用)
+        return Buffer.from(buffer).toString('base64');
     }
-    return window.btoa(binary);
 }
 
 // フォントを動的に読み込んで登録する関数
@@ -68,10 +76,16 @@ export async function generateInvitationPdf(invitations: InviteData[]) {
     const margin = 20;
     const contentWidth = pageWidth - (margin * 2);
 
-    for (let i = 0; i < invitations.length; i++) {
-        if (i > 0) doc.addPage();
+    let validCount = 0;
 
+    for (let i = 0; i < invitations.length; i++) {
+        // 修正: 配列アクセス後にチェック
         const data = invitations[i];
+        if (!data) continue;
+
+        // 修正: 有効なデータの2件目以降で改ページを行う
+        if (validCount > 0) doc.addPage();
+        validCount++;
 
         // --- 1. ヘッダー ---
         doc.setFillColor(34, 85, 204);

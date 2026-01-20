@@ -6,8 +6,10 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint .",
-    "docs": "npx supabase db dump > supabase/schema.sql && node create_docs.js"
+    "lint": "next lint",
+    "docs": "npx supabase db dump > supabase/schema.sql && node create_docs.js",
+    "test": "vitest",
+    "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
     "@ducanh2912/next-pwa": "^10.2.9",
@@ -40,7 +42,7 @@
     "clsx": "^2.1.1",
     "date-fns": "^3.6.0",
     "googleapis": "^170.0.0",
-    "jspdf": "^3.0.4",
+    "jspdf": "^4.0.0",
     "lucide-react": "^0.424.0",
     "next": "^15.5.9",
     "next-themes": "^0.3.0",
@@ -69,14 +71,21 @@
     "@types/react": "^18.3.27",
     "@types/react-dom": "^18.3.7",
     "@types/web-push": "^3.6.4",
+    "@typescript-eslint/eslint-plugin": "^8.53.1",
+    "@typescript-eslint/parser": "^8.53.1",
+    "@vitest/coverage-v8": "^4.0.17",
     "autoprefixer": "^10.4.23",
     "dotenv": "^17.2.3",
     "eslint": "^8.57.1",
     "eslint-config-next": "^15.0.3",
+    "fast-check": "^4.5.3",
     "glob": "^13.0.0",
     "postcss": "^8.5.6",
     "supabase": "^2.70.5",
     "tailwindcss": "^3.4.19",
-    "typescript": "^5.9.3"
+    "ts-node": "^10.9.2",
+    "typescript": "^5.9.3",
+    "vite-tsconfig-paths": "^6.0.4",
+    "vitest": "^4.0.17"
   }
 }

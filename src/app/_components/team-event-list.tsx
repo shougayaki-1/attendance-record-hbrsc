@@ -2,7 +2,7 @@ import { createClient } from "@/utils/supabase/server";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { CalendarDays, Clock } from "lucide-react";
-import { formatJst, shouldHideTime } from "@/lib/date-utils"; // ★追加
+import { formatJst, shouldHideTime } from "@/lib/date-utils";
 import { Role, hasRole } from "@/lib/permissions";
 import { EventWithTeam } from "@/types/app";
 
@@ -25,6 +25,7 @@ export async function TeamEventList({ teamId, teamName, logoUrl, userRole }: Pro
         .order("start_at", { ascending: true })
         .limit(20);
 
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const events: EventWithTeam[] = (rawEvents || []).map((e: any) => ({
         ...e,
         teams: { name: teamName, logo_url: logoUrl },

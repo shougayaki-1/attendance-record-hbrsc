@@ -1,14 +1,12 @@
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
-// import { joinFamily } from "@/actions/family-actions"; // 削除 (ボタン側で使うため)
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardTitle, CardDescription, CardFooter } from "@/components/ui/card";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Home, AlertCircle } from "lucide-react";
 import Link from "next/link";
-// import { redirect } from "next/navigation"; // 削除
 import { Metadata } from "next";
 import { Database } from "@/types/supabase";
-import { JoinFamilyButton } from "./join-button"; // ★追加
+import { JoinFamilyButton } from "./join-button";
 
 type Props = {
     params: Promise<{ token: string }>;
@@ -33,6 +31,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
         .eq("token", token)
         .single();
 
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const familyName = (data?.families as any)?.name || "家族グループ";
 
     return {
@@ -67,6 +66,7 @@ export default async function InvitePage({ params }: Props) {
         );
     }
 
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const family = invite.families as any;
 
     // オーナーのプロフィール情報を取得

@@ -35,6 +35,7 @@ export async function DashboardEvents() {
         .order("start_at", { ascending: true })
         .limit(20);
 
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const isTargetContent = (item: any) => {
         const role = roleMap.get(item.team_id);
         if (role && hasRole(role, 'coach')) return true;
@@ -51,15 +52,18 @@ export async function DashboardEvents() {
                 if (item.target_grad_years!.includes(child.graduation_year)) return true;
             }
             if (hasGroupTarget && child.group_members) {
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
                 const childGroups = child.group_members.map((gm: any) => gm.group_id);
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
                 if (childGroups.some((gid: string) => item.target_group_ids!.includes(gid))) return true;
             }
             return false;
         });
     };
 
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const events: EventWithTeam[] = (rawEvents || [])
-        .map((e: any) => {
+        .map((e: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
             const teamData = Array.isArray(e.teams) ? e.teams[0] : e.teams;
             return {
                 ...e,

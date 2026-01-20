@@ -5,24 +5,30 @@ import { Readable } from 'stream';
 const getAuth = () => {
     const clientEmail = process.env.GOOGLE_CLIENT_EMAIL;
     const privateKey = process.env.GOOGLE_PRIVATE_KEY?.replace(/\\n/g, '\n');
-    // ★追加: なりすまし対象のメールアドレス
+    // なりすまし対象のメールアドレス
     const impersonateEmail = process.env.GOOGLE_IMPERSONATE_EMAIL;
 
     if (!clientEmail || !privateKey) {
-        console.error("Google Drive Auth Error: Missing credentials");
+        console.error("Google Drive Auth Error: Missing credentials (CLIENT_EMAIL or PRIVATE_KEY)");
         return null;
     }
 
-    return new google.auth.GoogleAuth({
+    // 認証クライアントのオプション設定
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const authOptions: any = {
         credentials: {
             client_email: clientEmail,
             private_key: privateKey,
         },
-        // ★重要: 管理者ユーザーになりすまして認証する設定
-        // これにより、サービスアカウントではなく管理者の容量を使用します
-        clientOptions: impersonateEmail ? { subject: impersonateEmail } : undefined,
         scopes: ['https://www.googleapis.com/auth/drive'],
-    });
+    };
+
+    // ★修正: impersonateEmail が空文字でなく、有効な値の場合のみ subject を設定
+    if (impersonateEmail && impersonateEmail.trim().length > 0) {
+        authOptions.clientOptions = { subject: impersonateEmail };
+    }
+
+    return new google.auth.GoogleAuth(authOptions);
 };
 
 const getDriveService = () => {
@@ -72,7 +78,7 @@ export async function uploadToDrive(
             requestBody: fileMetadata,
             media: media,
             fields: 'id, name, webViewLink, webContentLink, mimeType',
-            // ★追加: 共有ドライブやなりすまし時のサポート用オプション
+            // 共有ドライブやなりすまし時のサポート用オプション
             supportsAllDrives: true,
         });
 
@@ -86,7 +92,6 @@ export async function uploadToDrive(
                     role: 'reader',
                     type: 'anyone',
                 },
-                // ★追加: 共有ドライブサポート
                 supportsAllDrives: true,
             });
         }
@@ -99,13 +104,20 @@ export async function uploadToDrive(
             mimeType: uploadedFile.mimeType!,
         };
 
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } catch (error: any) {
-        console.error("Google Drive Upload Error:", error);
-        // エラー詳細をログに出す
+        console.error("Google Drive Upload Error:", error.message);
+        
         if (error.response) {
-            console.error(JSON.stringify(error.response.data, null, 2));
+            console.error("Drive API Response Data:", JSON.stringify(error.response.data, null, 2));
+            
+            if (error.response.data?.error === "unauthorized_client") {
+                console.error("Hint: 'unauthorized_client' often means Domain-wide Delegation is not configured properly, or the impersonated email is invalid.");
+                console.error("If you are NOT using Google Workspace, remove 'GOOGLE_IMPERSONATE_EMAIL' env var.");
+            }
         }
-        throw new Error("Google Driveへのアップロードに失敗しました");
+        
+        throw new Error("Google Driveへのアップロードに失敗しました。管理者に問い合わせてください。");
     }
 }
 
@@ -119,12 +131,12 @@ export async function deleteFromDrive(fileId: string): Promise<boolean> {
     try {
         await drive.files.delete({
             fileId,
-            // ★追加
             supportsAllDrives: true
         });
         return true;
-    } catch (error) {
-        console.error("Google Drive Delete Error:", error);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } catch (error: any) {
+        console.error("Google Drive Delete Error:", error.message);
         return false;
     }
 }

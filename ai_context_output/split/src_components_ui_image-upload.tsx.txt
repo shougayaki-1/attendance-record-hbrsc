@@ -20,19 +20,6 @@ export function ImageUpload({ currentUrl, onUploadComplete, folder = "teams" }: 
     const fileInputRef = useRef<HTMLInputElement>(null);
     const supabase = createClient();
 
-    // URLからパスを抽出して削除するヘルパー
-    const deleteImage = async (url: string) => {
-        try {
-            const match = url.match(/\/images\/(.+)$/);
-            const path = match ? match[1] : null;
-            if (path) {
-                await supabase.storage.from("images").remove([path]);
-            }
-        } catch (e) {
-            console.error("Delete image error", e);
-        }
-    };
-
     const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
         try {
             const file = event.target.files?.[0];
@@ -60,11 +47,9 @@ export function ImageUpload({ currentUrl, onUploadComplete, folder = "teams" }: 
             const { data } = supabase.storage.from('images').getPublicUrl(fileName);
             const newUrl = data.publicUrl;
 
-            // 4. 直前にアップロードした「一時的な画像」があれば削除する
-            // (currentUrl = DB保存済みの画像 は削除しない！保存ボタンが押されるまで維持する)
-            if (previewUrl && previewUrl !== currentUrl) {
-                await deleteImage(previewUrl);
-            }
+            // ★修正: ここでの古い画像削除処理を削除。
+            // 物理削除はServer Action側で保存時に行うか、定期バッチで行うべき。
+            // UI操作だけで消してしまうと、保存せずに閉じた場合にデータ不整合になる。
 
             setPreviewUrl(newUrl);
             onUploadComplete(newUrl);
@@ -81,29 +66,12 @@ export function ImageUpload({ currentUrl, onUploadComplete, folder = "teams" }: 
     const handleRemove = async () => {
         if (!previewUrl) return;
 
-        // 「現在のDB保存画像」を表示中で、それを削除しようとした場合
-        // -> ここでは「プレビュー上の削除」として扱い、空文字を親に渡す。物理削除はしない。
-        if (previewUrl === currentUrl) {
-            if (!confirm("画像を削除しますか？（保存するまで反映されません）")) return;
-            setPreviewUrl(null);
-            onUploadComplete(""); // 空文字送信＝削除指示
-            if (fileInputRef.current) fileInputRef.current.value = "";
-            return;
-        }
-
-        // 「新規アップロードした画像」を削除する場合 -> 物理削除してOK（ゴミになるため）
-        setUploading(true);
-        try {
-            await deleteImage(previewUrl);
-            setPreviewUrl(null);
-            onUploadComplete("");
-            if (fileInputRef.current) fileInputRef.current.value = "";
-            toast.success("アップロードを取り消しました");
-        } catch (error) {
-            toast.error("削除に失敗しました");
-        } finally {
-            setUploading(false);
-        }
+        // ★修正: 物理削除を行わず、プレビューと値をクリアするのみにする。
+        if (!confirm("画像を削除しますか？（保存するまで反映されません）")) return;
+        
+        setPreviewUrl(null);
+        onUploadComplete(""); // 空文字送信＝削除指示
+        if (fileInputRef.current) fileInputRef.current.value = "";
     };
 
     return (

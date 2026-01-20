@@ -27,13 +27,13 @@ import {
 } from "@/components/ui/sheet";
 import { Clock, MapPin, AlignLeft, Shield } from "lucide-react";
 import { AddToCalendarButton } from "@/components/add-to-calendar";
+import { shouldHideTime } from "@/lib/date-utils"; // ★追加
 
-// ★修正: end_at を追加
 type EventType = {
     id: string;
     title: string;
     start_at: string;
-    end_at: string | null; // 追加
+    end_at: string | null;
     location: string | null;
     description: string | null;
     team_id: string;
@@ -51,6 +51,9 @@ export function EventDetailView({ event, open, onOpenChange }: Props) {
 
     if (!event) return null;
 
+    // ★追加: 時間非表示判定
+    const hideTime = shouldHideTime(event.start_at, event.end_at);
+
     const Content = (
         <div className="space-y-8 py-2">
             {/* 時間 */}
@@ -63,11 +66,13 @@ export function EventDetailView({ event, open, onOpenChange }: Props) {
                     <p className="text-xl font-bold text-gray-900 leading-tight">
                         {format(parseISO(event.start_at), "M月d日 (E)", { locale: ja })}
                     </p>
-                    <p className="text-lg text-gray-600 mt-1">
-                        {format(parseISO(event.start_at), "HH:mm")}
-                        {/* ★修正: 終了時間があれば表示 */}
-                        {event.end_at && ` 〜 ${format(parseISO(event.end_at), "HH:mm")}`}
-                    </p>
+                    {/* ★修正: 時間表示制御 */}
+                    {!hideTime && (
+                        <p className="text-lg text-gray-600 mt-1">
+                            {format(parseISO(event.start_at), "HH:mm")}
+                            {event.end_at && ` 〜 ${format(parseISO(event.end_at), "HH:mm")}`}
+                        </p>
+                    )}
                 </div>
             </div>
 

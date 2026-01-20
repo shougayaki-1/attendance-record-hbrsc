@@ -19,10 +19,11 @@ export type Team = Database['public']['Tables']['teams']['Row'] & {
 };
 
 // Event型: 期限と添付ファイルを追加
-export type Event = Database['public']['Tables']['events']['Row'] & {
+// ★修正: DB上の Json[] 型を AttachmentFile[] 型として上書き定義
+export type Event = Omit<Database['public']['Tables']['events']['Row'], 'attachments'> & {
     response_deadline?: string | null;
     allow_late_answer?: boolean | null;
-    attachments?: AttachmentFile[] | null; // jsonb[] を具体的な型へキャスト
+    attachments?: AttachmentFile[] | null; 
 };
 
 export type Announcement = Database['public']['Tables']['announcements']['Row'];
@@ -34,6 +35,11 @@ export type Member = Database['public']['Tables']['members']['Row'] & {
 
 export type Attendance = Database['public']['Tables']['attendances']['Row'];
 export type Group = Database['public']['Tables']['groups']['Row'];
+
+// Family型: 通知用メールを追加
+export type Family = Database['public']['Tables']['families']['Row'] & {
+    additional_emails?: string[] | null;
+};
 
 // --- テンプレート型 ---
 export type EventTemplate = Database['public']['Tables']['event_templates']['Row'];
@@ -96,6 +102,8 @@ export type GlobalData = {
 
 export type UserPermissions = {
     isFamily: boolean;
-    isManager: boolean;
+    isOwner: boolean;
     isAdmin: boolean;
+    isManager: boolean;
+    isCoach: boolean;
 };

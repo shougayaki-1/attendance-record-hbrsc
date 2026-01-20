@@ -7,7 +7,6 @@ import { announcementSchema } from "@/lib/schemas";
 import { sendNotificationToTeam } from "@/lib/push-notification";
 import { requireManagerRole } from "@/lib/auth-check";
 import { Database } from "@/types/supabase";
-// ★追加インポート
 import { getTargetEmails, isGasEmailEnabled } from "@/lib/mail-utils";
 import { sendNotificationMail } from "@/actions/gas-actions";
 
@@ -83,12 +82,17 @@ export async function createAnnouncement(formData: FormData): Promise<ActionResp
 
     try {
         if (!data.scheduledAt || new Date(data.scheduledAt) <= new Date()) {
-            const { data: team } = await supabase.from("teams").select("name").eq("id", data.teamId).single();
+            // チーム情報を取得（略称を含む）
+            const { data: team } = await supabase.from("teams").select("name, abbreviation").eq("id", data.teamId).single();
             const teamName = team?.name || "チーム";
+            
+            // 略称があればそちらを優先表示するプレフィックスを作成
+            const subjectPrefix = team?.abbreviation ? `【${team.abbreviation}】` : `【${teamName}】`;
+            const senderNameStr = team?.abbreviation ? `[${team.abbreviation}] 出欠アプリ` : `[${teamName}] 出欠アプリ`;
 
             // 1. Push Notification
             await sendNotificationToTeam(data.teamId, {
-                title: `【${teamName}】お知らせ`,
+                title: `${subjectPrefix} お知らせ`,
                 body: data.title,
                 url: `/information/${inserted.id}`,
                 // 保存されたターゲット情報を使用
@@ -118,8 +122,12 @@ ${data.content}
 ${baseUrl}/information/${inserted.id}`;
 
                         // Send asynchronously
-                        sendNotificationMail(emails, `【${teamName}】お知らせ`, mailBody)
-                            .catch(e => console.error("Mail Send Error:", e));
+                        sendNotificationMail(
+                            emails, 
+                            `${subjectPrefix} ${data.title}`, 
+                            mailBody,
+                            { senderName: senderNameStr }
+                        ).catch(e => console.error("Mail Send Error:", e));
                     }
                 } catch (e) {
                     console.error("Failed to process email notifications:", e);
@@ -170,11 +178,12 @@ export async function updateAnnouncement(formData: FormData): Promise<ActionResp
         await supabaseAdmin.from("announcement_reads").delete().eq("announcement_id", id);
 
         if (!scheduledAt || new Date(scheduledAt) <= new Date()) {
-            const { data: team } = await supabase.from("teams").select("name").eq("id", current.team_id).single();
+            const { data: team } = await supabase.from("teams").select("name, abbreviation").eq("id", current.team_id).single();
             const teamName = team?.name || "チーム";
+            const subjectPrefix = team?.abbreviation ? `【${team.abbreviation}】` : `【${teamName}】`;
 
             await sendNotificationToTeam(current.team_id, {
-                title: `【${teamName}】お知らせ(訂正)`,
+                title: `${subjectPrefix} お知らせ(訂正)`,
                 body: title,
                 url: `/information/${id}`
             });

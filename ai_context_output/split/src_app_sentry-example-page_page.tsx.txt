@@ -20,6 +20,7 @@ export default function Page() {
   const [isConnected, setIsConnected] = useState(false);
 
   useEffect(() => {
+    // eslint-disable-next-line no-console
     console.log("Sentry example page loaded");
     setIsConnected(true);
   }, []);
@@ -35,6 +36,7 @@ export default function Page() {
           type="button"
           className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700"
           onClick={async () => {
+            // eslint-disable-next-line no-console
             console.log("User clicked the button, throwing a sample error");
             /* 
             // Sentryテスト用のコード（必要ならコメントアウト解除）

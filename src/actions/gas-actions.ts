@@ -89,7 +89,7 @@ export async function sendToGas(messages: MailMessage[]) {
             console.error("GAS Error:", data);
             return { success: false, message: "GAS側でエラーが発生しました" };
         }
-    } catch (e: any) {
+    } catch (e: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
         console.error("Fetch Error:", e);
         return { success: false, message: "GASへの送信に失敗しました" };
     }

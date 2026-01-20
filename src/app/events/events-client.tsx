@@ -8,7 +8,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CalendarDays, List, MapPin, Clock, CheckCircle2, AlertCircle } from "lucide-react";
-import { formatJst, isSameDayJst, toJstDate, shouldHideTime } from "@/lib/date-utils"; // ★追加
+import { formatJst, isSameDayJst, toJstDate, shouldHideTime } from "@/lib/date-utils";
 import { ja } from "date-fns/locale";
 import { format as fnsFormat } from "date-fns";
 import { EventWithTeam, EventWithMyAttendance } from "@/types/app";
@@ -35,12 +35,16 @@ export function EventsClient({ events, calendarEvents = [], teams, isTeamContext
             setOptimisticEvents((prev) => prev.filter(item => item.id !== e.detail));
         };
 
-        window.addEventListener('OPTIMISTIC_EVENT_ADD' as any, handleAdd);
-        window.addEventListener('OPTIMISTIC_EVENT_REMOVE' as any, handleRemove);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        window.addEventListener('OPTIMISTIC_EVENT_ADD' as any, handleAdd as any);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        window.addEventListener('OPTIMISTIC_EVENT_REMOVE' as any, handleRemove as any);
 
         return () => {
-            window.removeEventListener('OPTIMISTIC_EVENT_ADD' as any, handleAdd);
-            window.removeEventListener('OPTIMISTIC_EVENT_REMOVE' as any, handleRemove);
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            window.removeEventListener('OPTIMISTIC_EVENT_ADD' as any, handleAdd as any);
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            window.removeEventListener('OPTIMISTIC_EVENT_REMOVE' as any, handleRemove as any);
         };
     }, []);
 

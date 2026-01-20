@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,10 +10,10 @@ import {
     Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
-import { UserPlus, Loader2, KeyRound, Lock, QrCode, Users, Copy, Share2 } from "lucide-react";
+import { Loader2, KeyRound, Lock, QrCode, Users, Copy, Share2 } from "lucide-react";
 import { acceptMemberInviteByCode, acceptMemberInvite } from "@/actions/member-invite-actions";
 import { createInviteLink, joinFamily } from "@/actions/family-actions";
-import dynamic from "next/dynamic"; // ★追加
+import dynamic from "next/dynamic";
 import Image from "next/image";
 
 // ★修正: Scannerを動的インポート
@@ -38,9 +38,6 @@ export function ConnectActionDialog({ familyId }: Props) {
     const [qrUrl, setQrUrl] = useState("");
     const [inviteLink, setInviteLink] = useState("");
     const [inviteLoading, setInviteLoading] = useState(false);
-
-    // ... (executeJoinProcess, handleCodeSubmit, handleScan は変更なし)
-    // 既存のコードを維持してください
 
     const executeJoinProcess = async (type: 'code' | 'member_token' | 'family_token', val1: string, val2?: string) => {
         setIsSubmitting(true);
@@ -83,20 +80,24 @@ export function ConnectActionDialog({ familyId }: Props) {
 
     const handleScan = (detectedCodes: { rawValue: string }[]) => {
         if (detectedCodes.length === 0 || isSubmitting) return;
-        const rawValue = detectedCodes[0].rawValue;
+        // ★修正: 配列アクセスを安全にする
+        const rawValue = detectedCodes[0]?.rawValue;
+        if (!rawValue) return;
+
         try {
             const url = new URL(rawValue);
             if (url.origin === window.location.origin) {
                 const memberMatch = url.pathname.match(/\/invite\/member\/([^/]+)/);
                 if (memberMatch) {
                     const token = memberMatch[1];
-                    executeJoinProcess('member_token', token);
+                    // token が undefined でないかチェック (正規表現マッチの結果なら[1]はあるはずだが念のため)
+                    if (token) executeJoinProcess('member_token', token);
                     return;
                 }
                 const familyMatch = url.pathname.match(/\/invite\/family\/([^/]+)/);
                 if (familyMatch) {
                     const token = familyMatch[1];
-                    executeJoinProcess('family_token', token);
+                    if (token) executeJoinProcess('family_token', token);
                     return;
                 }
                 if (url.pathname.startsWith("/onboarding")) {
@@ -108,10 +109,13 @@ export function ConnectActionDialog({ familyId }: Props) {
                     }
                 }
             }
-        } catch { }
+        } catch {
+            // ignore error
+        }
     };
 
-    const generateInviteQr = async () => {
+    // useCallbackでラップして依存関係を安定させる
+    const generateInviteQr = useCallback(async () => {
         if (!familyId) return;
         setInviteLoading(true);
         try {
@@ -119,7 +123,6 @@ export function ConnectActionDialog({ familyId }: Props) {
             const url = `${window.location.origin}/invite/family/${token}`;
             setInviteLink(url);
 
-            // ★修正: ここで動的インポート
             const QRCode = (await import("qrcode")).default;
             const dataUrl = await QRCode.toDataURL(url, { margin: 2, width: 300 });
             setQrUrl(dataUrl);
@@ -129,16 +132,14 @@ export function ConnectActionDialog({ familyId }: Props) {
         } finally {
             setInviteLoading(false);
         }
-    };
+    }, [familyId]);
 
     useEffect(() => {
         if (open && activeTab === "invite" && familyId && !qrUrl) {
             generateInviteQr();
         }
-    }, [open, activeTab, familyId, qrUrl]);
+    }, [open, activeTab, familyId, qrUrl, generateInviteQr]);
 
-    // ... (handleCopyLink, handleShareLink, render は変更なし)
-    // ただし、Scanner コンポーネントの呼び出し箇所は動的インポートされたものを使用します
     const handleCopyLink = () => {
         if (!inviteLink) return;
         navigator.clipboard.writeText(inviteLink);
@@ -154,7 +155,9 @@ export function ConnectActionDialog({ familyId }: Props) {
                     text: "Attendanceアプリで家族連携しましょう。",
                     url: inviteLink,
                 });
-            } catch (error) { }
+            } catch {
+                // ignore share cancellation
+            }
         } else {
             handleCopyLink();
         }
@@ -236,6 +239,7 @@ export function ConnectActionDialog({ familyId }: Props) {
                                 {activeTab === "scan" && (
                                     <Scanner
                                         onScan={handleScan}
+                                        onError={(error) => console.error(error)}
                                         components={{ finder: true }}
                                         styles={{ container: { width: "100%", height: "100%" } }}
                                     />

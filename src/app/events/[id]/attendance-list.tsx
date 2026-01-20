@@ -2,10 +2,10 @@
 
 import React, { useState, useOptimistic, startTransition } from "react";
 import { updateAttendance } from "@/actions/family-actions";
-import { TableHead, TableRow, TableCell } from "@/components/ui/table";
+import { TableHead, TableRow } from "@/components/ui/table";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Button } from "@/components/ui/button"; // 追加
+import { Button } from "@/components/ui/button";
 import { ATTENDANCE_STATUS, ROLES, TEAM_CATEGORY } from "@/lib/constants";
 import { Role, hasRole } from "@/lib/permissions";
 import { toast } from "sonner";
@@ -15,9 +15,9 @@ import { AttendanceStats } from "./attendance-stats";
 import { Attendance, MemberForList } from "@/types/app";
 import { Database } from "@/types/supabase";
 import { getGradeLabel, GradeConfig } from "@/lib/grade-logic";
-import { List, PieChart, Download, Loader2 } from "lucide-react"; // アイコン追加
+import { List, PieChart, Download, Loader2 } from "lucide-react";
 import { TableVirtuoso } from "react-virtuoso";
-import { format } from "date-fns"; // 追加
+import { format } from "date-fns";
 
 type AttendanceStatus = Database['public']['Enums']['attendance_status'];
 
@@ -32,8 +32,8 @@ type Props = {
     teamCategory: string;
     readMemberIds?: Set<string>;
     responseDeadline?: string | null;
-    eventTitle?: string; // ★追加
-    eventDate?: string; // ★追加
+    eventTitle?: string;
+    eventDate?: string;
 };
 
 const STATUS_LABELS: Record<string, string> = {
@@ -48,7 +48,7 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
     const [filterStatus, setFilterStatus] = useState("all");
     const [sortOrder, setSortOrder] = useState<"name" | "grade">("grade");
     const [activeTab, setActiveTab] = useState("list");
-    const [isDownloading, setIsDownloading] = useState(false); // ★追加
+    const [isDownloading, setIsDownloading] = useState(false);
 
     const [optimisticAttendances, setOptimisticAttendances] = useOptimistic(
         initialAttendances,
@@ -75,6 +75,7 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
     const canEdit = hasRole(userRole, ROLES.MANAGER);
 
     const handleUpdateStatus = async (memberId: string, newStatus: string) => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         if (!Object.values(ATTENDANCE_STATUS).includes(newStatus as any)) return;
         const status = newStatus as AttendanceStatus;
 
@@ -85,12 +86,11 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
         try {
             await updateAttendance(eventId, memberId, status);
             toast.success("更新しました");
-        } catch (error) {
+        } catch (_error) { // eslint-disable-line @typescript-eslint/no-unused-vars
             toast.error("更新に失敗しました");
         }
     };
 
-    // ★追加: CSVダウンロード処理
     const handleDownloadCsv = async () => {
         setIsDownloading(true);
         try {
@@ -99,16 +99,10 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
             const csvData = members.map(m => {
                 const att = optimisticAttendances.find(a => a.member_id === m.id);
                 const statusLabel = STATUS_LABELS[att?.status || ATTENDANCE_STATUS.UNDECIDED];
-
-                // 学年/役職ラベル
                 const attribute = teamCategory === TEAM_CATEGORY.SCHOOL
                     ? (m.role && m.role !== 'general' ? "スタッフ" : getGradeLabel(m.graduation_year, gradeConfig, fMonth, fDay))
                     : "一般";
-
-                // グループ名（カンマ区切り）
                 const groupNames = m.groups ? m.groups.map(g => g.name).join(", ") : "";
-
-                // 更新日時
                 const updated = att?.updated_at ? format(new Date(att.updated_at), "yyyy/MM/dd HH:mm") : "";
 
                 return {
@@ -125,12 +119,9 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
             const blob = new Blob([new Uint8Array([0xEF, 0xBB, 0xBF]), csv], { type: "text/csv;charset=utf-8;" });
             const link = document.createElement("a");
             link.href = URL.createObjectURL(blob);
-
-            // ファイル名生成
             const datePrefix = eventDate ? format(new Date(eventDate), "yyyyMMdd") : "event";
             const safeTitle = (eventTitle || "出欠一覧").replace(/[\\/:*?"<>|]/g, "_");
             link.setAttribute("download", `${datePrefix}_${safeTitle}_出欠一覧.csv`);
-
             document.body.appendChild(link);
             link.click();
             document.body.removeChild(link);
@@ -157,6 +148,20 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
             return gradeA - gradeB;
         });
 
+    // displayNameを追加するために外に出す
+    const VirtuosoTable = (props: React.TableHTMLAttributes<HTMLTableElement>) => <table {...props} className="w-full caption-bottom text-sm" style={{ minWidth: "800px" }} />;
+    VirtuosoTable.displayName = 'VirtuosoTable';
+
+    const VirtuosoTableHead = React.forwardRef<HTMLTableSectionElement, React.HTMLAttributes<HTMLTableSectionElement>>((props, ref) => <thead {...props} ref={ref} className="bg-slate-50/50 [&_tr]:border-b sticky top-0 z-10" />);
+    VirtuosoTableHead.displayName = 'VirtuosoTableHead';
+
+    const VirtuosoTableRow = (props: React.HTMLAttributes<HTMLTableRowElement>) => <tr {...props} className="border-b transition-colors hover:bg-muted/50 data-[state=selected]:bg-muted" />;
+    VirtuosoTableRow.displayName = 'VirtuosoTableRow';
+
+    const VirtuosoTableBody = React.forwardRef<HTMLTableSectionElement, React.HTMLAttributes<HTMLTableSectionElement>>((props, ref) => <tbody {...props} ref={ref} className="[&_tr:last-child]:border-0" />);
+    VirtuosoTableBody.displayName = 'VirtuosoTableBody';
+
+
     return (
         <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
             <div className="flex flex-col md:flex-row justify-between items-end md:items-center gap-4 mb-4">
@@ -171,7 +176,6 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
 
                 {activeTab === "list" && (
                     <div className="flex flex-wrap gap-2 w-full md:w-auto justify-end">
-                        {/* ★追加: ダウンロードボタン */}
                         {canEdit && (
                             <Button
                                 variant="outline"
@@ -219,15 +223,16 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
                     userRole={userRole}
                 />
 
-                <div className="rounded-2xl border bg-white overflow-hidden shadow-sm">
+                {/* ★修正: overflow-x-auto ラッパーを追加し、TableにminWidthを設定 */}
+                <div className="rounded-2xl border bg-white overflow-hidden shadow-sm overflow-x-auto">
                     <TableVirtuoso
                         style={{ height: 500 }}
                         data={processedMembers}
                         components={{
-                            Table: (props) => <table {...props} className="w-full caption-bottom text-sm" />,
-                            TableHead: React.forwardRef((props, ref) => <thead {...props} ref={ref} className="bg-slate-50/50 [&_tr]:border-b" />),
-                            TableRow: (props) => <tr {...props} className="border-b transition-colors hover:bg-muted/50 data-[state=selected]:bg-muted" />,
-                            TableBody: React.forwardRef((props, ref) => <tbody {...props} ref={ref} className="[&_tr:last-child]:border-0" />),
+                            Table: VirtuosoTable,
+                            TableHead: VirtuosoTableHead,
+                            TableRow: VirtuosoTableRow,
+                            TableBody: VirtuosoTableBody,
                         }}
                         fixedHeaderContent={() => (
                             <TableRow>

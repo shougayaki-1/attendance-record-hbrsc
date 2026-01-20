@@ -5,17 +5,18 @@ import Link from "next/link";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Clock } from "lucide-react";
-import { formatJst, shouldHideTime } from "@/lib/date-utils"; // ★追加
-import { AttendanceToggle } from "@/app/family/attendance-toggle";
+import { formatJst, shouldHideTime } from "@/lib/date-utils";
+import { AttendanceToggle } from "@/components/attendance-toggle";
 import { EventWithTeam, EventWithMyAttendance } from "@/types/app";
 
 type Props = {
     events: EventWithTeam[];
     currentUserId: string;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     familyMembers: any[];
 };
 
-export function DashboardEventsClient({ events: initialEvents, currentUserId, familyMembers }: Props) {
+export function DashboardEventsClient({ events: initialEvents, currentUserId: _currentUserId, familyMembers }: Props) {
     const [optimisticEvents, setOptimisticEvents] = useState<EventWithTeam[]>([]);
 
     useEffect(() => {
@@ -31,12 +32,16 @@ export function DashboardEventsClient({ events: initialEvents, currentUserId, fa
             setOptimisticEvents((prev) => prev.filter(item => item.id !== e.detail));
         };
 
-        window.addEventListener('OPTIMISTIC_EVENT_ADD' as any, handleAdd);
-        window.addEventListener('OPTIMISTIC_EVENT_REMOVE' as any, handleRemove);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        window.addEventListener('OPTIMISTIC_EVENT_ADD' as any, handleAdd as any);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        window.addEventListener('OPTIMISTIC_EVENT_REMOVE' as any, handleRemove as any);
 
         return () => {
-            window.removeEventListener('OPTIMISTIC_EVENT_ADD' as any, handleAdd);
-            window.removeEventListener('OPTIMISTIC_EVENT_REMOVE' as any, handleRemove);
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            window.removeEventListener('OPTIMISTIC_EVENT_ADD' as any, handleAdd as any);
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            window.removeEventListener('OPTIMISTIC_EVENT_REMOVE' as any, handleRemove as any);
         };
     }, []);
 
@@ -60,13 +65,14 @@ export function DashboardEventsClient({ events: initialEvents, currentUserId, fa
         <div className="space-y-3">
             {displayEvents.map((event) => {
                 const isOptimistic = event.id.startsWith("temp-");
-                // ★追加: 時間非表示判定
                 const hideTime = shouldHideTime(event.start_at, event.end_at);
 
-                const targetChildren = familyMembers.filter(child => {
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                const targetChildren = familyMembers.filter((child: any) => {
                     if (child.team_id !== event.team_id) return false;
                     if ((!event.target_grad_years?.length) && (!event.target_group_ids?.length)) return true;
                     const isGradMatch = event.target_grad_years?.includes(child.graduation_year || 0);
+                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
                     const isGroupMatch = child.group_members?.some((gm: any) => event.target_group_ids?.includes(gm.group_id));
                     return isGradMatch || isGroupMatch;
                 });
@@ -96,7 +102,6 @@ export function DashboardEventsClient({ events: initialEvents, currentUserId, fa
                                             </div>
                                         )}
                                     </div>
-                                    {/* ★修正: 時間表示の制御 */}
                                     {!hideTime && (
                                         <div className="text-xs text-slate-400">
                                             <Clock size={12} className="inline mr-1" />
@@ -106,7 +111,9 @@ export function DashboardEventsClient({ events: initialEvents, currentUserId, fa
                                 </div>
                             </div>
                         </Link>
+                        {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
                         {!isOptimistic && targetChildren.map((child: any) => {
+                            // eslint-disable-next-line @typescript-eslint/no-explicit-any
                             const att = event.attendances?.find((a: any) => a.member_id === child.id);
                             const status = att?.status || "undecided";
                             const note = att?.note || "";

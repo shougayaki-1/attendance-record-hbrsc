@@ -55,7 +55,7 @@ export async function sendTestNotification() {
                 keys: { p256dh: sub.p256dh, auth: sub.auth_key }
             }, payload);
             return "success";
-        } catch (e: any) {
+        } catch (e: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
             console.error("Test Push Error:", e);
             if (e.statusCode === 410 || e.statusCode === 404) {
                 // 無効なものは削除

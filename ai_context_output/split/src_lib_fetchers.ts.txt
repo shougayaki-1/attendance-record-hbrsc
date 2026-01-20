@@ -8,12 +8,16 @@ import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { Database } from "@/types/supabase";
 
 export type UserContext = {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     user: any;
     allTeamIds: string[];
     roleMap: Map<string, Role>;
     manageableTeamIds: Set<string>;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     familyMembers: any[];
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     familyUser: any;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     userProfile: any;
 };
 
@@ -34,13 +38,15 @@ export const getUserContext = cache(async (): Promise<UserContext | null> => {
     const ownedTeams = ownedRes.data || [];
     const userProfile = profileRes.data;
 
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let familyMembers: any[] = [];
     let familyTeamIds: string[] = [];
 
     if (familyUser) {
         const { data } = await supabase.from("members")
             .select("id, name, team_id, avatar_url, graduation_year, group_members(group_id)")
-            .eq("family_id", familyUser.family_id);
+            .eq("family_id", familyUser.family_id)
+            .eq("status", "active"); // ★追加: アクティブなメンバーのみ取得
         familyMembers = data || [];
         familyTeamIds = familyMembers.map(m => m.team_id);
     }
@@ -75,7 +81,8 @@ export const getUserContext = cache(async (): Promise<UserContext | null> => {
     };
 });
 
-const fetchLayoutDataInternal = async (userId: string, allTeamIds: string[], manageableTeamIds: string[]) => {
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+const fetchLayoutDataInternal = async (userId: string, allTeamIds: string[], _manageableTeamIds: string[]) => {
     const supabase = createSupabaseClient<Database>(
         process.env.NEXT_PUBLIC_SUPABASE_URL!,
         process.env.SUPABASE_SERVICE_ROLE_KEY!,
@@ -87,7 +94,6 @@ const fetchLayoutDataInternal = async (userId: string, allTeamIds: string[], man
         }
     );
 
-    // ★修正: テンプレートやグループの取得を削除し、軽量化
     const [teamsRes, announcementsRes] = await Promise.all([
         allTeamIds.length > 0
             ? supabase.from("teams")
@@ -107,7 +113,6 @@ const fetchLayoutDataInternal = async (userId: string, allTeamIds: string[], man
     return {
         teams: teamsRes.data || [],
         announcements: announcementsRes.data || [],
-        // 以下はクライアント側で必要になったタイミングで取得するため空配列を返す
         eventTemplates: [],
         locationTemplates: [],
         descTemplates: [],
@@ -142,8 +147,10 @@ export const getLayoutData = cache(async () => {
             .from("announcement_reads")
             .select("announcement_id")
             .eq("user_id", user.id)
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
             .in("announcement_id", recentAnnouncements.map((a: any) => a.id));
         const readIds = new Set(myReads?.map(r => r.announcement_id));
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         unreadCount = recentAnnouncements.filter((a: any) => !readIds.has(a.id)).length;
     }
 
@@ -159,10 +166,14 @@ export const getLayoutData = cache(async () => {
         userName: userProfile?.name || null,
     };
 
+    // ユーザーが持つ最高権限を判定
+    const roles = Array.from(roleMap.values());
     const permissions: UserPermissions = {
         isFamily: !!familyUser,
-        isManager: manageableTeamIds.size > 0,
-        isAdmin: Array.from(roleMap.values()).includes(ROLES.OWNER)
+        isOwner: roles.includes(ROLES.OWNER),
+        isAdmin: roles.includes(ROLES.ADMIN),
+        isManager: roles.includes(ROLES.MANAGER) || manageableTeamIds.size > 0,
+        isCoach: roles.includes(ROLES.COACH)
     };
 
     return {

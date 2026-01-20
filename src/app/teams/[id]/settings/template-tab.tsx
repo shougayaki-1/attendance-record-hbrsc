@@ -22,6 +22,7 @@ type TemplateItemProps = {
     subtitle?: string | null;
     icon: LucideIcon;
     onEdit: (item: AnyTemplate) => void;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     onDelete: (id: string) => Promise<any>;
     // ★追加: 楽観的更新ハンドラ
     onOptimisticDelete: (id: string) => void;
@@ -84,7 +85,9 @@ type TemplateTabProps = {
     icon: LucideIcon;
     title: string;
     fields: FormField[];
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     onSave: (formData: FormData) => Promise<any>;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     onDelete: (id: string) => Promise<any>;
     itemTitleKey: string;
     itemSubtitleKey?: string;
@@ -136,6 +139,7 @@ export function TemplateTab({
             if (editingItem) {
                 const initialValues: Record<string, string> = {};
                 fields.forEach(field => {
+                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
                     const val = (editingItem as any)[field.name];
                     if (val !== undefined && val !== null) {
                         initialValues[field.name] = String(val);
@@ -185,6 +189,7 @@ export function TemplateTab({
         }
 
         // 1. Optimistic Update
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const optimisticItem: any = {
             id: editingItem?.id || `temp-${Date.now()}`,
             team_id: teamId,
@@ -346,6 +351,7 @@ export function TemplateTab({
             <div className="space-y-2">
                 {optimisticItems.length > 0 ? (
                     optimisticItems.map((item) => {
+                        // eslint-disable-next-line @typescript-eslint/no-explicit-any
                         const itemAny = item as Record<string, any>;
                         const titleVal = String(itemAny[itemTitleKey] || "No Title");
                         const subtitleVal = itemSubtitleKey ? String(itemAny[itemSubtitleKey] || "") : null;

@@ -19,7 +19,7 @@ type Props = {
     fDay: number;
     gradeConfig: GradeConfig[];
     teamCategory: string;
-    readMemberIds?: Set<string>; // ★追加
+    readMemberIds?: Set<string>;
 };
 
 // CUD推奨配色 (Material Design 準拠)
@@ -50,7 +50,8 @@ export function AttendanceStats({ members, attendances, fMonth, fDay, gradeConfi
         const attendanceMap = new Map(attendances.map(a => [a.member_id, a.status]));
 
         // グループ分け用データ
-        const gradeMap: Record<string, MemberForList[]> = {};
+        // 修正: 文字列キーのRecordではなく、ソート順を保持できるMap/Array構造に変更
+        const gradeGroupMap = new Map<string, { label: string, members: MemberForList[], orderKey: number }>();
         const groupMap: Record<string, MemberForList[]> = {};
 
         members.forEach(member => {
@@ -59,19 +60,34 @@ export function AttendanceStats({ members, attendances, fMonth, fDay, gradeConfi
 
             // 学年ごとのメンバーリスト作成
             if (teamCategory === TEAM_CATEGORY.SCHOOL) {
-                const grade = getGradeLabel(member.graduation_year, gradeConfig, fMonth, fDay) || "その他";
-                if (!gradeMap[grade]) gradeMap[grade] = [];
-                gradeMap[grade].push(member);
+                const gradeLabel = getGradeLabel(member.graduation_year, gradeConfig, fMonth, fDay) || "その他";
+                // 数値ソート用キー: 卒業年度を使用（nullの場合は末尾へ）
+                // 卒業年度が小さい＝年上＝高学年
+                const orderKey = member.graduation_year || 99999;
+
+                if (!gradeGroupMap.has(gradeLabel)) {
+                    gradeGroupMap.set(gradeLabel, { label: gradeLabel, members: [], orderKey });
+                }
+                // ★修正: undefined チェックを追加
+                const group = gradeGroupMap.get(gradeLabel);
+                if (group) {
+                    group.members.push(member);
+                }
             }
 
             // グループごとのメンバーリスト作成
             if (member.groups && member.groups.length > 0) {
                 member.groups.forEach(g => {
+                    // ★修正: 配列初期化とプッシュを安全に行う
                     if (!groupMap[g.name]) groupMap[g.name] = [];
-                    groupMap[g.name].push(member);
+                    groupMap[g.name]?.push(member);
                 });
             }
         });
+
+        // 修正: 卒業年度順（昇順）にソートした配列を作成
+        // これによりサーバー/クライアント間での並び順不一致（Hydration Mismatch）を防ぐ
+        const sortedGradeGroups = Array.from(gradeGroupMap.values()).sort((a, b) => a.orderKey - b.orderKey);
 
         // チャート用データ (遅刻と早退はまとめる)
         const pieData = [
@@ -81,7 +97,7 @@ export function AttendanceStats({ members, attendances, fMonth, fDay, gradeConfi
             { name: "未回答", value: counts.undecided, color: COLORS.undecided, type: 'undecided' },
         ].filter(d => d.value > 0);
 
-        return { total, counts, gradeMap, groupMap, pieData, attendanceMap };
+        return { total, counts, sortedGradeGroups, groupMap, pieData, attendanceMap };
     }, [members, attendances, fMonth, fDay, gradeConfig, teamCategory]);
 
     // プログレスバーの計算ヘルパー
@@ -126,6 +142,7 @@ export function AttendanceStats({ members, attendances, fMonth, fDay, gradeConfi
         );
     };
 
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const handlePieClick = (data: any) => {
         // 全メンバーの中から、そのステータスの人を抽出
         const type = data.type;
@@ -210,11 +227,10 @@ export function AttendanceStats({ members, attendances, fMonth, fDay, gradeConfi
                                 <div>
                                     <h4 className="text-xs font-bold text-slate-400 mb-2 uppercase tracking-wider">学年別 (クリックで詳細)</h4>
                                     <div className="space-y-1">
-                                        {Object.entries(stats.gradeMap)
-                                            .sort((a, b) => a[0].localeCompare(b[0]))
-                                            .map(([grade, list]) => (
-                                                <StatRow key={grade} label={grade} memberList={list} />
-                                            ))}
+                                        {/* 修正: ソート済みの配列をマップする */}
+                                        {stats.sortedGradeGroups.map((group) => (
+                                            <StatRow key={group.label} label={group.label} memberList={group.members} />
+                                        ))}
                                     </div>
                                 </div>
                             )}
@@ -248,7 +264,8 @@ export function AttendanceStats({ members, attendances, fMonth, fDay, gradeConfi
                             return (
                                 <div key={m.id} className="flex items-center justify-between p-3 bg-slate-50 rounded-xl border border-slate-100">
                                     <div className="flex items-center gap-3">
-                                        <OptimizedAvatar src={m.avatar_url} fallback={m.name[0]} className="h-8 w-8" />
+                                        {/* ★修正: fallback に null/undefined チェックを追加 */}
+                                        <OptimizedAvatar src={m.avatar_url} fallback={m.name?.[0] ?? "?"} className="h-8 w-8" />
                                         <span className="font-bold text-sm text-slate-700">{m.name}</span>
                                     </div>
                                     <div>

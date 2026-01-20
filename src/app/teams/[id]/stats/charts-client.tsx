@@ -19,13 +19,13 @@ type Props = {
 };
 
 const COLORS = ['#2255CC', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6'];
+const FALLBACK_COLOR = '#94a3b8'; // 色が取得できなかった場合のグレー
 
 export function ChartsClient({ category, events, members }: Props) {
-    const [isMounted, setIsMounted] = useState(false); // ★追加: マウント状態
+    const [isMounted, setIsMounted] = useState(false);
     const [filterGrade, setFilterGrade] = useState<string>("all");
     const [filterMemberId, setFilterMemberId] = useState<string>("all");
 
-    // ★追加: クライアントサイドでのみレンダリングを許可
     useEffect(() => {
         setIsMounted(true);
     }, []);
@@ -88,7 +88,6 @@ export function ChartsClient({ category, events, members }: Props) {
         return { eventTrendData: trend, attendanceData: ranking, eventTypeData: pieData };
     }, [events, members, targetMemberIds]);
 
-    // ★修正: マウント前はローディングを表示
     if (!isMounted) {
         return <div className="flex h-[500px] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-slate-300" /></div>;
     }
@@ -156,7 +155,10 @@ export function ChartsClient({ category, events, members }: Props) {
                         <ResponsiveContainer width="100%" height="100%">
                             <PieChart>
                                 <Pie data={eventTypeData} cx="50%" cy="50%" innerRadius={60} outerRadius={80} paddingAngle={8} dataKey="value">
-                                    {eventTypeData.map((_, index) => <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />)}
+                                    {eventTypeData.map((_, index) => (
+                                        // 修正: 配列アクセスにフォールバックを追加
+                                        <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length] ?? FALLBACK_COLOR} />
+                                    ))}
                                 </Pie>
                                 <Tooltip />
                                 <Legend verticalAlign="bottom" height={36} />

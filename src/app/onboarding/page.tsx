@@ -26,6 +26,7 @@ function OnboardingContent() {
         modeParam === "create" ? "create" : "join"
     );
 
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const [invitations, setInvitations] = useState<any[]>([]);
     const [loadingInvites, setLoadingInvites] = useState(true);
     const [processingId, setProcessingId] = useState<string | null>(null);
@@ -58,7 +59,7 @@ function OnboardingContent() {
             } else {
                 toast.error(res.message);
             }
-        } catch (e) {
+        } catch (_e) { // eslint-disable-line @typescript-eslint/no-unused-vars
             toast.error("エラーが発生しました");
         } finally {
             setProcessingId(null);
@@ -78,6 +79,7 @@ function OnboardingContent() {
                     {invitations.map(invite => (
                         <div key={invite.id} className="bg-green-50 p-4 rounded-xl flex justify-between items-center text-left">
                             <div>
+                                {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
                                 <div className="font-bold text-slate-800 text-lg">{(invite.teams as any)?.name}</div>
                                 <div className="text-xs text-slate-500">
                                     {invite.role === 'general' ? '選手として参加' : 'スタッフとして参加'}

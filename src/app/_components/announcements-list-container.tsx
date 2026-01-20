@@ -42,6 +42,7 @@ export async function AnnouncementsListContainer({ page, per_page }: Props) {
 
         totalCount = count || 0;
 
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const isTarget = (item: any) => {
             // 1. 管理者権限
             if (manageableTeamIds.has(item.team_id)) return true;
@@ -59,12 +60,14 @@ export async function AnnouncementsListContainer({ page, per_page }: Props) {
             const myChildren = familyMembers.filter(m => m.team_id === item.team_id);
             return myChildren.some(child => {
                 const isGradMatch = hasGradTarget && item.target_grad_years.includes(child.graduation_year || 0);
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
                 const isGroupMatch = hasGroupTarget && child.group_members?.some((gm: any) => item.target_group_ids.includes(gm.group_id));
                 return isGradMatch || isGroupMatch;
             });
         };
 
         announcements = (rawData || [])
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
             .map((item: any) => {
                 const teamData = Array.isArray(item.teams) ? item.teams[0] : item.teams;
                 return {

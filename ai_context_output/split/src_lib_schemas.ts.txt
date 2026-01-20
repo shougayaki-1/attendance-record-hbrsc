@@ -1,7 +1,11 @@
 import { z } from "zod";
 
-// 空文字をnullに変換するヘルパー
-const emptyToNull = z.string().transform((v) => (v === "" ? null : v));
+// メールアドレス正規化ヘルパー (小文字化 + トリム)
+// ★修正: preprocessを使って、バリデーション「前」に正規化を行う
+const normalizedEmail = z.preprocess(
+    (val) => (typeof val === "string" ? val.trim().toLowerCase() : val),
+    z.string().email("有効なメールアドレスを入力してください")
+);
 
 // --- イベント用 ---
 export const eventSchema = z.object({
@@ -11,12 +15,15 @@ export const eventSchema = z.object({
     location: z.string().max(100, "場所は100文字以内で入力してください").optional().nullable(),
     locationUrl: z.string().url("正しいURL形式で入力してください").optional().nullable().or(z.literal("")),
     description: z.string().max(2000, "詳細は2000文字以内で入力してください").optional().nullable(),
-    startAt: z.string().datetime({ message: "開始日時の形式が正しくありません" }),
-    endAt: z.string().datetime().optional().nullable().or(z.literal("")),
-    scheduledAt: z.string().datetime().optional().nullable().or(z.literal("")),
+    
+    // ★修正: datetimeの検証でオフセット(タイムゾーン)を許容するように変更
+    // (プロパティテストが生成する多様なISO文字列に対応するため)
+    startAt: z.string().datetime({ message: "開始日時の形式が正しくありません", offset: true }),
+    endAt: z.string().datetime({ offset: true }).optional().nullable().or(z.literal("")),
+    scheduledAt: z.string().datetime({ offset: true }).optional().nullable().or(z.literal("")),
 
-    // ★追加: 期限と添付ファイル
-    responseDeadline: z.string().datetime().optional().nullable().or(z.literal("")),
+    // 期限と添付ファイル
+    responseDeadline: z.string().datetime({ offset: true }).optional().nullable().or(z.literal("")),
     allowLateAnswer: z.coerce.boolean().optional(),
     attachments: z.string().optional(), // JSON文字列として受け取る
 
@@ -30,7 +37,7 @@ export const announcementSchema = z.object({
     title: z.string().min(1, "タイトルを入力してください").max(100, "タイトルは100文字以内で入力してください"),
     content: z.string().min(1, "本文を入力してください").max(5000, "本文は5000文字以内で入力してください"),
     importance: z.enum(["normal", "high"]),
-    scheduledAt: z.string().datetime().optional().nullable().or(z.literal("")),
+    scheduledAt: z.string().datetime({ offset: true }).optional().nullable().or(z.literal("")),
     targetGradYears: z.array(z.number()).optional(),
     targetGroupIds: z.array(z.string().uuid()).optional(),
 });
@@ -62,7 +69,7 @@ export const teamConfigSchema = z.object({
     fiscalMonth: z.number().min(1).max(12),
     fiscalDay: z.number().min(1).max(31),
 
-    // ★追加: 略称、保存期間、メッセージ
+    // 略称、保存期間、メッセージ
     abbreviation: z.string().max(10, "略称は10文字以内で入力してください").optional().nullable().or(z.literal("")),
     fileRetentionDays: z.number().min(1).max(365).default(30),
     deadlineMessage: z.string().max(200, "メッセージは200文字以内で入力してください").optional().nullable().or(z.literal("")),
@@ -98,14 +105,14 @@ export const createTeamSchema = z.object({
     category: z.enum(["school", "general"]),
 });
 
-// --- 認証用 ---
+// --- 認証用 (正規化適用) ---
 export const loginSchema = z.object({
-    email: z.string().email("有効なメールアドレスを入力してください"),
+    email: normalizedEmail,
     password: z.string().min(1, "パスワードを入力してください"),
 });
 
 export const signupSchema = z.object({
-    email: z.string().email("有効なメールアドレスを入力してください"),
+    email: normalizedEmail,
     password: z.string().min(6, "パスワードは6文字以上で入力してください"),
 });
 
@@ -114,7 +121,7 @@ export const passwordSchema = z.object({
 });
 
 export const emailSchema = z.object({
-    email: z.string().email("有効なメールアドレスを入力してください"),
+    email: normalizedEmail,
 });
 
 // --- プロフィール用 ---

@@ -1,5 +1,4 @@
-import { Toaster } from "@/components/ui/sonner";
-import { SignupPromptBanner } from "@/components/signup-prompt-banner"; // ★追加
+import { SignupPromptBanner } from "@/components/signup-prompt-banner";
 
 export default function PublicLayout({
     children,
@@ -15,10 +14,10 @@ export default function PublicLayout({
                 {children}
             </main>
 
-            {/* ★追加: ログイン促進バナー */}
+            {/* ログイン促進バナー */}
             <SignupPromptBanner />
 
-            <Toaster />
+            {/* RootLayoutで既にToasterが配置されているため削除 */}
         </div>
     );
 }

@@ -37,6 +37,19 @@ export async function updateAttendanceByToken(
 
     if (!tokenData) throw new Error("無効なリンクです");
 
+    // ★追加: イベントの期限チェック
+    const { data: event } = await supabaseAdmin
+        .from("events")
+        .select("response_deadline, allow_late_answer")
+        .eq("id", tokenData.event_id)
+        .single();
+
+    if (event && event.response_deadline && !event.allow_late_answer) {
+        if (new Date() > new Date(event.response_deadline)) {
+            throw new Error("回答期限を過ぎています。変更が必要な場合はコーチへ連絡してください。");
+        }
+    }
+
     // 2. 更新しようとしているメンバーが、このメールアドレス（親）に関連する子供か確認
     const { data: profiles } = await supabaseAdmin
         .from("profiles")
@@ -81,7 +94,7 @@ export async function updateAttendanceByToken(
         .upsert({
             event_id: tokenData.event_id,
             member_id: memberId,
-            status: status as any,
+            status: status as any, // eslint-disable-line @typescript-eslint/no-explicit-any
             note: note,
             updated_at: new Date().toISOString()
         }, { onConflict: 'event_id, member_id' });
@@ -230,7 +243,8 @@ export async function markPublicEventAsRead(token: string) {
         read_at: new Date().toISOString()
     }));
 
+    // ★修正: ignoreDuplicates を削除し、既存データがある場合も read_at を更新する
     await supabaseAdmin
         .from("event_reads")
-        .upsert(upsertData, { onConflict: 'event_id, member_id', ignoreDuplicates: true });
+        .upsert(upsertData, { onConflict: 'event_id, member_id' });
 }

@@ -1,6 +1,6 @@
 import { createClient } from "@/utils/supabase/server";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { OptimizedAvatar } from "@/components/optimized-avatar"; // 追加
+import { OptimizedAvatar } from "@/components/optimized-avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Users as UsersIcon, UserPlus } from "lucide-react";
@@ -70,10 +70,10 @@ export async function TeamMemberList({ teamId, teamCategory, gradeConfig, fMonth
                         {memberList.map((member) => (
                             <li key={member.id} className="p-4 flex justify-between items-center hover:bg-slate-50 transition-colors">
                                 <div className="flex items-center gap-3">
-                                    {/* 修正: OptimizedAvatarを使用 */}
                                     <OptimizedAvatar
                                         src={member.avatar_url}
-                                        fallback={member.name[0]}
+                                        /* 修正: 文字列アクセスにフォールバックを追加 */
+                                        fallback={member.name?.[0] ?? "?"}
                                         className="h-10 w-10 border shadow-sm"
                                     />
                                     <div className="min-w-0">

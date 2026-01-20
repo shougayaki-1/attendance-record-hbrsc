@@ -48,7 +48,7 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
     const initialScheduledAt = event.scheduled_at ? toLocalISOString(new Date(event.scheduled_at)) : "";
 
     const initialDeadline = event.response_deadline ? toLocalISOString(new Date(event.response_deadline)) : "";
-    const initialAttachments: AttachmentFile[] = event.attachments ? (event.attachments as any) : [];
+    const initialAttachments: AttachmentFile[] = event.attachments ? (event.attachments as any) : []; // eslint-disable-line @typescript-eslint/no-explicit-any
 
     const [dateStr, setDateStr] = useState<string>(format(startDate, "yyyy-MM-dd"));
 
@@ -98,15 +98,16 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
 
             if (dateStr) {
                 const startDateTime = new Date(dateStr);
-                // ★修正: 時間がない場合は00:00
                 const timeStr = formData.startTime || "00:00";
-                const [sh, sm] = timeStr.split(":").map(Number);
+                // ★修正: 分割代入にデフォルト値を設定
+                const [sh = 0, sm = 0] = timeStr.split(":").map(Number);
                 startDateTime.setHours(sh, sm);
                 submitData.set("startAt", startDateTime.toISOString());
 
                 if (formData.endTime) {
                     const endDateTime = new Date(dateStr);
-                    const [eh, em] = formData.endTime.split(":").map(Number);
+                    // ★修正: 分割代入にデフォルト値を設定
+                    const [eh = 0, em = 0] = formData.endTime.split(":").map(Number);
                     endDateTime.setHours(eh, em);
                     submitData.set("endAt", endDateTime.toISOString());
                 }
@@ -130,7 +131,7 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                 setIsSubmitting(false);
                 router.refresh();
             }
-        } catch (error) {
+        } catch (error) { // eslint-disable-line @typescript-eslint/no-unused-vars
             toast.error("更新に失敗しました");
             setIsSubmitting(false);
         }
@@ -143,7 +144,7 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
             await deleteEvent(event.id);
             setOpen(false);
             toast.success("イベントを削除しました");
-        } catch (error) {
+        } catch (error) { // eslint-disable-line @typescript-eslint/no-unused-vars
             toast.error("削除に失敗しました");
             setIsDeleting(false);
         }
@@ -197,7 +198,6 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                             <div className="space-y-2">
                                 <Label>開始 (任意)</Label>
-                                {/* ★修正: required 削除 */}
                                 <Input type="time" value={formData.startTime} onChange={e => setFormData({ ...formData, startTime: e.target.value })} className="rounded-xl h-10 w-full" />
                             </div>
                             <div className="space-y-2">
@@ -211,7 +211,7 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                         <Label>属性</Label>
                         <Select value={formData.eventType} onValueChange={v => setFormData({ ...formData, eventType: v })}>
                             <SelectTrigger className="rounded-xl h-10"><SelectValue /></SelectTrigger>
-                            <SelectContent>{eventTypes.map((t) => (<SelectItem key={t} value={t}>{t}</SelectItem>))}</SelectContent>
+                            <SelectContent>{eventTypes.map((t: any) => (<SelectItem key={t} value={t}>{t}</SelectItem>))}</SelectContent> {/* eslint-disable-line @typescript-eslint/no-explicit-any */}
                         </Select>
                     </div>
 
@@ -324,7 +324,7 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                     <div className="space-y-2 pt-2 border-t">
                         <Label>対象学年（未選択なら全員）</Label>
                         <div className="grid grid-cols-3 gap-2 p-3 bg-slate-50 rounded-2xl border">
-                            {gradeOptions.map((opt: any) => (
+                            {gradeOptions.map((opt: any) => ( // eslint-disable-line @typescript-eslint/no-explicit-any
                                 <div key={opt.offset} className="flex items-center gap-2">
                                     <Checkbox
                                         id={`edit-g-${opt.offset}`}

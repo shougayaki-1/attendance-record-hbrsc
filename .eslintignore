@@ -5,3 +5,4 @@ collect_code.js
 node_modules/
 src/instrumentation.ts
 src/instrumentation-client.ts
+create_docs.js

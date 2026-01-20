@@ -62,10 +62,11 @@ export async function getAllTeamsForAdmin(): Promise<TeamSummary[]> {
     if (error) throw new Error(error.message);
 
     // 2. オーナーIDのリストを作成
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const ownerIds = Array.from(new Set(teams.map((t: any) => t.owner_id).filter(Boolean))) as string[];
 
     // 3. プロフィール情報を別途取得
-    let profileMap = new Map<string, string>();
+    const profileMap = new Map<string, string>();
     if (ownerIds.length > 0) {
         const { data: profiles } = await supabaseAdmin
             .from("profiles")
@@ -78,6 +79,7 @@ export async function getAllTeamsForAdmin(): Promise<TeamSummary[]> {
     }
 
     // 4. データ結合して整形
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     return teams.map((t: any) => ({
         id: t.id,
         name: t.name,
@@ -100,6 +102,7 @@ export async function updateTeamStatus(teamId: string, updates: { billing_plan?:
     // (types/supabase.ts の Update 型で name が必須になっている場合の対策)
     const { error } = await supabaseAdmin
         .from("teams")
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         .update(updates as any)
         .eq("id", teamId);
 

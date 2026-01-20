@@ -67,27 +67,24 @@ export async function getTargetEmails(teamId: string, params: TargetParams): Pro
             .in("id", Array.from(adminUserIds))
             .not("email", "is", null);
 
-        adminProfiles?.forEach(p => {
-            if (p.email) emails.add(p.email);
-        });
+        if (adminProfiles) {
+            adminProfiles.forEach(p => {
+                if (p.email) emails.add(p.email);
+            });
+        }
     }
 
-    // 3. メンバー（保護者・本人）のフィルタリング
-    // ★修正: family_users を join せず、family_id と email を取得する
+    // 3. メンバー（保護者・本人・追加通知先）のフィルタリング
     const { data: members } = await supabase
         .from("members")
         .select("id, graduation_year, family_id, email, group_members(group_id)")
         .eq("team_id", teamId)
-        .eq("status", "active"); // アーカイブ済みは除外
+        .eq("status", "active");
 
     if (members) {
-        // 現在の年度を計算 (簡易ロジック)
-        const now = new Date();
-        const fMonth = team?.fiscal_year_start_month || 4;
-        const currentFY = (now.getMonth() + 1) < fMonth ? now.getFullYear() - 1 : now.getFullYear();
-
         const targetFamilyIds = new Set<string>();
 
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         members.forEach((m: any) => {
             let isTarget = true;
 
@@ -102,6 +99,7 @@ export async function getTargetEmails(teamId: string, params: TargetParams): Pro
 
                 // グループチェック
                 if (!isTarget && params.targetGroupIds?.length && m.group_members) {
+                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
                     const myGroups = m.group_members.map((gm: any) => gm.group_id);
                     if (myGroups.some((gid: string) => params.targetGroupIds!.includes(gid))) {
                         isTarget = true;
@@ -110,36 +108,60 @@ export async function getTargetEmails(teamId: string, params: TargetParams): Pro
             }
 
             if (isTarget) {
-                // A. メンバー本人のメールアドレスを追加
+                // A. メンバー本人のメールアドレス
                 if (m.email) {
                     emails.add(m.email);
                 }
-                // B. 家族IDを収集 (後でまとめて保護者を引く)
+                // B. 家族IDを収集
                 if (m.family_id) {
                     targetFamilyIds.add(m.family_id);
                 }
             }
         });
 
-        // 4. 家族IDから保護者のユーザーIDを取得
         if (targetFamilyIds.size > 0) {
+            const familyIdArray = Array.from(targetFamilyIds);
+
+            // 4. 家族IDから「アプリ連携済みユーザー」のメールを取得
             const { data: familyUsers } = await supabase
                 .from("family_users")
                 .select("user_id")
-                .in("family_id", Array.from(targetFamilyIds));
+                .in("family_id", familyIdArray);
 
-            const parentUserIds = familyUsers?.map(fu => fu.user_id) || [];
+            let parentUserIds: string[] = [];
+            if (familyUsers) {
+                parentUserIds = familyUsers.map(fu => fu.user_id);
+            }
 
             if (parentUserIds.length > 0) {
-                // 5. 保護者のメールアドレスを取得
                 const { data: parentProfiles } = await supabase
                     .from("profiles")
                     .select("email")
                     .in("id", parentUserIds)
                     .not("email", "is", null);
 
-                parentProfiles?.forEach(p => {
-                    if (p.email) emails.add(p.email);
+                if (parentProfiles) {
+                    parentProfiles.forEach(p => {
+                        if (p.email) emails.add(p.email);
+                    });
+                }
+            }
+
+            // 5. ★追加: 家族IDから「通知専用メールアドレス (additional_emails)」を取得
+            // ※ familiesテーブル定義を拡張した前提で、型定義ファイルが反映されていない場合はキャスト等で対応
+            const { data: families } = await supabase
+                .from("families")
+                .select("additional_emails")
+                .in("id", familyIdArray);
+
+            if (families) {
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                families.forEach((f: any) => {
+                    if (Array.isArray(f.additional_emails)) {
+                        f.additional_emails.forEach((email: string) => {
+                            if (email) emails.add(email);
+                        });
+                    }
                 });
             }
         }

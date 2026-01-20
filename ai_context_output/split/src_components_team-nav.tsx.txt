@@ -31,27 +31,29 @@ export function TeamNav({ teamId, role }: Props) {
             href: `/teams/${teamId}/members`,
             label: "メンバー",
             icon: Users,
+            // Admin (3) >= Admin (3) : OK
+            // Manager (2) >= Admin (3) : NG
             show: hasRole(role, 'admin')
         },
         {
             href: `/teams/${teamId}/stats`,
             label: "分析",
             icon: BarChart3,
+            // Manager (2) >= Manager (2) : OK
             show: hasRole(role, 'manager')
         },
         {
             href: `/teams/${teamId}/settings`,
             label: "設定",
             icon: Settings,
+            // Admin (3) >= Admin (3) : OK
+            // Manager (2) >= Admin (3) : NG
             show: hasRole(role, 'admin')
         },
     ];
 
     return (
-        // 幅いっぱいにするため、親のパディングを考慮したネガティブマージンは廃止し、
-        // Layout側でパディングを外したため、ここでは素直に w-full で配置
         <div className="w-full border-t border-slate-100 bg-slate-50/50">
-            {/* px-4を追加してコンテンツの開始位置を調整 */}
             <nav className="flex items-center gap-1 overflow-x-auto no-scrollbar w-full px-4 md:px-8">
                 {links.filter(l => l.show).map((link) => {
                     const Icon = link.icon;

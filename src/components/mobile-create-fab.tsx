@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { CreateEventForm } from "@/components/create-event-form";
 import { CreateInfoForm } from "@/components/create-info-form";
 import { GlobalData } from "@/types/app";
-import { fetchTeamResources } from "@/actions/common-actions"; // 追加
+import { fetchTeamResources } from "@/actions/common-actions";
 
 type Props = {
     teams: GlobalData['teams'];
@@ -24,6 +24,7 @@ export function MobileCreateFab({ teams }: Props) {
     const [openInfo, setOpenInfo] = useState(false);
 
     const [isPending, startTransition] = useTransition();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const [resources, setResources] = useState<any>({
         groups: [], eventTemplates: [], locationTemplates: [], descTemplates: [], announcementTemplates: []
     });
@@ -49,6 +50,7 @@ export function MobileCreateFab({ teams }: Props) {
 
     return (
         <>
+            {/* md未満で表示 (768px未満) */}
             <div className="md:hidden fixed bottom-24 right-4 z-50">
                 <DropdownMenu>
                     <DropdownMenuTrigger asChild>

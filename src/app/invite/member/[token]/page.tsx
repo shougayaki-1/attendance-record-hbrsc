@@ -3,8 +3,8 @@ import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { redirect } from "next/navigation";
 import { acceptMemberInvite } from "@/actions/member-invite-actions";
 import { Button } from "@/components/ui/button";
-import { Card, CardHeader, CardTitle, CardContent, CardDescription, CardFooter } from "@/components/ui/card";
-import { UserPlus, CheckCircle2, AlertCircle, Home } from "lucide-react";
+import { Card, CardTitle, CardContent, CardDescription, CardFooter } from "@/components/ui/card";
+import { UserPlus, CheckCircle2, AlertCircle } from "lucide-react";
 import Link from "next/link";
 import { Metadata } from "next";
 import { Database } from "@/types/supabase";
@@ -32,6 +32,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
         .eq("token", token)
         .maybeSingle();
 
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const teamName = (invite?.teams as any)?.name || "チーム";
 
     return {
@@ -141,6 +142,7 @@ export default async function MemberInvitePage({ params }: Props) {
                 <div className="bg-primary/5 p-8 text-center border-b border-primary/10">
                     <div className="mx-auto bg-white p-4 rounded-full w-fit mb-4 shadow-sm text-primary"><UserPlus className="h-10 w-10" /></div>
                     <div className="text-xs font-bold text-primary tracking-widest uppercase mb-2">INVITATION</div>
+                    {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
                     <CardTitle className="text-2xl font-extrabold text-slate-800">{(invite.teams as any).name}</CardTitle>
                     <CardDescription className="mt-2 text-slate-600">チームへの招待が届いています。</CardDescription>
                 </div>

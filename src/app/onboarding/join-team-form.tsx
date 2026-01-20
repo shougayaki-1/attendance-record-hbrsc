@@ -24,7 +24,8 @@ export function JoinTeamForm({ initialCode = "", initialPin = "" }: Props) {
     const [code, setCode] = useState(initialCode);
     const [pin, setPin] = useState(initialPin);
 
-    const handleSubmit = async (formData: FormData) => {
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const handleSubmit = async (_formData: FormData) => {
         setIsSubmitting(true);
         setError(null);
 
@@ -49,7 +50,7 @@ export function JoinTeamForm({ initialCode = "", initialPin = "" }: Props) {
                 router.push("/");
                 router.refresh();
             }
-        } catch (e) {
+        } catch (e) { // eslint-disable-line @typescript-eslint/no-unused-vars
             setError("予期せぬエラーが発生しました");
         } finally {
             setIsSubmitting(false);

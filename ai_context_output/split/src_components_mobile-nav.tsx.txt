@@ -28,6 +28,7 @@ export function MobileNav({ email, permissions, unreadCount, teams, globalData }
 
     return (
         <div
+            /* md未満で表示 (768px未満) ※修正: xl -> md */
             className="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 z-50"
             style={{ paddingBottom: 'env(safe-area-inset-bottom)', height: 'calc(4rem + env(safe-area-inset-bottom))' }}
         >

@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { UnifiedMember } from "@/types/app";
-import { addMemberSimple, updateMember, deleteMember, unarchiveMember, archiveMember } from "@/app/teams/[id]/members/actions"; // ★archiveMember追加
+import { addMemberSimple, updateMember, deleteMember, unarchiveMember, archiveMember } from "@/app/teams/[id]/members/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -108,6 +108,7 @@ export function MemberDialog({
         } else if (regType === "player") {
             setRole("general");
         }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [regType, groups, member, open]);
 
     const calculatedGrade = birthday && teamCategory === TEAM_CATEGORY.SCHOOL && role === 'general'
@@ -149,7 +150,8 @@ export function MemberDialog({
             );
         }
 
-        setOpen && setOpen(false);
+        // 修正: 短絡評価をif文に変更
+        if (setOpen) setOpen(false);
         toast.success(member ? "更新しました" : "登録しました");
 
         setIsSubmitting(true);
@@ -170,7 +172,7 @@ export function MemberDialog({
             } else if (!onOptimisticUpdate) {
                 router.refresh();
             }
-        } catch (e) {
+        } catch (_e) { // eslint-disable-line @typescript-eslint/no-unused-vars
             toast.error("通信エラーが発生しました");
         } finally {
             setIsSubmitting(false);
@@ -185,7 +187,8 @@ export function MemberDialog({
             onOptimisticUpdate({ type: "delete", id: member.id });
         }
 
-        setOpen && setOpen(false);
+        // 修正: 短絡評価をif文に変更
+        if (setOpen) setOpen(false);
         toast.success("削除しました");
 
         setIsSubmitting(true);
@@ -205,7 +208,8 @@ export function MemberDialog({
             onOptimisticUpdate({ type: "archive", id: member.id });
         }
 
-        setOpen && setOpen(false);
+        // 修正: 短絡評価をif文に変更
+        if (setOpen) setOpen(false);
         toast.success("アーカイブしました");
 
         setIsSubmitting(true);
@@ -226,7 +230,8 @@ export function MemberDialog({
             onOptimisticUpdate({ type: "update", member: restoredMember });
         }
 
-        setOpen && setOpen(false);
+        // 修正: 短絡評価をif文に変更
+        if (setOpen) setOpen(false);
         toast.success("復元しました");
 
         setIsSubmitting(true);

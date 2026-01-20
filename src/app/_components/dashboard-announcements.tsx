@@ -26,6 +26,7 @@ export async function DashboardAnnouncements() {
         .order("created_at", { ascending: false })
         .limit(20);
 
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const isTargetContent = (item: any) => {
         const role = roleMap.get(item.team_id);
         if (role && hasRole(role, 'coach')) return true;
@@ -42,6 +43,7 @@ export async function DashboardAnnouncements() {
                 if (item.target_grad_years!.includes(child.graduation_year)) return true;
             }
             if (hasGroupTarget && child.group_members) {
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
                 const childGroups = child.group_members.map((gm: any) => gm.group_id);
                 if (childGroups.some((gid: string) => item.target_group_ids!.includes(gid))) return true;
             }
@@ -49,8 +51,9 @@ export async function DashboardAnnouncements() {
         });
     };
 
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const announcements: AnnouncementWithTeam[] = (rawAnnouncements || [])
-        .map((a: any) => {
+        .map((a: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
             const team = Array.isArray(a.teams) ? a.teams[0] : a.teams;
             return {
                 ...a,
@@ -59,6 +62,7 @@ export async function DashboardAnnouncements() {
             } as AnnouncementWithTeam;
         })
         .filter(a => {
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const isRead = a.announcement_reads.some((r: any) => r.user_id === user.id);
             if (isRead) return false; // 未読のみ表示
             if (a.scheduled_at && new Date(a.scheduled_at) > now && !manageableTeamIds.has(a.team_id)) return false;

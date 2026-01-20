@@ -25,7 +25,7 @@ type Props = {
     fMonth: number;
     fDay: number;
     gradeConfig: GradeConfig[];
-    responseDeadline?: string | null; // ★追加
+    responseDeadline?: string | null;
 };
 
 export function PublicAttendanceRow({
@@ -39,7 +39,6 @@ export function PublicAttendanceRow({
     gradeConfig,
     responseDeadline
 }: Props) {
-    // 期限後回答の判定
     const isLate = responseDeadline && updatedAt && new Date(updatedAt) > new Date(responseDeadline);
 
     const renderBadge = () => {
@@ -66,7 +65,8 @@ export function PublicAttendanceRow({
                 <div className="flex items-center gap-3">
                     <OptimizedAvatar
                         src={member.avatar_url}
-                        fallback={member.name[0]}
+                        /* 修正: 安全なアクセス */
+                        fallback={member.name?.[0] ?? "?"}
                         className="h-9 w-9 border border-slate-100 shrink-0"
                     />
                     <div className="flex flex-col">
@@ -83,7 +83,6 @@ export function PublicAttendanceRow({
                 {renderBadge()}
             </TableCell>
 
-            {/* ★追加: 更新日時列 */}
             <TableCell className="text-center align-top py-4 w-[120px]">
                 {updatedAt && (
                     <div className="flex flex-col items-center">

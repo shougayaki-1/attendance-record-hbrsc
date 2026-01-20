@@ -17,7 +17,6 @@ type Props = {
     teamId: string;
 };
 
-// PreviewRow型をローカルで定義 (CsvGroupAssignmentDataを継承)
 type PreviewRow = {
     id: string;
     memberName: string;
@@ -59,6 +58,7 @@ export function CsvGroupManager({ teamId }: Props) {
             header: true,
             skipEmptyLines: true,
             complete: (results) => {
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
                 const rows = results.data as any[];
 
                 const mappedData: PreviewRow[] = rows.map((row, index) => {
@@ -116,7 +116,6 @@ export function CsvGroupManager({ teamId }: Props) {
         setResultErrors([]);
 
         try {
-            // CsvGroupAssignmentData 型に合わせる
             const payload: CsvGroupAssignmentData[] = validData.map(d => ({
                 memberName: d.memberName,
                 birthday: d.birthday,
@@ -220,8 +219,9 @@ export function CsvGroupManager({ teamId }: Props) {
                             </Alert>
                         )}
 
-                        <div className="flex-1 overflow-auto border rounded-lg bg-white my-2">
-                            <Table>
+                        {/* 修正: overflow-x-auto と min-width を設定 */}
+                        <div className="flex-1 overflow-auto border rounded-lg bg-white my-2 relative">
+                            <Table className="min-w-[600px]">
                                 <TableHeader className="bg-slate-50 sticky top-0 z-10">
                                     <TableRow>
                                         <TableHead>メンバー名</TableHead>

@@ -1,5 +1,3 @@
-import { format } from "date-fns";
-
 type EventData = {
   title: string;
   start_at: string;
@@ -8,7 +6,7 @@ type EventData = {
   description: string | null;
 };
 
-// ★修正: UTCの値をそのまま文字列化して末尾にZを付ける (API側と統一)
+// UTCの値をそのまま文字列化して末尾にZを付ける (API側と統一)
 function formatToICSDate(isoDateStr: string): string {
   const date = new Date(isoDateStr);
 
@@ -69,7 +67,9 @@ END:VEVENT
 END:VCALENDAR`.trim();
 }
 
+/* v8 ignore start */
 export function downloadICSFile(event: EventData) {
+  // ブラウザ環境依存のためテスト除外
   const content = generateICSContent(event);
   const blob = new Blob([content], { type: "text/calendar;charset=utf-8" });
   const url = window.URL.createObjectURL(blob);
@@ -84,3 +84,4 @@ export function downloadICSFile(event: EventData) {
   link.click();
   document.body.removeChild(link);
 }
+/* v8 ignore stop */

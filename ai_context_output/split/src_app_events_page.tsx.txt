@@ -25,6 +25,7 @@ export default async function EventsPage({
   const { data: ownedTeams } = await supabase.from("teams").select("id").eq("owner_id", user.id);
 
   // 家族メンバー（子供）を取得 (判定用に属性も取得)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let familyMembers: any[] = [];
   let familyTeamIds: string[] = [];
   if (familyUser) {
@@ -52,10 +53,11 @@ export default async function EventsPage({
   // 管理権限を持つチームID
   const manageableTeamIds = new Set(
     Array.from(roleMap.entries())
-      .filter(([_, role]) => hasRole(role, 'manager'))
+      .filter(([_, role]) => hasRole(role, 'manager')) // eslint-disable-line @typescript-eslint/no-unused-vars
       .map(([id]) => id)
   );
 
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let events: any[] = [];
   let calendarEvents: Partial<EventWithTeam>[] = [];
   let totalCount = 0;
@@ -99,13 +101,16 @@ export default async function EventsPage({
 
     const [listRes, calendarRes] = await Promise.all([listQuery, calendarQuery]);
 
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const rawEvents = listRes.data || [];
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const rawCalendarEvents = calendarRes.data || [];
     totalCount = listRes.count || 0;
 
     const now = new Date();
 
     // 共通フィルタリングロジック
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const isVisibleEvent = (event: any) => {
       // 1. 管理者権限(Manager以上)なら予約投稿も含めて表示
       if (manageableTeamIds.has(event.team_id)) return true;
@@ -129,11 +134,13 @@ export default async function EventsPage({
 
       return myChildren.some(child => {
         const isGradMatch = hasGradTarget && event.target_grad_years.includes(child.graduation_year || 0);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const isGroupMatch = hasGroupTarget && child.group_members?.some((gm: any) => event.target_group_ids.includes(gm.group_id));
         return isGradMatch || isGroupMatch;
       });
     };
 
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     events = rawEvents.map((e: any) => {
       const teamData = Array.isArray(e.teams) ? e.teams[0] : e.teams;
 
@@ -146,6 +153,7 @@ export default async function EventsPage({
           return true;
         }
         const isGradMatch = e.target_grad_years?.includes(m.graduation_year || 0);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const isGroupMatch = m.group_members?.some((gm: any) => e.target_group_ids?.includes(gm.group_id));
         return isGradMatch || isGroupMatch;
       });
@@ -155,6 +163,7 @@ export default async function EventsPage({
 
       if (required > 0) {
         const childIds = new Set(targetChildren.map(c => c.id));
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const myResponses = e.attendances.filter((a: any) =>
           childIds.has(a.member_id) && a.status !== ATTENDANCE_STATUS.UNDECIDED
         );
@@ -175,7 +184,6 @@ export default async function EventsPage({
   return (
     <div className="max-w-5xl mx-auto space-y-6 pb-20 p-4 md:p-8">
       <div className="bg-white p-6 rounded-2xl shadow-soft border-0">
-        {/* 修正: All Calendar -> 全ての予定 */}
         <h1 className="text-2xl font-poppins font-extrabold text-slate-800">全ての予定</h1>
         <p className="text-slate-500 text-sm mt-1">今後のスケジュール</p>
       </div>

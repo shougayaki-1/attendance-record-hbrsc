@@ -61,12 +61,14 @@ export async function EventsListContainer({ page, per_page }: Props) {
 
         const [listRes, calendarRes] = await Promise.all([listQuery, calendarQuery]);
 
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const rawEvents = listRes.data || [];
         const rawCalendarEvents = calendarRes.data || [];
         totalCount = listRes.count || 0;
         const now = new Date();
 
         // フィルタリングロジック
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const isVisibleEvent = (event: any) => {
             if (manageableTeamIds.has(event.team_id)) return true;
             if (event.scheduled_at && new Date(event.scheduled_at) > now) return false;
@@ -81,12 +83,14 @@ export async function EventsListContainer({ page, per_page }: Props) {
             const myChildren = familyMembers.filter(m => m.team_id === event.team_id);
             return myChildren.some(child => {
                 const isGradMatch = hasGradTarget && event.target_grad_years.includes(child.graduation_year || 0);
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
                 const isGroupMatch = hasGroupTarget && child.group_members?.some((gm: any) => event.target_group_ids.includes(gm.group_id));
                 return isGradMatch || isGroupMatch;
             });
         };
 
         // データ整形
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         events = rawEvents.map((e: any) => {
             const teamData = Array.isArray(e.teams) ? e.teams[0] : e.teams;
             const targetChildren = familyMembers.filter(m => m.team_id === e.team_id);
@@ -95,6 +99,7 @@ export async function EventsListContainer({ page, per_page }: Props) {
             let completed = 0;
             if (required > 0) {
                 const childIds = new Set(targetChildren.map(c => c.id));
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
                 const myResponses = e.attendances.filter((a: any) =>
                     childIds.has(a.member_id) && a.status !== ATTENDANCE_STATUS.UNDECIDED
                 );

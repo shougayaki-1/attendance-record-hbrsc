@@ -9,12 +9,12 @@ export function MarkdownText({ content }: { content: string | null }) {
       <ReactMarkdown 
         remarkPlugins={[remarkGfm]}
         components={{
-          a: ({ node, ...props }) => (
+          a: ({ node: _node, ...props }) => (
             <a {...props} target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline" />
           ),
-          p: ({ node, ...props }) => <p {...props} className="mb-2 last:mb-0 leading-relaxed" />,
-          ul: ({ node, ...props }) => <ul {...props} className="list-disc list-inside mb-2" />,
-          ol: ({ node, ...props }) => <ol {...props} className="list-decimal list-inside mb-2" />,
+          p: ({ node: _node, ...props }) => <p {...props} className="mb-2 last:mb-0 leading-relaxed" />,
+          ul: ({ node: _node, ...props }) => <ul {...props} className="list-disc list-inside mb-2" />,
+          ol: ({ node: _node, ...props }) => <ol {...props} className="list-decimal list-inside mb-2" />,
         }}
       >
         {content}

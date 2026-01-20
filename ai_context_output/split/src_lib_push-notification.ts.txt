@@ -2,20 +2,6 @@ import webpush from 'web-push';
 import { createClient } from "@supabase/supabase-js";
 import { Database } from "@/types/supabase";
 
-// VAPIDキーの設定
-const vapidKeys = {
-    publicKey: process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || '',
-    privateKey: process.env.VAPID_PRIVATE_KEY || '',
-};
-
-if (vapidKeys.publicKey && vapidKeys.privateKey) {
-    webpush.setVapidDetails(
-        'mailto:app.admin@hbrsc.org',
-        vapidKeys.publicKey,
-        vapidKeys.privateKey
-    );
-}
-
 type PushPayload = {
     title: string;
     body: string;
@@ -38,7 +24,34 @@ function createAdminClient() {
     );
 }
 
+// VAPID設定を行う関数
+function setupVapid() {
+    const publicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
+    const privateKey = process.env.VAPID_PRIVATE_KEY;
+
+    if (publicKey && privateKey) {
+        try {
+            webpush.setVapidDetails(
+                'mailto:app.admin@hbrsc.org',
+                publicKey,
+                privateKey
+            );
+            return true;
+        } catch (e) {
+            console.error("VAPID setup failed:", e);
+            return false;
+        }
+    }
+    return false;
+}
+
 export async function sendNotificationToTeam(teamId: string, payload: PushPayload) {
+    // VAPID設定のチェック
+    if (!setupVapid()) {
+        console.warn("VAPID keys are missing. Push notification skipped.");
+        return;
+    }
+
     // 全員の購読情報を取得する必要があるため、Admin権限を使用する
     const supabase = createAdminClient();
 
@@ -48,7 +61,7 @@ export async function sendNotificationToTeam(teamId: string, payload: PushPayloa
 
     // メンバー（家族）のフィルタリング
     // グループ情報も含めて取得
-    let memberQuery = supabase.from("members")
+    const memberQuery = supabase.from("members")
         .select("id, graduation_year, family_users(user_id), group_members(group_id)")
         .eq("team_id", teamId);
 
@@ -62,6 +75,7 @@ export async function sendNotificationToTeam(teamId: string, payload: PushPayloa
     // 簡易的に4月始まりとして計算 (本来はチーム設定を見るべきだが、ここでは汎用的に)
     const currentFY = now.getMonth() + 1 < 4 ? now.getFullYear() - 1 : now.getFullYear();
 
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     members?.forEach((m: any) => {
         const familyUsers = Array.isArray(m.family_users) ? m.family_users : [m.family_users];
 
@@ -78,6 +92,7 @@ export async function sendNotificationToTeam(teamId: string, payload: PushPayloa
 
             // グループチェック
             if (!isTarget && payload.targetGroupIds?.length && m.group_members) {
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
                 const myGroups = m.group_members.map((gm: any) => gm.group_id);
                 if (myGroups.some((gid: string) => payload.targetGroupIds!.includes(gid))) {
                     isTarget = true;
@@ -86,6 +101,7 @@ export async function sendNotificationToTeam(teamId: string, payload: PushPayloa
         }
 
         if (isTarget) {
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
             familyUsers.forEach((fu: any) => fu && userIds.add(fu.user_id));
         }
     });
@@ -112,6 +128,7 @@ export async function sendNotificationToTeam(teamId: string, payload: PushPayloa
 
         try {
             await webpush.sendNotification(pushSubscription, JSON.stringify(payload));
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         } catch (error: any) {
             // ★追加: エラーログを出力して原因を特定する
             console.error(`Push Error for user ${sub.user_id}:`, error.statusCode, error.body || error.message);

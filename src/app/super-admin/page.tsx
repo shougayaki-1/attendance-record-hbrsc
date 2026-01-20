@@ -1,16 +1,13 @@
 import { redirect } from "next/navigation";
 import { getAllTeamsForAdmin, isSuperAdmin } from "@/actions/super-admin-actions";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Badge } from "@/components/ui/badge";
-import { ShieldAlert, Users } from "lucide-react";
-import { format } from "date-fns";
-import { AdminTeamRow } from "./admin-team-row"; // クライアントコンポーネントに分離
+import { Table, TableBody, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { ShieldAlert } from "lucide-react";
+import { AdminTeamRow } from "./admin-team-row";
 
 export const dynamic = 'force-dynamic';
 
 export default async function SuperAdminPage() {
-    // 権限チェック
     const allowed = await isSuperAdmin();
     if (!allowed) {
         redirect("/");
@@ -62,12 +59,13 @@ export default async function SuperAdminPage() {
                     </Card>
                 </div>
 
+                {/* ★修正: テーブルに横スクロールとmin-widthを適用 */}
                 <Card className="border-0 shadow-sm overflow-hidden">
                     <CardHeader className="border-b bg-white">
                         <CardTitle>チーム一覧</CardTitle>
                     </CardHeader>
                     <div className="overflow-x-auto">
-                        <Table>
+                        <Table className="min-w-[1000px]">
                             <TableHeader className="bg-slate-50">
                                 <TableRow>
                                     <TableHead>チーム名 / ID</TableHead>

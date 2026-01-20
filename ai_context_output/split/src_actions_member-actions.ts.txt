@@ -9,8 +9,8 @@ import { memberSchema, groupSchema } from "@/lib/schemas";
 import { requireAdminRole } from "@/lib/auth-check";
 import { Database } from "@/types/supabase";
 import { z } from "zod";
+import { randomBytes, randomInt } from "crypto";
 
-// ★ここが欠落していた型定義です
 export type ActionResponse = {
     success?: boolean;
     error?: string;
@@ -18,7 +18,6 @@ export type ActionResponse = {
     count?: number;
 };
 
-// ★ここが欠落していた型定義です
 export type FamilyDetails = {
     self: { id: string; name: string; avatar_url: string | null; role?: string; email?: string | null; };
     parents: { id: string; name: string; avatar_url: string | null; email: string | null; }[];
@@ -296,7 +295,8 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
     const finalBirthMonth: number = data.birthMonth ?? calculatedBirthMonth;
 
     while (retryCount < 3 && !insertedId) {
-        const claimCode = Math.random().toString(36).substring(2, 8).toUpperCase();
+        // ★修正: crypto.randomBytes を使用して安全なコードを生成
+        const claimCode = randomBytes(3).toString("hex").toUpperCase(); // 6文字
 
         const { data: inserted, error } = await supabaseAdmin.from("members").insert({
             team_id: teamId,
@@ -315,7 +315,7 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
         } else if (error && error.code === '23505') {
             retryCount++;
         } else {
-            return { error: "メンバー追加に失敗しました: " + error?.message };
+            return { error: "メンバー追加に失敗しました: " + error?.message }; // eslint-disable-line @typescript-eslint/no-explicit-any
         }
     }
 
@@ -363,8 +363,9 @@ export async function addMemberSimple(formData: FormData): Promise<ActionRespons
 
         } else {
             const token = crypto.randomUUID();
-            const code = Math.random().toString(36).substring(2, 8).toUpperCase();
-            const pin = Math.floor(1000 + Math.random() * 9000).toString();
+            // ★修正: cryptoを使用して安全なコードとPINを生成
+            const code = randomBytes(3).toString("hex").toUpperCase(); // 6桁
+            const pin = randomInt(1000, 10000).toString(); // 1000-9999の乱数
 
             await supabaseAdmin.from("member_invitations").insert({
                 token,
@@ -464,7 +465,7 @@ export async function updateMember(formData: FormData): Promise<ActionResponse> 
                         await supabaseAdmin.from("team_admins").upsert({
                             team_id: teamId,
                             user_id: fu.user_id,
-                            role: data.role as any
+                            role: data.role as any // eslint-disable-line @typescript-eslint/no-explicit-any
                         }, { onConflict: 'team_id, user_id' });
                     }
                 }
@@ -549,6 +550,24 @@ export async function unarchiveMember(memberId: string, teamId: string): Promise
     return { success: true };
 }
 
+// ★追加: 単体アーカイブ機能
+export async function archiveMember(memberId: string, teamId: string): Promise<ActionResponse> {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return { error: "Unauthorized" };
+    if (!(await requireAdminRole(supabase, teamId, user.id))) return { error: "権限がありません" };
+
+    const { error } = await supabase
+        .from("members")
+        .update({ status: 'archived' })
+        .eq("id", memberId);
+
+    if (error) return { error: "アーカイブに失敗しました" };
+
+    revalidatePath(`/teams/${teamId}/members`);
+    return { success: true };
+}
+
 export async function updateUserRole(teamId: string, userId: string, newRole: string): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -565,7 +584,7 @@ export async function updateUserRole(teamId: string, userId: string, newRole: st
         const { error } = await supabase.from("team_admins").upsert({
             team_id: teamId,
             user_id: userId,
-            role: newRole as any
+            role: newRole as any // eslint-disable-line @typescript-eslint/no-explicit-any
         }, { onConflict: 'team_id, user_id' });
 
         if (error) return { error: "権限の更新に失敗しました" };
@@ -622,6 +641,27 @@ export async function bulkArchiveMembers(teamId: string, memberIds: string[]): P
     return { success: true, count: count ?? memberIds.length };
 }
 
+// ★追加: 一括復元アクション
+export async function bulkUnarchiveMembers(teamId: string, memberIds: string[]): Promise<ActionResponse> {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return { error: "Unauthorized" };
+    if (!(await requireAdminRole(supabase, teamId, user.id))) return { error: "権限がありません" };
+
+    if (memberIds.length === 0) return { success: true, count: 0 };
+
+    const { error, count } = await supabase
+        .from("members")
+        .update({ status: 'active' })
+        .in("id", memberIds)
+        .eq("team_id", teamId);
+
+    if (error) return { error: "復元に失敗しました" };
+
+    revalidatePath(`/teams/${teamId}/members`);
+    return { success: true, count: count ?? memberIds.length };
+}
+
 export async function getMemberFamilyDetails(teamId: string, targetId: string, type: 'member' | 'user'): Promise<FamilyDetails | null> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -674,16 +714,15 @@ export async function getMemberFamilyDetails(teamId: string, targetId: string, t
             .eq("family_id", familyId);
 
         if (parents) {
-            result.parents = parents.map((p: any) => {
+            result.parents = parents.map((p: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
                 const profile = Array.isArray(p.profiles) ? p.profiles[0] : p.profiles;
-                const safeProfile = profile || { name: null, avatar_url: null, email: null };
                 return {
                     id: p.user_id,
-                    name: safeProfile.name || "名称未設定",
-                    avatar_url: safeProfile.avatar_url || null,
-                    email: safeProfile.email || null
+                    name: profile?.name || "名称未設定",
+                    avatar_url: profile?.avatar_url || null,
+                    email: profile?.email || null
                 };
-            }).filter((p: any) => p.id !== (type === 'user' ? targetId : ''));
+            }).filter((p: any) => p.id !== (type === 'user' ? targetId : '')); // eslint-disable-line @typescript-eslint/no-explicit-any
         }
 
         const { data: children } = await adminClient
@@ -703,4 +742,24 @@ export async function getMemberFamilyDetails(teamId: string, targetId: string, t
     }
 
     return result;
+}
+
+// ★追加: アーカイブ済みメンバーのCSV出力用データ取得
+export async function getArchivedMembersForDownload(teamId: string) {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return { error: "Unauthorized" };
+    if (!(await requireAdminRole(supabase, teamId, user.id))) return { error: "権限がありません" };
+
+    const { data: members } = await supabase
+        .from("members")
+        .select(`
+            id, name, birthday, email, role, graduation_year, claim_code, family_id,
+            group_members(groups(name))
+        `)
+        .eq("team_id", teamId)
+        .eq("status", "archived")
+        .order("graduation_year", { ascending: false });
+
+    return { success: true, members: members || [] };
 }

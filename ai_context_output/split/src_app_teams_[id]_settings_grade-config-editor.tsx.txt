@@ -40,7 +40,6 @@ const PRESET_OPTIONS = [
 ] as const;
 
 export function GradeConfigEditor({ initialConfig, onChange, baseAge, onChangeBaseAge, currentFY }: Props) {
-    // 修正: useStateの初期化関数で計算を行い、useEffectを排除
     const [items, setItems] = useState<ConfigItem[]>(() => {
         const sorted = [...initialConfig].sort((a, b) => a.offset - b.offset);
         return sorted.map(c => ({
@@ -64,7 +63,8 @@ export function GradeConfigEditor({ initialConfig, onChange, baseAge, onChangeBa
 
     const addPreset = (key: keyof typeof GRADE_PRESETS) => {
         const presetData = GRADE_PRESETS[key];
-        const newBaseAge = PRESET_BASE_AGES[key];
+        // 修正: undefined の可能性があるためデフォルト値を設定
+        const newBaseAge = PRESET_BASE_AGES[key] ?? 12;
 
         if (items.length === 0) {
             onChangeBaseAge(newBaseAge);
@@ -134,12 +134,21 @@ export function GradeConfigEditor({ initialConfig, onChange, baseAge, onChangeBa
     const handleDragOver = (e: React.DragEvent, index: number) => {
         e.preventDefault();
         if (draggedItemIndex === null || draggedItemIndex === index) return;
+        
+        // 修正: 配列の境界チェックを追加
+        if (draggedItemIndex < 0 || draggedItemIndex >= items.length) return;
+        if (index < 0 || index >= items.length) return;
+
         const newItems = [...items];
         const draggedItem = newItems[draggedItemIndex];
         const targetItem = newItems[index];
+
+        if (!draggedItem || !targetItem) return;
+
         const tempOffset = draggedItem.offset;
         draggedItem.offset = targetItem.offset;
         targetItem.offset = tempOffset;
+        
         newItems.splice(draggedItemIndex, 1);
         newItems.splice(index, 0, draggedItem);
         newItems.sort((a, b) => a.offset - b.offset);
@@ -156,7 +165,6 @@ export function GradeConfigEditor({ initialConfig, onChange, baseAge, onChangeBa
     return (
         <div className="space-y-6">
             <div className="space-y-3 bg-slate-50 p-4 rounded-xl border border-slate-100">
-                {/* ヘッダー部分を折り返し可能にして見切れを防ぐ */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                     <Label className="text-xs font-bold text-slate-500">学校種別を追加</Label>
                     <Button
@@ -191,7 +199,6 @@ export function GradeConfigEditor({ initialConfig, onChange, baseAge, onChangeBa
                 </p>
             </div>
 
-            {/* 基準年齢設定: フレックスで折り返してレイアウト崩れ防止 */}
             <div className="flex flex-wrap items-center justify-between px-2 gap-2">
                 <div className="flex items-center gap-2 text-xs text-slate-600">
                     <Calendar className="h-4 w-4" />
@@ -240,7 +247,6 @@ export function GradeConfigEditor({ initialConfig, onChange, baseAge, onChangeBa
                                         placeholder="学年名"
                                     />
 
-                                    {/* 生まれ年度表示 */}
                                     <div className="text-[10px] text-slate-400 font-mono w-20 text-right px-1 shrink-0">
                                         {getBirthYearLabel(item.offset)}
                                     </div>

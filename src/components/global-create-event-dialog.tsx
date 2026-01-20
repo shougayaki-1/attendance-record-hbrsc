@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Plus, CalendarPlus, Loader2 } from "lucide-react";
 import { CreateEventForm } from "@/components/create-event-form";
 import { GlobalData } from "@/types/app";
-import { fetchTeamResources } from "@/actions/common-actions"; // 追加
+import { fetchTeamResources } from "@/actions/common-actions";
 
 type Props = {
   teams: GlobalData['teams'];
@@ -20,6 +20,7 @@ export function GlobalCreateEventDialog({ teams }: Props) {
   const formKey = open ? `open-${contextTeamId || 'default'}` : "closed";
 
   const [isPending, startTransition] = useTransition();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [resources, setResources] = useState<any>({
     groups: [], eventTemplates: [], locationTemplates: [], descTemplates: []
   });

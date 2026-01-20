@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Bell, Loader2 } from "lucide-react";
 import { CreateInfoForm } from "@/components/create-info-form";
 import { GlobalData } from "@/types/app";
-import { fetchTeamResources } from "@/actions/common-actions"; // 追加
+import { fetchTeamResources } from "@/actions/common-actions";
 
 type Props = {
     teams: GlobalData['teams'];
@@ -20,6 +20,7 @@ export function GlobalCreateInfoDialog({ teams }: Props) {
     const formKey = open ? `info-open-${contextTeamId || 'default'}` : "closed";
 
     const [isPending, startTransition] = useTransition();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const [resources, setResources] = useState<any>({
         groups: [], announcementTemplates: []
     });

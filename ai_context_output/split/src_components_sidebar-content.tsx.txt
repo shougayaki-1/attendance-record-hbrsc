@@ -6,18 +6,16 @@ import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { OptimizedAvatar } from "@/components/optimized-avatar";
 import {
     LayoutDashboard, Calendar, Bell, Settings,
-    LogOut, PlusCircle, Shield, User, ChevronDown, ChevronRight
+    LogOut, PlusCircle, Shield, ChevronDown, ChevronRight
 } from "lucide-react";
 import { signOut } from "@/actions/auth-actions";
 import { GlobalCreateEventDialog } from "./global-create-event-dialog";
 import { GlobalCreateInfoDialog } from "./global-create-info-dialog";
 import { PushNotificationManager } from "./push-notification-manager";
-import { GlobalData, UserPermissions } from "@/types/app";
-import { Team } from "@/types/app";
+import { GlobalData, UserPermissions, Team } from "@/types/app";
 
 type Props = {
     email: string;
@@ -29,6 +27,7 @@ type Props = {
 };
 
 // NavItemコンポーネント
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const NavItem = ({ href, icon: Icon, label, badgeCount, isActive, onClick }: { href: string; icon: any; label: string; badgeCount?: number; isActive: boolean; onClick?: () => void }) => {
     return (
         <Button
@@ -69,6 +68,13 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
 
     const canCreate = manageableTeams.length > 0;
 
+    // ロール表示ラベルの決定 (最強権限を表示)
+    let roleLabel = "Member";
+    if (permissions.isOwner) roleLabel = "Owner";
+    else if (permissions.isAdmin) roleLabel = "Admin";
+    else if (permissions.isManager) roleLabel = "Manager";
+    else if (permissions.isCoach) roleLabel = "Coach";
+
     return (
         <div className="flex h-full flex-col bg-white overflow-hidden">
             <div className="flex-none h-16 flex items-center px-8 border-b bg-white z-10">
@@ -104,11 +110,7 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                                 <NavItem href="/" icon={LayoutDashboard} label="ホーム" isActive={pathname === "/"} onClick={onNavClick} />
                                 <NavItem href="/events" icon={Calendar} label="カレンダー" isActive={isActive("/events")} onClick={onNavClick} />
                                 <NavItem href="/information" icon={Bell} label="お知らせ" badgeCount={unreadCount} isActive={isActive("/information")} onClick={onNavClick} />
-                                <NavItem href="/profile" icon={User} label="アカウント設定" isActive={isActive("/profile")} onClick={onNavClick} />
-
-                                {permissions.isFamily && (
-                                    <NavItem href="/family/settings" icon={Settings} label="家族設定" isActive={isActive("/family/settings")} onClick={onNavClick} />
-                                )}
+                                <NavItem href="/settings" icon={Settings} label="設定" isActive={isActive("/settings")} onClick={onNavClick} />
 
                                 <div className="pt-2 px-1">
                                     <PushNotificationManager hideIfSubscribed={true} />
@@ -143,7 +145,6 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                                                 onClick={onNavClick}
                                             >
                                                 <Link href={`/teams/${team.id}/dashboard`} title={team.name} className="flex items-center w-full">
-                                                    {/* ★修正: divラッパーを削除し、OptimizedAvatarにサイズ強制クラス(!w-8 !h-8)とflex-shrink-0を適用 */}
                                                     <OptimizedAvatar
                                                         src={team.logo_url}
                                                         fallback={team.name.slice(0, 1)}
@@ -189,10 +190,9 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
 
             <div className="flex-none p-6 border-t bg-slate-50/50 z-10">
                 <div className="flex items-center gap-3 mb-3 px-2">
-                    {/* ★修正: こちらもdivラッパーを削除し、サイズ強制クラスを適用 */}
                     <OptimizedAvatar
                         src={globalData.userAvatarUrl}
-                        fallback={email[0]?.toUpperCase()}
+                        fallback={email?.[0]?.toUpperCase() ?? "U"}
                         className="!w-8 !h-8 border border-white shadow-md flex-shrink-0"
                         size={64}
                     />
@@ -203,7 +203,7 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                         </p>
                         <div className="flex items-center gap-1 text-[10px] text-text-sub">
                             <Shield className="h-3 w-3" />
-                            {permissions.isAdmin ? "Owner" : permissions.isManager ? "Manager" : "Member"}
+                            {roleLabel}
                         </div>
                     </div>
                 </div>

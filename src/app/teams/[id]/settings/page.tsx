@@ -1,8 +1,24 @@
 import { createClient } from "@/utils/supabase/server";
+import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { SettingsClient } from "./settings-client";
 import { Role, hasRole } from "@/lib/permissions";
 import { redirect } from "next/navigation";
-import { Team } from "@/types/app"; // ★追加: 型をインポート
+import { safeParseTeam } from "@/lib/type-guards";
+import { Database } from "@/types/supabase";
+
+// Admin Client Helper
+function createAdminClient() {
+    return createSupabaseClient<Database>(
+        process.env.NEXT_PUBLIC_SUPABASE_URL!,
+        process.env.SUPABASE_SERVICE_ROLE_KEY!,
+        {
+            auth: {
+                autoRefreshToken: false,
+                persistSession: false
+            }
+        }
+    );
+}
 
 export default async function TeamSettingsPage({ params }: { params: Promise<{ id: string }> }) {
     const { id: teamId } = await params;
@@ -10,28 +26,34 @@ export default async function TeamSettingsPage({ params }: { params: Promise<{ i
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) redirect("/login");
 
+    // データ取得はAdmin権限で行い、RLSによる誤判定を防ぐ
+    const supabaseAdmin = createAdminClient();
+
     const [teamRes, et, lt, dt, at, adminsRes] = await Promise.all([
-        supabase.from("teams").select("*").eq("id", teamId).single(),
-        supabase.from("event_templates").select("*").eq("team_id", teamId).order("created_at", { ascending: false }),
-        supabase.from("location_templates").select("*").eq("team_id", teamId).order("created_at", { ascending: false }),
-        supabase.from("description_templates").select("*").eq("team_id", teamId).order("created_at", { ascending: false }),
-        supabase.from("announcement_templates").select("*").eq("team_id", teamId).order("created_at", { ascending: false }),
-        supabase.from("team_admins").select("user_id, role, profiles(name)").eq("team_id", teamId)
+        supabaseAdmin.from("teams").select("*").eq("id", teamId).single(),
+        supabaseAdmin.from("event_templates").select("*").eq("team_id", teamId).order("created_at", { ascending: false }),
+        supabaseAdmin.from("location_templates").select("*").eq("team_id", teamId).order("created_at", { ascending: false }),
+        supabaseAdmin.from("description_templates").select("*").eq("team_id", teamId).order("created_at", { ascending: false }),
+        supabaseAdmin.from("announcement_templates").select("*").eq("team_id", teamId).order("created_at", { ascending: false }),
+        supabaseAdmin.from("team_admins").select("user_id, role, profiles(name)").eq("team_id", teamId)
     ]);
 
-    // ★修正: 取得したデータを拡張型(Team)としてキャストする
-    // (まだSupabaseの型定義ファイル自体は更新されていないため、unknownを経由してキャストします)
-    const team = teamRes.data as unknown as Team;
+    const team = safeParseTeam(teamRes.data);
 
     if (!team) redirect("/");
 
+    // 権限判定ロジック
     let userRole: Role = 'general';
-    if (team.owner_id === user.id) userRole = 'owner';
-    else {
+    if (team.owner_id === user.id) {
+        userRole = 'owner';
+    } else {
         const myRole = adminsRes.data?.find(a => a.user_id === user.id);
-        if (myRole) userRole = myRole.role as Role;
+        if (myRole) {
+            userRole = myRole.role as Role;
+        }
     }
 
+    // Admin以上でなければダッシュボードへリダイレクト
     if (!hasRole(userRole, 'admin')) {
         redirect(`/teams/${teamId}/dashboard`);
     }
@@ -39,6 +61,7 @@ export default async function TeamSettingsPage({ params }: { params: Promise<{ i
     const staffCandidates = adminsRes.data
         ?.filter(a => a.user_id !== user.id)
         .map(a => {
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const profileData: any = a.profiles;
             const profile = Array.isArray(profileData) ? profileData[0] : profileData;
             return {

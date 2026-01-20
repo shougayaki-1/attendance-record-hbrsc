@@ -1,19 +1,8 @@
 "use server";
 
 import { createClient } from "@/utils/supabase/server";
-import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { revalidatePath } from "next/cache";
-import { Database } from "@/types/supabase";
 import { format } from "date-fns";
-
-// Admin Client Helper
-function createAdminClient() {
-    return createSupabaseClient<Database>(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.SUPABASE_SERVICE_ROLE_KEY!,
-        { auth: { persistSession: false } }
-    );
-}
 
 export type CsvGroupAssignmentData = {
     memberName: string;

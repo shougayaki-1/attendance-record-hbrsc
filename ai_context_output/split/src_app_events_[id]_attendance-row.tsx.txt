@@ -21,7 +21,7 @@ type Props = {
     fDay: number;
     onUpdateStatus: (memberId: string, newStatus: string) => void;
     isRead: boolean;
-    responseDeadline?: string | null; // ★追加
+    responseDeadline?: string | null;
 };
 
 export function AttendanceRow({
@@ -39,7 +39,6 @@ export function AttendanceRow({
 
     const status = attendance?.status || ATTENDANCE_STATUS.UNDECIDED;
 
-    // 期限後回答の判定
     const isLate = responseDeadline && attendance?.updated_at && new Date(attendance.updated_at) > new Date(responseDeadline);
 
     const renderBadge = () => {
@@ -74,7 +73,8 @@ export function AttendanceRow({
                 <div className="flex items-center gap-3">
                     <OptimizedAvatar
                         src={member.avatar_url}
-                        fallback={member.name[0]}
+                        /* 修正: 安全なアクセス */
+                        fallback={member.name?.[0] ?? "?"}
                         className="h-9 w-9 border border-slate-100 shrink-0"
                     />
                     <div className="flex flex-col">
@@ -91,7 +91,6 @@ export function AttendanceRow({
                 {renderBadge()}
             </TableCell>
 
-            {/* ★追加: 更新日時列 */}
             <TableCell className="text-center align-top py-4">
                 {attendance?.updated_at && (
                     <div className="flex flex-col items-center">

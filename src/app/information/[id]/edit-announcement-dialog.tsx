@@ -12,7 +12,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Edit, Loader2, CalendarClock } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
-import { FormError } from "@/components/ui/form-error"; // 追加
+import { FormError } from "@/components/ui/form-error";
 import { cn } from "@/lib/utils";
 
 type Props = {
@@ -34,7 +34,7 @@ const toLocalISOString = (date: Date) => {
 export function EditAnnouncementDialog({ announcement }: Props) {
   const [open, setOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [errors, setErrors] = useState<Record<string, string[]>>({}); // エラー状態
+  const [errors, setErrors] = useState<Record<string, string[]>>({});
 
   const initialScheduledAt = announcement.scheduled_at
     ? toLocalISOString(new Date(announcement.scheduled_at))
@@ -68,7 +68,7 @@ export function EditAnnouncementDialog({ announcement }: Props) {
         setOpen(false);
         setIsSubmitting(false);
       }
-    } catch (error) {
+    } catch (_error) { // eslint-disable-line @typescript-eslint/no-unused-vars
       toast.error("更新に失敗しました");
       setIsSubmitting(false);
     }

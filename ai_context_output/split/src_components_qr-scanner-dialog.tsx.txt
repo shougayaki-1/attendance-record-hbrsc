@@ -22,7 +22,10 @@ export function QrScannerDialog({ onScan }: Props) {
 
     const handleScan = (detectedCodes: { rawValue: string }[]) => {
         if (detectedCodes.length > 0) {
-            const rawValue = detectedCodes[0].rawValue;
+            // 修正: 配列アクセスを安全に
+            const rawValue = detectedCodes[0]?.rawValue ?? "";
+            
+            if (!rawValue) return;
 
             let code = rawValue;
 

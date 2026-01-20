@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { Database } from "@/types/supabase";
+import { unstable_cache } from "next/cache";
 
 // 型定義付きのクライアントを作成
 // 注意: Route Handler内での admin クライアント作成
@@ -8,67 +9,91 @@ const supabaseAdmin = createClient<Database>(
     process.env.SUPABASE_SERVICE_ROLE_KEY!
 );
 
+// キャッシュ付きのデータ取得関数
+const getCachedCalendarData = async (token: string) => {
+    return await unstable_cache(
+        async () => {
+            // 1. トークンからユーザーを特定
+            const { data: profile, error: profileError } = await supabaseAdmin
+                .from("profiles")
+                .select("id")
+                .eq("calendar_token", token)
+                .single();
+
+            if (profileError || !profile) {
+                return null;
+            }
+
+            // 2. ユーザーが関わっている全チームのIDと権限を取得
+            const { data: adminRoles } = await supabaseAdmin.from("team_admins").select("team_id, role").eq("user_id", profile.id);
+            const { data: owned } = await supabaseAdmin.from("teams").select("id").eq("owner_id", profile.id);
+            const { data: familyUser } = await supabaseAdmin.from("family_users").select("family_id").eq("user_id", profile.id).single();
+
+            let familyTeamIds: string[] = [];
+            if (familyUser) {
+                const { data: members } = await supabaseAdmin.from("members").select("team_id").eq("family_id", familyUser.family_id);
+                familyTeamIds = members?.map((m) => m.team_id) || [];
+            }
+
+            // 表示対象となる全チームID
+            const allTeamIds = Array.from(new Set([
+                ...(adminRoles?.map((a) => a.team_id) || []),
+                ...(owned?.map((t) => t.id) || []),
+                ...familyTeamIds
+            ]));
+
+            // 管理権限があるチームID（予約投稿を表示するため）
+            const manageableTeamIds = new Set([
+                ...(owned?.map((t) => t.id) || []),
+                ...(adminRoles?.filter((r) => ['admin', 'manager', 'owner'].includes(r.role)).map((r) => r.team_id) || [])
+            ]);
+
+            if (allTeamIds.length === 0) {
+                return { events: [], manageableTeamIds: new Set<string>() };
+            }
+
+            // 3. 全チームのイベント（過去3ヶ月〜未来1年）を取得
+            const startDate = new Date();
+            startDate.setMonth(startDate.getMonth() - 3);
+
+            const endDate = new Date();
+            endDate.setFullYear(endDate.getFullYear() + 1);
+
+            const { data: events } = await supabaseAdmin
+                .from("events")
+                .select("*, teams(name)")
+                .in("team_id", allTeamIds)
+                .gte("start_at", startDate.toISOString())
+                .lte("start_at", endDate.toISOString())
+                .order("start_at", { ascending: true });
+
+            return { events: events || [], manageableTeamIds };
+        },
+        [`calendar-data-${token}`], // Cache Key
+        {
+            revalidate: 3600, // 1時間キャッシュ
+            tags: [`calendar-${token}`]
+        }
+    )();
+};
+
 export async function GET(
     request: Request,
     { params }: { params: Promise<{ token: string }> }
 ) {
     const { token } = await params;
 
-    // 1. トークンからユーザーを特定
-    const { data: profile, error: profileError } = await supabaseAdmin
-        .from("profiles")
-        .select("id")
-        .eq("calendar_token", token)
-        .single();
+    const data = await getCachedCalendarData(token);
 
-    if (profileError || !profile) {
+    if (!data) {
         return new Response("Invalid Token", { status: 404 });
     }
 
-    // 2. ユーザーが関わっている全チームのIDと権限を取得
-    const { data: adminRoles } = await supabaseAdmin.from("team_admins").select("team_id, role").eq("user_id", profile.id);
-    const { data: owned } = await supabaseAdmin.from("teams").select("id").eq("owner_id", profile.id);
-    const { data: familyUser } = await supabaseAdmin.from("family_users").select("family_id").eq("user_id", profile.id).single();
+    const { events, manageableTeamIds } = data;
 
-    let familyTeamIds: string[] = [];
-    if (familyUser) {
-        const { data: members } = await supabaseAdmin.from("members").select("team_id").eq("family_id", familyUser.family_id);
-        familyTeamIds = members?.map((m) => m.team_id) || [];
+    if (events.length === 0) {
+        return new Response("No Events", { status: 200 });
     }
-
-    // 表示対象となる全チームID
-    const allTeamIds = Array.from(new Set([
-        ...(adminRoles?.map((a) => a.team_id) || []),
-        ...(owned?.map((t) => t.id) || []),
-        ...familyTeamIds
-    ]));
-
-    // 管理権限があるチームID（予約投稿を表示するため）
-    const manageableTeamIds = new Set([
-        ...(owned?.map((t) => t.id) || []),
-        ...(adminRoles?.filter((r) => ['admin', 'manager', 'owner'].includes(r.role)).map((r) => r.team_id) || [])
-    ]);
-
-    if (allTeamIds.length === 0) {
-        return new Response("No Teams Found", { status: 200 });
-    }
-
-    // 3. 全チームのイベント（過去3ヶ月〜未来1年）を取得
-    const startDate = new Date();
-    startDate.setMonth(startDate.getMonth() - 3);
-
-    const endDate = new Date();
-    endDate.setFullYear(endDate.getFullYear() + 1);
-
-    const { data: events } = await supabaseAdmin
-        .from("events")
-        .select("*, teams(name)")
-        .in("team_id", allTeamIds)
-        .gte("start_at", startDate.toISOString())
-        .lte("start_at", endDate.toISOString())
-        .order("start_at", { ascending: true });
-
-    if (!events) return new Response("No Events", { status: 200 });
 
     // 4. メモリ上でフィルタリング
     const now = new Date();
@@ -97,7 +122,8 @@ export async function GET(
 
     const nowICS = formatICSDate(new Date().toISOString());
 
-    let icsLines = [
+    // 変更: let から const に (prefer-const)
+    const icsLines = [
         "BEGIN:VCALENDAR",
         "VERSION:2.0",
         "PRODID:-//AttendanceRecord//JP",
@@ -139,7 +165,7 @@ export async function GET(
         headers: {
             "Content-Type": "text/calendar; charset=utf-8",
             "Content-Disposition": `attachment; filename="attendance-calendar.ics"`,
-            "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate",
+            "Cache-Control": "public, max-age=3600, s-maxage=3600",
         },
     });
 }

@@ -40,7 +40,8 @@ export default async function InformationDetailPage({
 
     if (!info) notFound();
 
-    const teamData = Array.isArray(info.teams) ? info.teams[0] : info.teams;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const teamData = Array.isArray(info.teams) ? info.teams[0] : (info.teams as any);
     if (!teamData) notFound();
 
     let userRole: Role = 'general';
@@ -65,7 +66,9 @@ export default async function InformationDetailPage({
     if (isScheduled && !canManage) notFound();
 
     // --- 集計ロジックの修正 ---
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let targetUsers: any[] = [];
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let readRecords: any[] = [];
 
     // 1. 対象となる全ユーザーIDを収集 (Setで重複排除)

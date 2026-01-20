@@ -3,10 +3,10 @@
 import { useEffect, useState } from "react";
 import { createClient } from "@/utils/supabase/client";
 import { Button } from "@/components/ui/button";
-import { Bell, Loader2, BellOff, RefreshCw, Send } from "lucide-react"; // アイコン追加
+import { Bell, Loader2, RefreshCw, Send, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
-import { sendTestNotification, resetMySubscriptions } from "@/actions/debug-actions"; // 追加
+import { sendTestNotification, resetMySubscriptions } from "@/actions/debug-actions";
 
 type Props = {
     hideIfSubscribed?: boolean;
@@ -18,6 +18,7 @@ export function PushNotificationManager({ hideIfSubscribed = false, className }:
     const [loading, setLoading] = useState(true);
     const [isSupported, setIsSupported] = useState(false);
     const [isTesting, setIsTesting] = useState(false);
+    const [testFailed, setTestFailed] = useState(false);
     const supabase = createClient();
 
     useEffect(() => {
@@ -34,9 +35,28 @@ export function PushNotificationManager({ hideIfSubscribed = false, className }:
 
     async function checkSubscription() {
         try {
-            const registration = await navigator.serviceWorker.ready;
-            const subscription = await registration.pushManager.getSubscription();
-            setIsSubscribed(!!subscription);
+            // Service Workerの準備完了を待つが、登録がない場合に無限ロードになるのを防ぐためタイムアウトを設定
+            const registration = await Promise.race([
+                navigator.serviceWorker.ready,
+                new Promise<ServiceWorkerRegistration | null>((resolve) => 
+                    setTimeout(() => resolve(null), 2000)
+                )
+            ]);
+
+            // タイムアウトまたは未完了の場合、明示的に登録状況を確認
+            let activeReg: ServiceWorkerRegistration | null = registration;
+            if (!activeReg) {
+                const regs = await navigator.serviceWorker.getRegistrations();
+                if (regs.length > 0) {
+                    // ★修正: 配列要素がundefinedでないかチェック
+                    activeReg = regs[0] ?? null;
+                }
+            }
+
+            if (activeReg) {
+                const subscription = await activeReg.pushManager.getSubscription();
+                setIsSubscribed(!!subscription);
+            }
         } catch (e) {
             console.error("Subscription check failed", e);
         } finally {
@@ -44,7 +64,6 @@ export function PushNotificationManager({ hideIfSubscribed = false, className }:
         }
     }
 
-    // 既存のsubscribe関数 (そのまま)
     async function subscribe() {
         setLoading(true);
         try {
@@ -55,7 +74,22 @@ export function PushNotificationManager({ hideIfSubscribed = false, className }:
                 return;
             }
 
-            const registration = await navigator.serviceWorker.ready;
+            // 登録を確実にするため、readyを待つ前に登録を試みる（または取得する）
+            let registration = await navigator.serviceWorker.getRegistration();
+            if (!registration) {
+                 // sw.js が存在すると仮定して登録を試みる
+                 registration = await navigator.serviceWorker.register('/sw.js');
+            }
+            
+            // 登録待ち
+            if (registration && !registration.active) {
+                 await navigator.serviceWorker.ready;
+            }
+
+            // registrationが取得できない場合は中断
+            if (!registration) {
+                throw new Error("Service Worker registration failed");
+            }
 
             // 念のため既存があればunsubscribe
             const existingSub = await registration.pushManager.getSubscription();
@@ -78,7 +112,8 @@ export function PushNotificationManager({ hideIfSubscribed = false, className }:
             });
 
             setIsSubscribed(true);
-            toast.success("登録しました！テスト送信を試してください");
+            setTestFailed(false);
+            toast.success("登録しました！");
         } catch (error) {
             console.error(error);
             toast.error("設定に失敗しました");
@@ -87,43 +122,40 @@ export function PushNotificationManager({ hideIfSubscribed = false, className }:
         }
     }
 
-    // ★追加: 修復（リセット）機能
     async function handleReset() {
         if (!confirm("通知設定をリセットして再登録しますか？")) return;
         setLoading(true);
         try {
-            // 1. サーバーのデータを消す
             await resetMySubscriptions();
-
-            // 2. ブラウザの登録を解除
             const registration = await navigator.serviceWorker.ready;
             const subscription = await registration.pushManager.getSubscription();
             if (subscription) await subscription.unsubscribe();
-
-            // 3. Service Workerの更新チェック
             await registration.update();
 
             setIsSubscribed(false);
+            setTestFailed(false);
             toast.success("リセットしました。再度「有効にする」を押してください。");
-        } catch (e) {
+        } catch (_e) { // eslint-disable-line @typescript-eslint/no-unused-vars
             toast.error("リセットに失敗しました");
         } finally {
             setLoading(false);
         }
     }
 
-    // ★追加: テスト送信機能
     async function handleTest() {
         setIsTesting(true);
         try {
             const res = await sendTestNotification();
             if (res.success) {
                 toast.success(res.message);
+                setTestFailed(false);
             } else {
                 toast.error(res.error);
+                setTestFailed(true);
             }
         } catch {
             toast.error("通信エラー");
+            setTestFailed(true);
         } finally {
             setIsTesting(false);
         }
@@ -141,9 +173,8 @@ export function PushNotificationManager({ hideIfSubscribed = false, className }:
         return <div className="p-4 text-xs text-slate-400">通知未対応の端末です</div>;
     }
 
-    // 設定画面等で「有効」の場合でも、トラブルシューティング用に操作ボタンを表示する
     if (isSubscribed) {
-        if (hideIfSubscribed) return null; // サイドバーなどでは隠す
+        if (hideIfSubscribed) return null;
 
         return (
             <div className={cn("p-4 bg-white rounded-2xl border border-slate-200 space-y-3", className)}>
@@ -153,15 +184,26 @@ export function PushNotificationManager({ hideIfSubscribed = false, className }:
                     </div>
                     <Button variant="outline" size="sm" onClick={handleTest} disabled={isTesting} className="h-8 text-xs">
                         {isTesting ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3 mr-1" />}
-                        テスト送信
+                        テスト
                     </Button>
                 </div>
-                <div className="pt-2 border-t flex justify-end">
-                    <Button variant="ghost" size="sm" onClick={handleReset} className="text-xs text-slate-400 hover:text-red-500 h-8">
-                        <RefreshCw className="h-3 w-3 mr-1" />
-                        調子が悪いときはリセット
-                    </Button>
-                </div>
+                
+                {testFailed ? (
+                    <div className="pt-2 border-t bg-red-50 p-2 rounded-lg mt-2">
+                        <p className="text-xs text-red-600 mb-2 font-bold flex items-center gap-1">
+                            <AlertTriangle className="h-3 w-3" />
+                            通知が届かない場合
+                        </p>
+                        <Button variant="destructive" size="sm" onClick={handleReset} className="w-full h-8 text-xs">
+                            <RefreshCw className="h-3 w-3 mr-1" />
+                            設定を修復する (リセット)
+                        </Button>
+                    </div>
+                ) : (
+                    <div className="pt-2 border-t flex justify-end">
+                        <p className="text-[10px] text-slate-400">通知が来ない場合はテスト送信を行ってください</p>
+                    </div>
+                )}
             </div>
         );
     }

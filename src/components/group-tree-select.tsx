@@ -19,8 +19,16 @@ export function GroupTreeSelect({ groups, selectedIds, onChange, name }: Props) 
     const buildTree = () => {
         const rootGroups = groups.filter(g => !g.parent_group_id);
         const result: { group: Group; level: number }[] = [];
+        const visited = new Set<string>(); // ★追加: 循環参照防止用
 
         const addNode = (group: Group, level: number) => {
+            // ★追加: 既に処理済みのIDならスキップ（無限ループ防止）
+            if (visited.has(group.id)) return;
+            visited.add(group.id);
+
+            // 深さ制限（万が一のための安全策、例: 10階層まで）
+            if (level > 10) return;
+
             result.push({ group, level });
             const children = groups.filter(g => g.parent_group_id === group.id);
             children.forEach(child => addNode(child, level + 1));

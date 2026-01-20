@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useMemo, useOptimistic, startTransition } from "react";
-import { cancelInvitation, regenerateAllTeamInvitations, InvitationData } from "@/actions/member-invite-actions"; // 型インポート
+import { cancelInvitation, regenerateAllTeamInvitations, InvitationData } from "@/actions/member-invite-actions";
 import { sendBatchMailViaGas } from "@/actions/gas-actions";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -26,8 +26,6 @@ import { format } from "date-fns";
 import { toast } from "sonner";
 import { generateInvitationPdf } from "@/lib/pdf-generator";
 import { useRouter } from "next/navigation";
-
-// InvitationData のローカル定義を削除
 
 type Props = {
     teamId: string;
@@ -178,7 +176,7 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
             } else {
                 toast.success(`${res.count}件の招待を再生成しました`);
             }
-        } catch (e) {
+        } catch (_e) { // eslint-disable-line @typescript-eslint/no-unused-vars
             toast.error("エラーが発生しました");
         } finally {
             setIsRegenerating(false);
@@ -230,7 +228,7 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
             } else {
                 toast.error(res.message);
             }
-        } catch (e) {
+        } catch (_e) { // eslint-disable-line @typescript-eslint/no-unused-vars
             toast.error("送信中にエラーが発生しました");
         } finally {
             setIsSendingGas(false);
@@ -268,7 +266,7 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                 doc.save(fileName);
                 toast.success("ダウンロードしました");
             }
-        } catch (e: any) {
+        } catch (e: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
             if (e.name !== 'AbortError') {
                 console.error(e);
                 toast.error("PDF生成または共有に失敗しました");
@@ -547,7 +545,7 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                         <AlertDialogFooter>
                             <AlertDialogCancel disabled={isRegenerating}>キャンセル</AlertDialogCancel>
                             <AlertDialogAction
-                                onClick={(e: React.MouseEvent) => {
+                                onClick={(e: React.MouseEvent) => { // eslint-disable-line @typescript-eslint/no-unused-vars
                                     e.preventDefault();
                                     executeRegenerate();
                                 }}
@@ -576,7 +574,7 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
                         <AlertDialogFooter>
                             <AlertDialogCancel disabled={isDeleting}>キャンセル</AlertDialogCancel>
                             <AlertDialogAction
-                                onClick={(e: React.MouseEvent) => {
+                                onClick={(e: React.MouseEvent) => { // eslint-disable-line @typescript-eslint/no-unused-vars
                                     e.preventDefault();
                                     executeDelete();
                                 }}

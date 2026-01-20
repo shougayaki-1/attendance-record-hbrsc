@@ -6,8 +6,7 @@ import { revalidatePath } from "next/cache";
 import { requireAdminRole } from "@/lib/auth-check";
 import { Database } from "@/types/supabase";
 import { syncMemberGroups } from "@/actions/member-actions";
-import { calculateGraduationYearFromDob } from "@/lib/grade-logic"; // 不要なら削除可ですがエラー回避のため残します
-import { ensureDefaultGroups } from "@/actions/member-actions";
+import { randomBytes, randomInt } from "crypto";
 
 // 型定義: 一括処理の結果
 export type BulkResult =
@@ -90,8 +89,8 @@ export async function createMemberInvite(teamId: string, memberIds: string[], ro
         return existingInvite.token;
     } else {
         const token = crypto.randomUUID();
-        const code = Math.random().toString(36).substring(2, 8).toUpperCase();
-        const pin = Math.floor(1000 + Math.random() * 9000).toString();
+        const code = randomBytes(3).toString("hex").toUpperCase();
+        const pin = randomInt(1000, 10000).toString();
 
         const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
 
@@ -154,7 +153,7 @@ export async function acceptMemberInvite(token: string) {
     return await processInvite(supabaseAdmin, user, invite);
 }
 
-async function processInvite(supabaseAdmin: any, user: any, invite: any) {
+async function processInvite(supabaseAdmin: any, user: any, invite: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
     let { data: familyUser } = await supabaseAdmin
         .from("family_users")
         .select("family_id")
@@ -200,7 +199,7 @@ async function processInvite(supabaseAdmin: any, user: any, invite: any) {
         await supabaseAdmin
             .from("team_admins")
             .upsert(
-                { team_id: invite.team_id, user_id: user.id, role: invite.role as any },
+                { team_id: invite.team_id, user_id: user.id, role: invite.role as any }, // eslint-disable-line @typescript-eslint/no-explicit-any
                 { onConflict: 'team_id, user_id' }
             );
     }
@@ -244,7 +243,7 @@ export async function getTeamInvitations(teamId: string): Promise<InvitationData
 
     const allTargetIds = Array.from(new Set(typedInvitations.flatMap(i => i.target_member_ids)));
 
-    let memberNamesMap = new Map<string, string>();
+    const memberNamesMap = new Map<string, string>(); // prefer-const 対応
     if (allTargetIds.length > 0) {
         const { data: members } = await supabase
             .from("members")
@@ -280,7 +279,7 @@ export async function regenerateAllTeamInvitations(teamId: string, expiresIn: st
     const expiresAt = expiresAtDate.toISOString();
     let count = 0;
 
-    // 1. まず既存の未承認招待をすべて削除する (これによってバラバラの招待をリセットし統合を可能にする)
+    // 1. 既存の未承認招待を削除
     const { error: deleteError } = await supabaseAdmin
         .from("member_invitations")
         .delete()
@@ -291,7 +290,7 @@ export async function regenerateAllTeamInvitations(teamId: string, expiresIn: st
         return { success: false, message: "既存招待の削除に失敗しました" };
     }
 
-    // 2. まだ連携していないメンバーを全取得する
+    // 2. 未連携メンバー取得
     const { data: unlinkedMembers } = await supabaseAdmin
         .from("members")
         .select("id, name, email, role")
@@ -304,7 +303,7 @@ export async function regenerateAllTeamInvitations(teamId: string, expiresIn: st
         return { success: true, count: 0 };
     }
 
-    // 3. メールアドレスでグルーピングを行う
+    // 3. メールアドレスでグルーピング
     const invitesByEmail = new Map<string, { memberIds: string[], roles: (string | null)[] }>();
     const invitesWithoutEmail: { memberId: string, role: string | null }[] = [];
 
@@ -324,9 +323,8 @@ export async function regenerateAllTeamInvitations(teamId: string, expiresIn: st
 
     const newInvitationsToInsert = [];
 
-    // A. メールアドレスごとの招待（まとめて作成）
+    // A. メールアドレスごとの招待
     for (const [email, { memberIds, roles }] of invitesByEmail.entries()) {
-        // 権限決定ロジック (最強の権限を採用)
         const roleLevels: Record<string, number> = { 'admin': 3, 'manager': 2, 'coach': 1, 'general': 0 };
         const highestRole = roles.reduce((maxRole, currentRole) => {
             const maxLevel = roleLevels[maxRole || 'general'] || 0;
@@ -337,17 +335,17 @@ export async function regenerateAllTeamInvitations(teamId: string, expiresIn: st
         newInvitationsToInsert.push({
             token: crypto.randomUUID(),
             team_id: teamId,
-            target_member_ids: memberIds, // 複数のIDが入る
+            target_member_ids: memberIds,
             role: highestRole,
             created_by: user.id,
             expires_at: expiresAt,
             email: email,
-            code: Math.random().toString(36).substring(2, 8).toUpperCase(),
-            pin: Math.floor(1000 + Math.random() * 9000).toString(),
+            code: randomBytes(3).toString("hex").toUpperCase(),
+            pin: randomInt(1000, 10000).toString(),
         });
     }
 
-    // B. メールアドレスなしの招待（個別作成）
+    // B. メールなしの招待
     for (const { memberId, role } of invitesWithoutEmail) {
         newInvitationsToInsert.push({
             token: crypto.randomUUID(),
@@ -357,8 +355,8 @@ export async function regenerateAllTeamInvitations(teamId: string, expiresIn: st
             created_by: user.id,
             expires_at: expiresAt,
             email: null,
-            code: Math.random().toString(36).substring(2, 8).toUpperCase(),
-            pin: Math.floor(1000 + Math.random() * 9000).toString(),
+            code: randomBytes(3).toString("hex").toUpperCase(),
+            pin: randomInt(1000, 10000).toString(),
         });
     }
 
@@ -389,8 +387,10 @@ export async function cancelInvitation(inviteId: string, teamId: string) {
 
 export async function bulkManageMembers(
     teamId: string,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     rows: any[],
     origin: string,
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     expiresIn: string = "30"
 ): Promise<BulkResult> {
     const supabase = await createClient();
@@ -399,7 +399,8 @@ export async function bulkManageMembers(
 
     if (!(await requireAdminRole(supabase, teamId, user.id))) return { success: false, message: "権限がありません" };
 
-    // 実装は省略しますが、コンパイルエラーを避けるためにダミーを返します
+    // ※フェーズ2で実装するため、ここではダミーを返す
+    // 一括処理はトランザクションやチャンク処理が必要なため
     return {
         success: true,
         results: {

@@ -10,7 +10,9 @@ export function IosPwaLinkHandler() {
         // ブラウザ環境かつiOSかつPWAモード(standalone)かどうか判定
         if (typeof window === "undefined") return;
 
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) && !(window as any).MSStream;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const isStandalone = window.matchMedia('(display-mode: standalone)').matches || (window.navigator as any).standalone;
 
         // iOSのPWAモードでなければ何もしない

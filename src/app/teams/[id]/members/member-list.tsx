@@ -27,7 +27,6 @@ type Props = {
     fMonth: number;
     fDay: number;
     onEditMember: (member: UnifiedMember) => void;
-    // ★追加: クイック復元用のハンドラ
     onQuickRestore?: (member: UnifiedMember) => void;
 };
 
@@ -55,26 +54,47 @@ export function MemberList({
         toast.success("招待リンクをコピーしました");
     };
 
+    // Virtuoso用のコンポーネント定義（displayNameエラー回避のため外に出す）
+    const VirtuosoTable = (props: React.TableHTMLAttributes<HTMLTableElement>) => (
+        <table {...props} className="w-full caption-bottom text-sm" style={{ minWidth: "1000px", borderCollapse: "collapse" }} />
+    );
+    VirtuosoTable.displayName = 'VirtuosoTable';
+
+    const VirtuosoTableRow = (props: React.HTMLAttributes<HTMLTableRowElement>) => (
+        <tr {...props} className="group hover:bg-slate-50/50 border-b transition-colors" />
+    );
+    VirtuosoTableRow.displayName = 'VirtuosoTableRow';
+
+    const VirtuosoTableHead = React.forwardRef<HTMLTableSectionElement, React.HTMLAttributes<HTMLTableSectionElement>>((props, ref) => (
+        <thead {...props} ref={ref} className="bg-slate-50 [&_tr]:border-b sticky top-0 z-10" />
+    ));
+    VirtuosoTableHead.displayName = 'VirtuosoTableHead';
+
+    const VirtuosoTableBody = React.forwardRef<HTMLTableSectionElement, React.HTMLAttributes<HTMLTableSectionElement>>((props, ref) => (
+        <tbody {...props} ref={ref} className="[&_tr:last-child]:border-0" />
+    ));
+    VirtuosoTableBody.displayName = 'VirtuosoTableBody';
+
     return (
         <div className="bg-white h-full w-full">
             <TableVirtuoso
-                style={{ height: '100%', minHeight: '500px' }}
+                style={{ height: '100%' }}
                 data={members}
                 components={{
-                    Table: (props) => <table {...props} className="w-full caption-bottom text-sm" style={{ minWidth: "800px" }} />,
-                    TableHead: React.forwardRef((props, ref) => <thead {...props} ref={ref} className="bg-slate-50 [&_tr]:border-b" />),
-                    TableRow: (props) => <tr {...props} className="group hover:bg-slate-50/50 border-b transition-colors" />,
-                    TableBody: React.forwardRef((props, ref) => <tbody {...props} ref={ref} className="[&_tr:last-child]:border-0" />),
+                    Table: VirtuosoTable,
+                    TableHead: VirtuosoTableHead,
+                    TableRow: VirtuosoTableRow,
+                    TableBody: VirtuosoTableBody,
                 }}
                 fixedHeaderContent={() => (
                     <TableRow>
-                        <TableHead className="pl-6 w-[200px] bg-slate-50">名前</TableHead>
+                        <TableHead className="pl-6 w-[250px] bg-slate-50">名前</TableHead>
                         <TableHead className="w-[100px] bg-slate-50">権限</TableHead>
                         <TableHead className="w-[120px] bg-slate-50">生年月日</TableHead>
                         <TableHead className="w-[80px] bg-slate-50">学年</TableHead>
                         <TableHead className="w-[200px] bg-slate-50">グループ</TableHead>
-                        <TableHead className="w-[160px] bg-slate-50">連携状態</TableHead>
-                        <TableHead className="w-[120px] bg-slate-50"></TableHead>
+                        <TableHead className="w-[150px] bg-slate-50">連携状態</TableHead>
+                        <TableHead className="w-[120px] bg-slate-50 text-right pr-6">操作</TableHead>
                     </TableRow>
                 )}
                 itemContent={(index, m) => (
@@ -82,10 +102,11 @@ export function MemberList({
                         <TableCell className="pl-6 py-3">
                             <div className="flex items-center gap-3">
                                 <MemberDetailModal teamId={m.team_id} targetId={m.id} type="member">
-                                    <div className="cursor-pointer hover:opacity-80 transition-opacity">
+                                    <div className="cursor-pointer hover:opacity-80 transition-opacity flex-shrink-0">
+                                        {/* ★修正: m.name?.[0] の安全なアクセス */}
                                         <OptimizedAvatar
                                             src={m.avatar_url}
-                                            fallback={m.name[0]}
+                                            fallback={m.name?.[0] ?? "?"}
                                             className="h-9 w-9 border border-slate-100"
                                         />
                                     </div>
@@ -101,7 +122,7 @@ export function MemberList({
                         <TableCell>
                             {m.role && m.role !== 'general' ? (
                                 <Badge variant="outline" className={cn(
-                                    "font-normal border text-xs gap-1 pl-1 pr-2",
+                                    "font-normal border text-xs gap-1 pl-1 pr-2 whitespace-nowrap",
                                     m.role === 'owner' ? "bg-amber-50 text-amber-700 border-amber-200" : "bg-blue-50 text-blue-700 border-blue-200"
                                 )}>
                                     {m.role === 'owner' ? <Crown size={12} /> : <Shield size={12} />}
@@ -112,13 +133,13 @@ export function MemberList({
                             )}
                         </TableCell>
 
-                        <TableCell className="text-xs text-slate-600 font-mono">
+                        <TableCell className="text-xs text-slate-600 font-mono whitespace-nowrap">
                             {m.birthday || "-"}
                         </TableCell>
 
                         <TableCell>
                             {teamCategory === TEAM_CATEGORY.SCHOOL ? (
-                                <span className="text-xs font-bold text-slate-600">
+                                <span className="text-xs font-bold text-slate-600 whitespace-nowrap">
                                     {m.role && m.role !== 'general'
                                         ? "スタッフ"
                                         : getGradeLabel(m.graduation_year, gradeConfig, fMonth, fDay)
@@ -131,7 +152,7 @@ export function MemberList({
                             <div className="flex flex-wrap gap-1">
                                 {m.group_ids && m.group_ids.length > 0 ? (
                                     m.group_ids.map(gid => (
-                                        <span key={gid} className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-600 border border-slate-200">
+                                        <span key={gid} className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-600 border border-slate-200 whitespace-nowrap">
                                             {groupMap.get(gid)}
                                         </span>
                                     ))
@@ -143,12 +164,12 @@ export function MemberList({
 
                         <TableCell>
                             {m.family_id || m.is_owner ? (
-                                <div className="flex items-center gap-1 text-green-600 text-xs font-bold">
+                                <div className="flex items-center gap-1 text-green-600 text-xs font-bold whitespace-nowrap">
                                     <CheckCircle2 size={14} />
                                     <span>連携済</span>
                                 </div>
                             ) : (
-                                <div className="flex items-center gap-1">
+                                <div className="flex items-center gap-1 whitespace-nowrap">
                                     {m.claim_code && (
                                         <div className="flex items-center bg-slate-50 border border-slate-200 rounded px-2 py-1 gap-2" title="連携コード">
                                             <span className="font-mono text-xs text-slate-600">{m.claim_code}</span>
@@ -172,9 +193,8 @@ export function MemberList({
                             )}
                         </TableCell>
 
-                        <TableCell>
+                        <TableCell className="pr-6">
                             <div className="flex items-center gap-1 justify-end">
-                                {/* ★追加: アーカイブ済みの場合のクイック復元ボタン */}
                                 {m.status === MEMBER_STATUS.ARCHIVED && onQuickRestore && (
                                     <Button
                                         variant="outline"

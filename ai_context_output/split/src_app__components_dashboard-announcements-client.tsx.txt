@@ -23,12 +23,16 @@ export function DashboardAnnouncementsClient({ announcements: initialAnnouncemen
             setOptimisticAnnouncements((prev) => prev.filter(item => item.id !== e.detail));
         };
 
-        window.addEventListener('OPTIMISTIC_INFO_ADD' as any, handleAdd);
-        window.addEventListener('OPTIMISTIC_INFO_REMOVE' as any, handleRemove);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        window.addEventListener('OPTIMISTIC_INFO_ADD' as any, handleAdd as any);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        window.addEventListener('OPTIMISTIC_INFO_REMOVE' as any, handleRemove as any);
 
         return () => {
-            window.removeEventListener('OPTIMISTIC_INFO_ADD' as any, handleAdd);
-            window.removeEventListener('OPTIMISTIC_INFO_REMOVE' as any, handleRemove);
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            window.removeEventListener('OPTIMISTIC_INFO_ADD' as any, handleAdd as any);
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            window.removeEventListener('OPTIMISTIC_INFO_REMOVE' as any, handleRemove as any);
         };
     }, []);
 

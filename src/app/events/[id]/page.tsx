@@ -9,9 +9,9 @@ import { AttendanceList } from "./attendance-list";
 import { EditEventDialog } from "./edit-event-dialog";
 import { AddToCalendarButton } from "@/components/add-to-calendar";
 import { LinkifiedText } from "@/components/linkified-text";
-import { AttendanceToggle } from "@/app/family/attendance-toggle";
+import { AttendanceToggle } from "@/components/attendance-toggle";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
-import { Role, hasRole } from "@/lib/permissions";
+import { Role } from "@/lib/permissions";
 import { safeParseGradeConfig } from "@/lib/type-guards";
 import { MarkEventRead } from "@/components/mark-event-read";
 import { AttachmentList } from "@/components/attachment-list";
@@ -33,9 +33,11 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
 
     if (!eventRaw) notFound();
 
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const teamData = (Array.isArray(eventRaw.teams) ? eventRaw.teams[0] : eventRaw.teams) as unknown as Team;
     if (!teamData) notFound();
 
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const attachments = eventRaw.attachments ? (eventRaw.attachments as any[]) : [];
     const fMonth = teamData.fiscal_year_start_month || 4;
     const fDay = teamData.fiscal_year_start_day || 1;
@@ -59,7 +61,6 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
     const canAnswer = !isDeadlineExpired || eventRaw.allow_late_answer || false;
     const deadlineMessage = teamData.deadline_message || "回答期限を過ぎました。変更がある場合はコーチへ直接ご連絡ください。";
 
-    // 時間非表示判定
     const hideTime = shouldHideTime(eventRaw.start_at, eventRaw.end_at);
 
     const [lt, dt, rawMembers, attendances, familyUser, eventReads] = await Promise.all([
@@ -82,29 +83,14 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
     ]);
 
     const readMemberIds = new Set(eventReads.data?.map(r => r.member_id) || []);
-
-    const { data: staffUsers } = await supabase
-        .from("team_admins")
-        .select("user_id")
-        .eq("team_id", eventRaw.team_id)
-        .in("role", ["owner", "admin", "manager", "coach"]);
-
-    const staffUserIds = staffUsers?.map(s => s.user_id) || [];
-    if (teamData.owner_id) staffUserIds.push(teamData.owner_id);
-
-    let staffFamilyIds: string[] = [];
-    if (staffUserIds.length > 0) {
-        const { data: staffFamilies } = await supabase
-            .from("family_users")
-            .select("family_id")
-            .in("user_id", staffUserIds);
-        staffFamilyIds = staffFamilies?.map(f => f.family_id) || [];
-    }
-
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const attendedMemberIds = new Set(attendances.data?.map(a => a.member_id));
 
+    // リスト表示用のメンバー整形
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const members: any[] = (rawMembers.data || []).map((m: any) => {
         const t = Array.isArray(m.teams) ? m.teams[0] : m.teams;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const groups = m.group_members?.map((gm: any) => {
             const g = Array.isArray(gm.groups) ? gm.groups[0] : gm.groups;
             return g ? { id: g.id, name: g.name } : null;
@@ -125,25 +111,62 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
         const isActiveOrAttended = m.status === 'active' || attendedMemberIds.has(m.id);
         if (!isActiveOrAttended) return false;
 
+        // スタッフは常に表示
+        if (m.role && m.role !== 'general') return true;
+
+        // ターゲット指定がある場合のフィルタリング（一般メンバーのみ適用）
         if (eventRaw.target_grad_years && eventRaw.target_grad_years.length > 0) {
-            if (m.family_id && staffFamilyIds.includes(m.family_id)) return true;
             if (!m.graduation_year) return false;
             if (!eventRaw.target_grad_years.includes(m.graduation_year)) return false;
         }
+        if (eventRaw.target_group_ids && eventRaw.target_group_ids.length > 0) {
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const memberGroupIds = m.groups.map((g: any) => g.id);
+            if (!memberGroupIds.some((gid: string) => eventRaw.target_group_ids!.includes(gid))) return false;
+        }
+        
         return true;
     });
 
+    // 自分の子供（回答対象）の抽出
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let myChildren: any[] = [];
     if (familyUser.data) {
-        const { data: children } = await supabase.from("members").select("id, name, avatar_url, graduation_year, family_id").eq("family_id", familyUser.data.family_id).eq("team_id", eventRaw.team_id);
+        const { data: children } = await supabase.from("members")
+            .select("id, name, avatar_url, graduation_year, family_id, role, group_members(group_id)")
+            .eq("family_id", familyUser.data.family_id)
+            .eq("team_id", eventRaw.team_id)
+            .eq("status", "active"); // ★追加: アーカイブメンバーを除外
 
-        myChildren = (children || []).filter(child => {
-            if (eventRaw.target_grad_years && eventRaw.target_grad_years.length > 0) {
-                if (child.family_id && staffFamilyIds.includes(child.family_id)) return true;
-                if (!child.graduation_year) return false;
-                if (!eventRaw.target_grad_years.includes(child.graduation_year)) return false;
+        myChildren = (children || []).map(child => {
+            let isTarget = false;
+
+            // スタッフ権限を持つメンバー（自分自身など）は無条件で回答可能
+            if (child.role && child.role !== 'general') {
+                isTarget = true;
+            } else {
+                // 一般メンバーはターゲット設定に従う
+                const hasGradConfig = eventRaw.target_grad_years && eventRaw.target_grad_years.length > 0;
+                const hasGroupConfig = eventRaw.target_group_ids && eventRaw.target_group_ids.length > 0;
+
+                if (!hasGradConfig && !hasGroupConfig) {
+                    isTarget = true;
+                } else {
+                    // 学年チェック
+                    if (hasGradConfig && child.graduation_year) {
+                        if (eventRaw.target_grad_years?.includes(child.graduation_year)) isTarget = true;
+                    }
+                    // グループチェック (学年でNGでもグループでOKなら対象)
+                    if (!isTarget && hasGroupConfig && child.group_members) {
+                        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                        const childGroupIds = child.group_members.map((gm: any) => gm.group_id) || [];
+                        if (childGroupIds.some((gid: string) => eventRaw.target_group_ids?.includes(gid))) isTarget = true;
+                    }
+                }
             }
-            return true;
+            
+            // isTargetプロパティを追加して返す
+            return { ...child, isTarget };
         });
     }
 
@@ -168,7 +191,7 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
                             <AddToCalendarButton event={eventRaw} />
                             {canManageEvent && (
                                 <EditEventDialog
-                                    event={eventRaw as any}
+                                    event={eventRaw as any} // eslint-disable-line @typescript-eslint/no-explicit-any
                                     teamConfig={teamData.event_type_config}
                                     locationTemplates={lt.data || []}
                                     descriptionTemplates={dt.data || []}
@@ -237,17 +260,31 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
                     </CardHeader>
                     <CardContent className="space-y-4 p-6">
                         {myChildren.map(child => {
-                            const att = attendances.data?.find(a => a.member_id === child.id);
+                            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                            const att = attendances.data?.find((a: any) => a.member_id === child.id);
                             return (
-                                <div key={child.id} className="space-y-2">
-                                    <div className="flex items-center gap-2 px-1 font-bold text-slate-600 text-sm"><Avatar className="w-5 h-5"><AvatarImage src={child.avatar_url || ""} /><AvatarFallback>{child.name[0]}</AvatarFallback></Avatar>{child.name}</div>
+                                <div key={child.id} className={cn("space-y-2", !child.isTarget && "opacity-60 grayscale")}>
+                                    <div className="flex items-center gap-2 px-1 font-bold text-slate-600 text-sm">
+                                        <Avatar className="w-5 h-5"><AvatarImage src={child.avatar_url || ""} /><AvatarFallback>{child.name[0]}</AvatarFallback></Avatar>
+                                        {child.name}
+                                        {child.role && child.role !== 'general' && <Badge variant="secondary" className="text-[9px] h-4">Staff</Badge>}
+                                        {!child.isTarget && (
+                                            <Badge variant="outline" className="text-[10px] h-4 bg-slate-100 text-slate-500 border-slate-200 ml-auto">
+                                                対象外
+                                            </Badge>
+                                        )}
+                                    </div>
                                     <AttendanceToggle
                                         eventId={id}
                                         memberId={child.id}
                                         initialStatus={att?.status || "undecided"}
                                         initialNote={att?.note || ""}
-                                        disabled={!canAnswer}
-                                        disabledMessage={!canAnswer ? deadlineMessage : undefined}
+                                        disabled={!canAnswer || !child.isTarget}
+                                        disabledMessage={
+                                            !child.isTarget 
+                                                ? "このイベントの対象ではありません" 
+                                                : (!canAnswer ? deadlineMessage : undefined)
+                                        }
                                     />
                                 </div>
                             );
@@ -267,8 +304,8 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
                 teamCategory={teamData.category}
                 readMemberIds={readMemberIds}
                 responseDeadline={eventRaw.response_deadline}
-                eventTitle={eventRaw.title} // ★追加
-                eventDate={eventRaw.start_at} // ★追加
+                eventTitle={eventRaw.title}
+                eventDate={eventRaw.start_at}
             />
         </div>
     );

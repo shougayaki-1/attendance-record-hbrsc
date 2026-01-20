@@ -15,7 +15,7 @@ import { toast } from "sonner";
 import { FormError } from "@/components/ui/form-error";
 import { cn } from "@/lib/utils";
 import { GlobalData, AnnouncementWithTeam } from "@/types/app";
-import { DEFAULT_GRADE_CONFIG, GradeConfig } from "@/lib/grade-logic";
+import { DEFAULT_GRADE_CONFIG } from "@/lib/grade-logic";
 import { TEAM_CATEGORY } from "@/lib/constants";
 import { GroupTreeSelect } from "@/components/group-tree-select";
 import { useRouter } from "next/navigation";
@@ -26,6 +26,7 @@ type Props = {
     teams: GlobalData['teams'];
     groups?: GlobalData['groups'];
     defaultTeamId?: string;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     announcementTemplates?: any[];
     onSuccess?: () => void;
 };
@@ -76,11 +77,13 @@ export function CreateInfoForm({ teams, groups = [], defaultTeamId, announcement
             announcement_reads: [] // 既読なし
         };
 
-        window.dispatchEvent(new CustomEvent('OPTIMISTIC_INFO_ADD', { detail: optimisticInfo }));
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        window.dispatchEvent(new CustomEvent('OPTIMISTIC_INFO_ADD', { detail: optimisticInfo } as any));
     };
 
     const dispatchRollback = (tempId: string) => {
-        window.dispatchEvent(new CustomEvent('OPTIMISTIC_INFO_REMOVE', { detail: tempId }));
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        window.dispatchEvent(new CustomEvent('OPTIMISTIC_INFO_REMOVE', { detail: tempId } as any));
     };
 
     const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {

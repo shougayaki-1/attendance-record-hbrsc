@@ -8,21 +8,21 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { UserPlus, RefreshCw, FolderOpen, Filter } from "lucide-react";
+import { UserPlus, RefreshCw, FolderOpen, Filter, Menu } from "lucide-react";
 import { CsvManager } from "@/components/csv-manager";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { getGradeLabel, GradeConfig } from "@/lib/grade-logic";
 import { Database } from "@/types/supabase";
 import { toast } from "sonner";
-import { syncAllTeamMembersGroups } from "./actions";
+import { syncAllTeamMembersGroups, unarchiveMember } from "./actions";
 
 import { GroupList } from "./group-list";
 import { MemberList } from "./member-list";
-import { MemberDialog } from "@/components/member-dialog"; // ★変更: 共通コンポーネントからインポート
+import { MemberDialog } from "@/components/member-dialog";
 import { GroupDialog } from "./group-dialog";
 import { InvitationManagerDialog } from "./invitation-manager-dialog";
-import { InvitationData } from "@/actions/member-invite-actions"; // ★修正: actionsからインポート
+import { InvitationData } from "@/actions/member-invite-actions";
 import { MemberOptimisticAction, GroupOptimisticAction } from "./types";
 
 type Group = Database['public']['Tables']['groups']['Row'];
@@ -52,7 +52,12 @@ export function MembersGroupsClient({
     baseGraduationAge = 12,
     invitations
 }: Props) {
-    const [currentTab, setCurrentTab] = useState<"player" | "staff" | "all">("player");
+    const hasPlayers = initialMembers.some(m => 
+        m.status === MEMBER_STATUS.ACTIVE && (m.role === 'general' || !m.role)
+    );
+    
+    const [currentTab, setCurrentTab] = useState<"player" | "staff" | "all">(hasPlayers ? "player" : "all");
+
     const [showArchived, setShowArchived] = useState(false);
     const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
     const [searchQuery, setSearchQuery] = useState("");
@@ -63,9 +68,11 @@ export function MembersGroupsClient({
     const [editMember, setEditMember] = useState<UnifiedMember | null>(null);
     const [isGroupDialogOpen, setIsGroupDialogOpen] = useState(false);
     const [editingGroup, setEditingGroup] = useState<Group | null>(null);
+    
+    // シート（モバイル用グループメニュー）の開閉状態
     const [isGroupSheetOpen, setIsGroupSheetOpen] = useState(false);
 
-    // --- Optimistic UI for Members ---
+    // --- Optimistic UI ---
     const [optimisticMembers, setOptimisticMembers] = useOptimistic(
         initialMembers,
         (state, action: MemberOptimisticAction) => {
@@ -90,7 +97,6 @@ export function MembersGroupsClient({
         });
     };
 
-    // --- Optimistic UI for Groups ---
     const [optimisticGroups, setOptimisticGroups] = useOptimistic(
         initialGroups,
         (state, action: GroupOptimisticAction) => {
@@ -112,7 +118,7 @@ export function MembersGroupsClient({
             setOptimisticGroups(action);
         });
     };
-    // ---------------------------------
+    // --------------------
 
     const groupCounts = useMemo(() => {
         const counts: Record<string, number> = {};
@@ -175,6 +181,17 @@ export function MembersGroupsClient({
         setIsGroupDialogOpen(true);
     };
 
+    const handleQuickRestore = async (member: UnifiedMember) => {
+        if (!confirm(`${member.name} を復元しますか？`)) return;
+        const restoredMember = { ...member, status: MEMBER_STATUS.ACTIVE };
+        handleOptimisticMemberUpdate({ type: "update", member: restoredMember });
+        toast.success("復元しました");
+        const res = await unarchiveMember(member.id, teamId);
+        if (res?.error) {
+            toast.error(res.error);
+        }
+    };
+
     const handleSyncGroups = async () => {
         if (!confirm("全メンバーのグループ所属を再計算しますか？")) return;
         setIsSyncing(true);
@@ -182,7 +199,7 @@ export function MembersGroupsClient({
             const res = await syncAllTeamMembersGroups(teamId);
             if (res.error) toast.error(res.error);
             else toast.success(`同期完了: ${res.count}名`);
-        } catch (e) {
+        } catch (e) { // eslint-disable-line @typescript-eslint/no-unused-vars
             toast.error("同期に失敗しました");
         } finally {
             setIsSyncing(false);
@@ -198,7 +215,10 @@ export function MembersGroupsClient({
         selectedGroupId: selectedGroupId,
         onSelectGroup: (id: string | null) => {
             setSelectedGroupId(id);
-            setIsGroupSheetOpen(false);
+            // モバイルで選択したらシートを閉じる
+            if (window.innerWidth < 1280) {
+                setIsGroupSheetOpen(false);
+            }
         },
         teamId: teamId,
         totalActiveMembers: activeMembersCount,
@@ -208,7 +228,10 @@ export function MembersGroupsClient({
             setShowArchived(!showArchived);
             setSelectedGroupId(null);
             setFilterGrade("all");
-            setIsGroupSheetOpen(false);
+            // アーカイブ切り替え時も閉じる
+            if (window.innerWidth < 1280) {
+                setIsGroupSheetOpen(false);
+            }
         },
         onOpenCreateDialog: handleCreateGroup,
         onEditGroup: (group: Group) => {
@@ -219,113 +242,129 @@ export function MembersGroupsClient({
     };
 
     return (
-        <div className="h-[calc(100dvh-180px)] md:h-[calc(100vh-280px)] min-h-[500px] flex flex-col lg:flex-row gap-4 md:gap-6 text-left w-full overflow-hidden">
+        // 高さを画面内に収め、内部スクロールを有効にする
+        // 修正: xl:flex-row (1280px以上で横並び)
+        <div className="flex flex-col xl:flex-row gap-4 md:gap-6 text-left w-full h-[calc(100vh-140px)] overflow-hidden pb-2">
 
-            <div className="hidden lg:flex w-72 flex-shrink-0 flex-col gap-2 h-full">
+            {/* PC用: 左サイドバーとして常時表示 */}
+            {/* 修正: xl:flex (1280px以上で表示) */}
+            <div className="hidden xl:flex w-72 flex-shrink-0 flex-col gap-2 h-full">
                 <GroupList {...groupListProps} />
             </div>
 
+            {/* モバイル用: 左から出てくるドロワー (Sheet) */}
             <Sheet open={isGroupSheetOpen} onOpenChange={setIsGroupSheetOpen}>
-                <SheetContent side="left" className="p-0 w-[85vw] sm:w-[400px]">
-                    <SheetHeader className="sr-only"><SheetTitle>グループ選択</SheetTitle></SheetHeader>
-                    <GroupList {...groupListProps} className="h-full rounded-none border-0" />
+                <SheetContent side="left" className="p-0 w-[85vw] sm:w-[350px]">
+                    <SheetHeader className="sr-only"><SheetTitle>グループ管理</SheetTitle></SheetHeader>
+                    {/* Sheet内で高さを確保し、GroupListを表示 */}
+                    <div className="h-full pt-10">
+                        <GroupList {...groupListProps} className="h-full rounded-none border-0 shadow-none" />
+                    </div>
                 </SheetContent>
             </Sheet>
 
+            {/* メインエリア */}
             <Card className="flex-1 flex flex-col border-0 shadow-soft rounded-3xl overflow-hidden bg-white h-full max-w-full">
-                <div className="p-4 border-b bg-white space-y-4 flex-shrink-0 z-10 w-full">
-                    <div className="flex flex-col gap-3 w-full">
+                {/* ツールバー */}
+                <div className="p-4 border-b bg-white space-y-3 flex-shrink-0 z-10 w-full">
+                    
+                    {/* タブと同期ボタン */}
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <Tabs value={currentTab} onValueChange={(v) => setCurrentTab(v as any)} className="w-full sm:w-auto"> {/* eslint-disable-line @typescript-eslint/no-explicit-any */}
+                            <TabsList className="grid grid-cols-3 w-full sm:w-[300px]">
+                                <TabsTrigger value="player">選手</TabsTrigger>
+                                <TabsTrigger value="staff">スタッフ</TabsTrigger>
+                                <TabsTrigger value="all">全員</TabsTrigger>
+                            </TabsList>
+                        </Tabs>
 
-                        <div className="flex flex-wrap items-center justify-between gap-3">
-                            <Tabs value={currentTab} onValueChange={(v) => setCurrentTab(v as any)} className="w-full sm:w-auto">
-                                <TabsList className="grid grid-cols-3 w-full sm:w-[300px]">
-                                    <TabsTrigger value="player">選手</TabsTrigger>
-                                    <TabsTrigger value="staff">スタッフ</TabsTrigger>
-                                    <TabsTrigger value="all">全員</TabsTrigger>
-                                </TabsList>
-                            </Tabs>
-
-                            <div className="flex items-center gap-2 ml-auto sm:ml-0">
-                                <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={handleSyncGroups}
-                                    disabled={isSyncing}
-                                    className="text-slate-400 hover:text-primary h-8 w-8 p-0 rounded-full"
-                                    title="グループ所属を自動修復"
-                                >
-                                    <RefreshCw className={isSyncing ? "animate-spin h-4 w-4" : "h-4 w-4"} />
-                                </Button>
-
-                                {showArchived && (
-                                    <Badge variant="outline" className="h-8 px-3 bg-amber-50 text-amber-600 border-amber-200 whitespace-nowrap">
-                                        アーカイブ表示中
-                                    </Badge>
-                                )}
-                            </div>
-                        </div>
-
-                        {/* モバイル用: グループ選択ボタン & 検索バー */}
-                        <div className="flex flex-wrap sm:flex-nowrap gap-2 w-full">
-
+                        <div className="flex items-center gap-2 ml-auto sm:ml-0">
                             <Button
-                                variant="outline"
-                                onClick={() => setIsGroupSheetOpen(true)}
-                                className="lg:hidden w-full sm:w-auto justify-between border-slate-200 text-slate-700 bg-slate-50/50"
+                                variant="ghost"
+                                size="sm"
+                                onClick={handleSyncGroups}
+                                disabled={isSyncing}
+                                className="text-slate-400 hover:text-primary h-8 w-8 p-0 rounded-full"
+                                title="グループ所属を自動修復"
                             >
-                                <span className="flex items-center gap-2">
-                                    <FolderOpen size={16} className="text-primary" />
-                                    <span className="font-bold truncate max-w-[150px]">{selectedGroupName}</span>
-                                </span>
-                                <Filter size={14} className="text-slate-400" />
+                                <RefreshCw className={isSyncing ? "animate-spin h-4 w-4" : "h-4 w-4"} />
                             </Button>
 
-                            <div className="flex flex-wrap gap-2 flex-1 w-full min-w-0">
+                            {showArchived && (
+                                <Badge variant="outline" className="h-8 px-3 bg-amber-50 text-amber-600 border-amber-200 whitespace-nowrap">
+                                    アーカイブ表示中
+                                </Badge>
+                            )}
+                        </div>
+                    </div>
+
+                    {/* モバイル用グループボタン & 検索 & 学年フィルタ */}
+                    <div className="flex flex-col sm:flex-row gap-2 w-full">
+                        {/* 修正: xl:hidden (1280px未満で表示) */}
+                        <Button
+                            variant="outline"
+                            onClick={() => setIsGroupSheetOpen(true)}
+                            className="xl:hidden w-full sm:w-auto justify-between border-slate-200 text-slate-700 bg-slate-50/50 h-10"
+                        >
+                            <span className="flex items-center gap-2">
+                                <FolderOpen size={16} className="text-primary" />
+                                <span className="font-bold truncate max-w-[120px]">
+                                    {selectedGroupName}
+                                </span>
+                            </span>
+                            <Menu size={16} className="text-slate-400" />
+                        </Button>
+
+                        <div className="flex gap-2 flex-1 w-full min-w-0">
+                            <div className="relative flex-1">
                                 <Input
                                     placeholder="名前で検索..."
-                                    className="rounded-xl h-10 flex-1 min-w-[120px]"
+                                    className="rounded-xl h-10 w-full pl-9"
                                     value={searchQuery}
                                     onChange={(e) => setSearchQuery(e.target.value)}
                                 />
-
-                                {!showArchived && teamCategory === TEAM_CATEGORY.SCHOOL && currentTab !== "staff" && (
-                                    <Select value={filterGrade} onValueChange={setFilterGrade}>
-                                        <SelectTrigger className="w-[100px] rounded-xl h-10 border-slate-200 shrink-0">
-                                            <SelectValue placeholder="学年" />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            <SelectItem value="all">全学年</SelectItem>
-                                            {gradeConfig.map(g => (
-                                                <SelectItem key={g.offset} value={g.label}>{g.label}</SelectItem>
-                                            ))}
-                                            <SelectItem value="OB/OG">OB/OG</SelectItem>
-                                        </SelectContent>
-                                    </Select>
-                                )}
+                                <Filter className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
                             </div>
-                        </div>
 
-                        {/* アクションボタン群 */}
-                        <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100 sm:border-0 sm:pt-0">
-                            <InvitationManagerDialog teamId={teamId} teamName={teamName} invitations={invitations} />
-
-                            <CsvManager
-                                teamId={teamId}
-                                members={initialMembers}
-                                fMonth={fMonth}
-                                fDay={fDay}
-                                gradeConfig={gradeConfig}
-                                teamCategory={teamCategory}
-                                baseGraduationAge={baseGraduationAge}
-                            />
-                            <Button onClick={handleCreateMember} className="rounded-xl font-bold h-10 shadow-md whitespace-nowrap bg-primary hover:bg-primary/90">
-                                <UserPlus size={16} className="mr-2" /> 追加
-                            </Button>
+                            {!showArchived && teamCategory === TEAM_CATEGORY.SCHOOL && currentTab !== "staff" && (
+                                <Select value={filterGrade} onValueChange={setFilterGrade}>
+                                    <SelectTrigger className="w-[100px] rounded-xl h-10 border-slate-200 shrink-0">
+                                        <SelectValue placeholder="学年" />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem value="all">全学年</SelectItem>
+                                        {gradeConfig.map(g => (
+                                            <SelectItem key={g.offset} value={g.label}>{g.label}</SelectItem>
+                                        ))}
+                                        <SelectItem value="OB/OG">OB/OG</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                            )}
                         </div>
+                    </div>
+
+                    {/* アクションボタン群 */}
+                    <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100 sm:border-0 sm:pt-0">
+                        <InvitationManagerDialog teamId={teamId} teamName={teamName} invitations={invitations} />
+
+                        <CsvManager
+                            teamId={teamId}
+                            members={initialMembers}
+                            groups={optimisticGroups}
+                            fMonth={fMonth}
+                            fDay={fDay}
+                            gradeConfig={gradeConfig}
+                            teamCategory={teamCategory}
+                            baseGraduationAge={baseGraduationAge}
+                        />
+                        <Button onClick={handleCreateMember} className="rounded-xl font-bold h-10 shadow-md whitespace-nowrap bg-primary hover:bg-primary/90">
+                            <UserPlus size={16} className="mr-2" /> 追加
+                        </Button>
                     </div>
                 </div>
 
-                <div className="flex-1 overflow-y-auto overflow-x-auto p-0 bg-slate-50/50 w-full relative">
+                {/* テーブル部分: コンテナの高さを確保してスクロールさせる */}
+                <div className="flex-1 w-full relative bg-slate-50/30 overflow-hidden">
                     <MemberList
                         members={filteredMembers}
                         groups={optimisticGroups}
@@ -335,6 +374,7 @@ export function MembersGroupsClient({
                         fMonth={fMonth}
                         fDay={fDay}
                         onEditMember={handleEditMember}
+                        onQuickRestore={handleQuickRestore}
                     />
                 </div>
             </Card>

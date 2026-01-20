@@ -8,6 +8,7 @@ import { z } from "zod";
 import { requireCoachRole } from "@/lib/auth-check";
 import { ATTENDANCE_STATUS } from "@/lib/constants";
 import { Database } from "@/types/supabase";
+import { syncMemberGroups } from "@/actions/member-actions";
 
 export type ActionResponse = {
     success?: boolean;
@@ -16,10 +17,10 @@ export type ActionResponse = {
     message?: string;
 };
 
-// 誕生月(birthMonth)を追加
+// スキーマ定義
 const claimSchema = z.object({
     code: z.string().length(6, "コードは6桁です").regex(/^[A-Za-z0-9]+$/),
-    birthMonth: z.coerce.number().min(1, "誕生月を選択してください").max(12),
+    pin: z.string().length(4, "PINは4桁の数字です").regex(/^[0-9]+$/),
 });
 
 const familyNameSchema = z.object({
@@ -27,7 +28,11 @@ const familyNameSchema = z.object({
     name: z.string().min(1, "家族名を入力してください").max(30),
 });
 
-// 管理者権限クライアントの作成ヘルパー
+const emailInputSchema = z.object({
+    email: z.string().email("正しいメールアドレス形式で入力してください"),
+});
+
+// Admin Client Helper
 function createAdminClient() {
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -70,6 +75,10 @@ async function ensureFamilyExists(supabase: TypedSupabaseClient, userId: string)
     return { familyId: family.id, created: true };
 }
 
+// ---------------------------
+// 既存のアクション群
+// ---------------------------
+
 export async function claimMemberAction(formData: FormData): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -77,7 +86,7 @@ export async function claimMemberAction(formData: FormData): Promise<ActionRespo
 
     const rawData = {
         code: (formData.get("code") as string)?.trim().toUpperCase(),
-        birthMonth: formData.get("birthMonth"),
+        pin: (formData.get("pin") as string)?.trim(),
     };
 
     const validated = claimSchema.safeParse(rawData);
@@ -88,54 +97,192 @@ export async function claimMemberAction(formData: FormData): Promise<ActionRespo
         };
     }
 
+    const supabaseAdmin = createAdminClient();
+
     try {
-        await ensureFamilyExists(supabase, user.id);
+        const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+        const { count: failCount } = await supabaseAdmin
+            .from("claim_attempts")
+            .select("*", { count: 'exact', head: true })
+            .eq("user_id", user.id)
+            .eq("success", false)
+            .gt("attempted_at", tenMinutesAgo);
 
-        // RPCにbirth_monthも渡す
-        const { error } = await supabase.rpc("claim_member", {
-            p_claim_code: validated.data.code,
-            p_birth_month: validated.data.birthMonth,
-        });
-
-        if (error) {
-            console.error("RPC Error:", error);
-            // エラーメッセージを親切にする
-            if (error.message.includes("無効") || error.message.includes("間違って")) {
-                return { error: "コードまたは誕生月が正しくないか、既に連携済みです" };
-            }
-            if (error.message.includes("上限")) {
-                return { error: "試行回数が多すぎます。しばらく時間を置いてからお試しください。" };
-            }
-            return { error: error.message };
+        if (failCount && failCount >= 5) {
+            return { error: "試行回数が上限を超えました。しばらく時間を置いてから再試行してください。" };
         }
 
-        revalidatePath("/");
-        revalidatePath("/family/settings");
-        return { success: true };
-    } catch (e: unknown) {
-        console.error("Exception:", e);
-        return { error: "予期せぬエラーが発生しました" };
+        const { familyId } = await ensureFamilyExists(supabase, user.id);
+
+        const { data: invite } = await supabaseAdmin
+            .from("member_invitations")
+            .select("*")
+            .eq("code", validated.data.code)
+            .eq("pin", validated.data.pin)
+            .gt("expires_at", new Date().toISOString())
+            .is("used_at", null)
+            .maybeSingle();
+
+        if (!invite) {
+            await supabaseAdmin.from("claim_attempts").insert({ user_id: user.id, success: false });
+            return { error: "コードまたはPINが正しくないか、期限切れです" };
+        }
+
+        let successCount = 0;
+        if (invite.target_member_ids && invite.target_member_ids.length > 0) {
+            for (const memberId of invite.target_member_ids) {
+                const { data: existing } = await supabaseAdmin
+                    .from("members")
+                    .select("family_id")
+                    .eq("id", memberId)
+                    .single();
+                
+                if (existing?.family_id) continue;
+
+                const { error: updateError } = await supabaseAdmin
+                    .from("members")
+                    .update({
+                        family_id: familyId,
+                        claim_code: null
+                    })
+                    .eq("id", memberId);
+                
+                if (!updateError) {
+                    await syncMemberGroups(invite.team_id, memberId);
+                    successCount++;
+                }
+            }
+        }
+
+        if (successCount > 0) {
+            await supabaseAdmin.from("claim_attempts").insert({ user_id: user.id, success: true });
+            await supabaseAdmin
+                .from("member_invitations")
+                .update({ used_at: new Date().toISOString() })
+                .eq("id", invite.id);
+
+            if (invite.role && invite.role !== 'general') {
+                await supabaseAdmin
+                    .from("team_admins")
+                    .upsert(
+                        { team_id: invite.team_id, user_id: user.id, role: invite.role as any }, // eslint-disable-line @typescript-eslint/no-explicit-any
+                        { onConflict: 'team_id, user_id' }
+                    );
+            }
+
+            revalidatePath("/");
+            revalidatePath("/settings");
+            return { success: true, message: `${successCount}件のメンバーと連携しました` };
+        } else {
+            return { error: "連携可能なメンバーが見つかりませんでした（既に連携済みの可能性があります）" };
+        }
+
+    } catch (e: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
+        console.error("Claim Error:", e);
+        return { error: "予期せぬエラーが発生しました: " + e.message };
     }
 }
 
-// 型ガード
-type AttendanceStatus = Database['public']['Enums']['attendance_status'];
-type AttendanceInsert = Database['public']['Tables']['attendances']['Insert'];
+// ---------------------------
+// 新規追加: メール通知専用アドレス管理
+// ---------------------------
 
-function isValidStatus(status: string): status is AttendanceStatus {
-    return Object.values(ATTENDANCE_STATUS).includes(status as any);
+export async function addFamilyEmail(formData: FormData): Promise<ActionResponse> {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return { error: "Unauthorized" };
+
+    const email = formData.get("email") as string;
+    const validated = emailInputSchema.safeParse({ email });
+    if (!validated.success) {
+        return { error: "有効なメールアドレスを入力してください" };
+    }
+
+    const supabaseAdmin = createAdminClient();
+
+    // 自分の家族IDを取得
+    const { data: familyUser } = await supabaseAdmin
+        .from("family_users")
+        .select("family_id")
+        .eq("user_id", user.id)
+        .single();
+
+    if (!familyUser) return { error: "家族グループが見つかりません" };
+
+    // 現在のリストを取得
+    const { data: family } = await supabaseAdmin
+        .from("families")
+        .select("additional_emails")
+        .eq("id", familyUser.family_id)
+        .single();
+
+    const currentEmails: string[] = family?.additional_emails || [];
+
+    if (currentEmails.includes(validated.data.email)) {
+        return { error: "このメールアドレスは既に登録されています" };
+    }
+
+    const newEmails = [...currentEmails, validated.data.email];
+
+    const { error } = await supabaseAdmin
+        .from("families")
+        .update({ additional_emails: newEmails })
+        .eq("id", familyUser.family_id);
+
+    if (error) {
+        console.error("Add Email Error:", error);
+        return { error: "追加に失敗しました" };
+    }
+
+    revalidatePath("/settings");
+    return { success: true };
 }
+
+export async function removeFamilyEmail(targetEmail: string): Promise<ActionResponse> {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return { error: "Unauthorized" };
+
+    const supabaseAdmin = createAdminClient();
+
+    const { data: familyUser } = await supabaseAdmin
+        .from("family_users")
+        .select("family_id")
+        .eq("user_id", user.id)
+        .single();
+
+    if (!familyUser) return { error: "家族グループが見つかりません" };
+
+    const { data: family } = await supabaseAdmin
+        .from("families")
+        .select("additional_emails")
+        .eq("id", familyUser.family_id)
+        .single();
+
+    const currentEmails: string[] = family?.additional_emails || [];
+    const newEmails = currentEmails.filter(e => e !== targetEmail);
+
+    const { error } = await supabaseAdmin
+        .from("families")
+        .update({ additional_emails: newEmails })
+        .eq("id", familyUser.family_id);
+
+    if (error) return { error: "削除に失敗しました" };
+
+    revalidatePath("/settings");
+    return { success: true };
+}
+
+// ---------------------------
+// 既存アクションの続き
+// ---------------------------
 
 export async function updateAttendance(eventId: string, memberId: string, status: string, note?: string): Promise<void> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
-    if (!user) {
-        throw new Error("Unauthorized");
-    }
+    if (!user) throw new Error("Unauthorized");
 
-    if (!isValidStatus(status)) {
-        throw new Error("無効なステータスです");
-    }
+    if (!Object.values(ATTENDANCE_STATUS).includes(status as any)) throw new Error("無効なステータスです"); // eslint-disable-line @typescript-eslint/no-explicit-any
 
     const { data: member } = await supabase
         .from("members")
@@ -143,57 +290,52 @@ export async function updateAttendance(eventId: string, memberId: string, status
         .eq("id", memberId)
         .single();
 
-    if (!member) {
-        throw new Error("メンバーが見つかりません");
-    }
+    if (!member) throw new Error("メンバーが見つかりません");
 
-    let hasPermission = false;
+    const isStaff = await requireCoachRole(supabase, member.team_id, user.id);
+    let isParent = false;
 
-    // 1. 保護者権限チェック
     if (member.family_id) {
         const { count } = await supabase
             .from("family_users")
             .select("*", { count: 'exact', head: true })
             .eq("user_id", user.id)
             .eq("family_id", member.family_id);
+        if (count && count > 0) isParent = true;
+    }
 
-        if (count && count > 0) {
-            hasPermission = true;
+    if (!isStaff && !isParent) throw new Error("権限がありません");
+
+    if (!isStaff) {
+        const { data: event } = await supabase
+            .from("events")
+            .select("response_deadline, allow_late_answer")
+            .eq("id", eventId)
+            .single();
+        
+        if (event && event.response_deadline && !event.allow_late_answer) {
+            if (new Date() > new Date(event.response_deadline)) {
+                throw new Error("回答期限を過ぎています。変更が必要な場合はコーチへ連絡してください。");
+            }
         }
     }
 
-    // 2. コーチ権限チェック
-    if (!hasPermission) {
-        hasPermission = await requireCoachRole(supabase, member.team_id, user.id);
-    }
-
-    if (!hasPermission) {
-        throw new Error("権限がありません");
-    }
-
-    // 実際の書き込みはAdminクライアントで行う
     const supabaseAdmin = createAdminClient();
-
-    const updateData: AttendanceInsert = {
+    const updateData: any = { // eslint-disable-line @typescript-eslint/no-explicit-any
         event_id: eventId,
         member_id: memberId,
         status: status,
         is_verified: false,
         updated_at: new Date().toISOString(),
     };
-
-    if (note !== undefined) {
-        updateData.note = note;
-    }
+    if (note !== undefined) updateData.note = note;
 
     const { error } = await supabaseAdmin
         .from("attendances")
         .upsert(updateData, { onConflict: 'event_id, member_id' })
         .select();
 
-    if (error) {
-        throw new Error("更新に失敗しました: " + error.message);
-    }
+    if (error) throw new Error("更新に失敗しました: " + error.message);
 
     revalidatePath("/");
     revalidatePath(`/events/${eventId}`);
@@ -203,11 +345,7 @@ export async function createInviteLink(familyId: string): Promise<string> {
     const supabase = await createClient();
     const token = crypto.randomUUID();
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
-
-    await supabase
-        .from("family_invitations")
-        .insert({ family_id: familyId, token, expires_at: expiresAt });
-
+    await supabase.from("family_invitations").insert({ family_id: familyId, token, expires_at: expiresAt });
     return token;
 }
 
@@ -216,96 +354,23 @@ export async function joinFamily(token: string) {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) redirect("/login");
 
-    const supabaseAdmin = createAdminClient();
+    // RPC呼び出し
+    const { data: rpcData, error } = await supabase.rpc('join_family_transaction', {
+        p_invite_token: token,
+        p_user_id: user.id
+    });
 
-    // 1. 招待情報の確認
-    const { data: invite } = await supabaseAdmin
-        .from("family_invitations")
-        .select("*")
-        .eq("token", token)
-        .gt("expires_at", new Date().toISOString())
-        .is("used_at", null)
-        .maybeSingle();
-
-    if (!invite) return { success: false, message: "無効な招待リンクです" };
-
-    const targetFamilyId = invite.family_id;
-
-    // 2. ユーザーが現在所属している【全ての】家族グループを取得
-    // (single()ではなく全件取得することで、重複所属のバグ状態も解消します)
-    const { data: currentMemberships } = await supabaseAdmin
-        .from("family_users")
-        .select("family_id")
-        .eq("user_id", user.id);
-
-    const memberships = currentMemberships || [];
-    const alreadyJoined = memberships.some(m => m.family_id === targetFamilyId);
-
-    // 3. ターゲット以外の家族グループからのデータ移行と脱退処理
-    const otherFamilyIds = memberships
-        .map(m => m.family_id)
-        .filter(fid => fid !== targetFamilyId);
-
-    // 古い家族ごとにマージ処理を実行
-    for (const sourceFamilyId of otherFamilyIds) {
-        // A. 子供(Members)を新しい家族へ移動
-        await supabaseAdmin
-            .from("members")
-            .update({ family_id: targetFamilyId })
-            .eq("family_id", sourceFamilyId);
-
-        // B. その家族にいるユーザー(自分含む配偶者など)を移動
-        const { data: sourceUsers } = await supabaseAdmin
-            .from("family_users")
-            .select("user_id")
-            .eq("family_id", sourceFamilyId);
-
-        if (sourceUsers && sourceUsers.length > 0) {
-            // 移動先のレコードを作成 (既にいる人は無視)
-            const newLinks = sourceUsers.map(u => ({
-                family_id: targetFamilyId,
-                user_id: u.user_id
-            }));
-            await supabaseAdmin
-                .from("family_users")
-                .upsert(newLinks, { onConflict: 'family_id, user_id', ignoreDuplicates: true });
-
-            // 元の家族からの紐付けを削除
-            await supabaseAdmin
-                .from("family_users")
-                .delete()
-                .eq("family_id", sourceFamilyId);
-        }
-
-        // C. 空になった古い家族グループを削除
-        // (メンバーもユーザーも移動させたので安全に削除可能)
-        await supabaseAdmin
-            .from("families")
-            .delete()
-            .eq("id", sourceFamilyId);
+    if (error) {
+        console.error("Join Family Error:", error);
+        return { success: false, message: "処理に失敗しました" };
     }
 
-    // 4. ターゲット家族への参加 (まだ参加していない場合のみ)
-    // ★修正: 統合処理で既に追加されている可能性があるため、insert ではなく upsert(ignoreDuplicates) を使用する
-    if (!alreadyJoined) {
-        const { error } = await supabaseAdmin
-            .from("family_users")
-            .upsert(
-                { family_id: targetFamilyId, user_id: user.id },
-                { onConflict: 'family_id, user_id', ignoreDuplicates: true }
-            );
+    // RPC戻り値の型キャスト
+    const result = rpcData as { success: boolean; message?: string } | null;
 
-        if (error) {
-            console.error("Join Family Error:", error);
-            return { success: false, message: "参加処理中にエラーが発生しました" };
-        }
+    if (!result || !result.success) {
+        return { success: false, message: result?.message || "無効な招待またはエラーが発生しました" };
     }
-
-    // 5. 招待を使用済みにする
-    await supabaseAdmin
-        .from("family_invitations")
-        .update({ used_at: new Date().toISOString() })
-        .eq("id", invite.id);
 
     revalidatePath("/");
     return { success: true };
@@ -314,18 +379,11 @@ export async function joinFamily(token: string) {
 export async function updateFamilyNameAction(formData: FormData): Promise<ActionResponse> {
     const supabase = await createClient();
     const rawData = { familyId: formData.get("familyId"), name: formData.get("name") };
-
     const validated = familyNameSchema.safeParse(rawData);
     if (!validated.success) return { error: "不正な入力です" };
-
-    const { error } = await supabase
-        .from("families")
-        .update({ name: validated.data.name })
-        .eq("id", validated.data.familyId);
-
+    const { error } = await supabase.from("families").update({ name: validated.data.name }).eq("id", validated.data.familyId);
     if (error) return { error: "更新に失敗しました" };
-
-    revalidatePath("/family/settings");
+    revalidatePath("/settings");
     return { success: true };
 }
 
@@ -333,18 +391,11 @@ export async function deleteFamilyAction(familyId: string) {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { error: "Unauthorized" };
-
-    const { data: f } = await supabase
-        .from("families")
-        .select("owner_id")
-        .eq("id", familyId)
-        .single();
-
+    const { data: f } = await supabase.from("families").select("owner_id").eq("id", familyId).single();
     if (f?.owner_id !== user.id) return { error: "権限がありません" };
-
     await supabase.from("families").delete().eq("id", familyId);
-
     revalidatePath("/");
+    revalidatePath("/settings");
     return { success: true };
 }
 
@@ -352,145 +403,76 @@ export async function createFamilyAction() {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
-
     await ensureFamilyExists(supabase, user.id);
     revalidatePath("/");
+    revalidatePath("/settings");
 }
 
 export async function unlinkMemberAction(memberId: string) {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { error: "Unauthorized" };
-
     const { data: m } = await supabase.from("members").select("family_id").eq("id", memberId).single();
     const { data: fu } = await supabase.from("family_users").select("family_id").eq("user_id", user.id).single();
-
-    if (!m || !fu || m.family_id !== fu.family_id) {
-        return { error: "権限がありません" };
-    }
-
+    if (!m || !fu || m.family_id !== fu.family_id) return { error: "権限がありません" };
     const supabaseAdmin = createAdminClient();
-
-    const newCode = Math.random().toString(36).substring(2, 8).toUpperCase();
-
-    const { error } = await supabaseAdmin
-        .from("members")
-        .update({
-            family_id: null,
-            claim_code: newCode
-        })
-        .eq("id", memberId);
-
-    if (error) {
-        console.error("Unlink Error:", error);
-        return { error: "解除に失敗しました" };
-    }
-
-    revalidatePath("/family/settings");
+    const { error } = await supabaseAdmin.from("members").update({ family_id: null, claim_code: null }).eq("id", memberId);
+    if (error) return { error: "解除に失敗しました" };
+    revalidatePath("/settings");
     return { success: true };
 }
 
-// --- 家族からの脱退 ---
 export async function leaveFamilyAction() {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { error: "Unauthorized" };
-
     const supabaseAdmin = createAdminClient();
-
-    // 1. 現在の家族情報を取得
-    const { data: familyUser } = await supabaseAdmin
-        .from("family_users")
-        .select("family_id, families(owner_id)")
-        .eq("user_id", user.id)
-        .single();
-
+    const { data: familyUser } = await supabaseAdmin.from("family_users").select("family_id, families(owner_id)").eq("user_id", user.id).single();
     if (!familyUser) return { error: "家族グループに所属していません" };
-
-    const family = familyUser.families as any;
-
-    // オーナーは脱退できない（削除か譲渡が必要）
-    if (family.owner_id === user.id) {
-        return { error: "家族の代表者は脱退できません。グループを削除するか、他のメンバーに作り直してもらってください。" };
-    }
-
-    // 2. 脱退処理
-    const { error: deleteError } = await supabaseAdmin
-        .from("family_users")
-        .delete()
-        .eq("family_id", familyUser.family_id)
-        .eq("user_id", user.id);
-
+    const family = familyUser.families as any; // eslint-disable-line @typescript-eslint/no-explicit-any
+    if (family.owner_id === user.id) return { error: "家族の代表者は脱退できません。グループを削除するか、他のメンバーに権限を譲渡してください。" };
+    const { error: deleteError } = await supabaseAdmin.from("family_users").delete().eq("family_id", familyUser.family_id).eq("user_id", user.id);
     if (deleteError) return { error: "脱退に失敗しました" };
-
-    // 3. 新しい家族グループを作成して割り当て (難民化防止)
     await ensureFamilyExists(supabase, user.id);
-
     revalidatePath("/");
+    revalidatePath("/settings");
     return { success: true };
 }
 
-// --- メンバーの強制削除 (オーナーのみ) ---
 export async function removeFamilyMemberAction(targetUserId: string) {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { error: "Unauthorized" };
-
     const supabaseAdmin = createAdminClient();
-
-    // 1. 権限チェック (自分がオーナーであること)
-    const { data: myFamilyUser } = await supabaseAdmin
-        .from("family_users")
-        .select("family_id, families(owner_id)")
-        .eq("user_id", user.id)
-        .single();
-
+    const { data: myFamilyUser } = await supabaseAdmin.from("family_users").select("family_id, families(owner_id)").eq("user_id", user.id).single();
     if (!myFamilyUser) return { error: "家族情報が見つかりません" };
-
-    const myFamily = myFamilyUser.families as any;
-    if (!myFamily || myFamily.owner_id !== user.id) {
-        return { error: "権限がありません" };
-    }
-
-    // 2. 対象が同じ家族にいるか確認
-    const { data: targetUser } = await supabaseAdmin
-        .from("family_users")
-        .select("family_id")
-        .eq("user_id", targetUserId)
-        .eq("family_id", myFamilyUser.family_id)
-        .single();
-
+    const myFamily = myFamilyUser.families as any; // eslint-disable-line @typescript-eslint/no-explicit-any
+    if (!myFamily || myFamily.owner_id !== user.id) return { error: "権限がありません" };
+    const { data: targetUser } = await supabaseAdmin.from("family_users").select("family_id").eq("user_id", targetUserId).eq("family_id", myFamilyUser.family_id).single();
     if (!targetUser) return { error: "対象のメンバーが見つかりません" };
     if (targetUserId === user.id) return { error: "自分自身を削除することはできません" };
-
-    // 3. 削除実行
-    const { error: deleteError } = await supabaseAdmin
-        .from("family_users")
-        .delete()
-        .eq("family_id", myFamilyUser.family_id)
-        .eq("user_id", targetUserId);
-
+    const { error: deleteError } = await supabaseAdmin.from("family_users").delete().eq("family_id", myFamilyUser.family_id).eq("user_id", targetUserId);
     if (deleteError) return { error: "削除に失敗しました" };
-
-    // 4. 削除されたユーザー用に新しい家族を作成 (難民化防止)
-    // ensureFamilyExistsはsessionユーザーを見るため使えない。手動で作成する。
     try {
-        const { data: newFamily } = await supabaseAdmin
-            .from("families")
-            .insert({ name: "My Family", owner_id: targetUserId })
-            .select()
-            .single();
+        const { data: newFamily } = await supabaseAdmin.from("families").insert({ name: "My Family", owner_id: targetUserId }).select().single();
+        if (newFamily) await supabaseAdmin.from("family_users").insert({ family_id: newFamily.id, user_id: targetUserId });
+    } catch (e) { console.error("Rescue failed:", e); }
+    revalidatePath("/settings");
+    return { success: true };
+}
 
-        if (newFamily) {
-            await supabaseAdmin
-                .from("family_users")
-                .insert({ family_id: newFamily.id, user_id: targetUserId });
-        }
-    } catch (e) {
-        console.error("Rescue family creation failed:", e);
-        // ここでのエラーは呼び出し元には返さない（削除自体は成功しているため）
-    }
-
-    revalidatePath("/family/settings");
+export async function transferFamilyOwnership(familyId: string, newOwnerId: string): Promise<ActionResponse> {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return { error: "Unauthorized" };
+    const supabaseAdmin = createAdminClient();
+    const { data: family } = await supabaseAdmin.from("families").select("owner_id").eq("id", familyId).single();
+    if (!family || family.owner_id !== user.id) return { error: "権限がありません" };
+    if (newOwnerId === user.id) return { error: "既にあなたがオーナーです" };
+    const { data: newOwner } = await supabaseAdmin.from("family_users").select("user_id").eq("family_id", familyId).eq("user_id", newOwnerId).single();
+    if (!newOwner) return { error: "指定されたメンバーはこの家族グループに所属していません" };
+    const { error } = await supabaseAdmin.from("families").update({ owner_id: newOwnerId }).eq("id", familyId);
+    if (error) return { error: "譲渡に失敗しました" };
+    revalidatePath("/settings");
     return { success: true };
 }

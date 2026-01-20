@@ -43,7 +43,7 @@ export default function LinkFromPublicPage() {
                         router.refresh();
                     }, 1500);
                 }
-            } catch (e) {
+            } catch (_e) { // eslint-disable-line @typescript-eslint/no-unused-vars
                 toast.error("予期せぬエラーが発生しました");
                 setStatus("error");
             }

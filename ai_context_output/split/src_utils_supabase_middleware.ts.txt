@@ -17,7 +17,6 @@ export async function updateSession(request: NextRequest) {
         },
         setAll(cookiesToSet: { name: string; value: string; options: CookieOptions }[]) {
           cookiesToSet.forEach(({ name, value, options }) =>
-            // ★修正: 引数をオブジェクト形式に変更
             request.cookies.set({
               name,
               value,
@@ -40,7 +39,7 @@ export async function updateSession(request: NextRequest) {
   const url = request.nextUrl.clone();
   const path = url.pathname;
 
-  // 公開ルート設定
+  // 公開ルート設定 (about, helpを追加)
   const publicRoutes = [
     "/",
     "/login",
@@ -48,20 +47,21 @@ export async function updateSession(request: NextRequest) {
     "/reset-password",
     "/terms",
     "/privacy",
+    "/about", // 追加
+    "/help",  // 追加
     "/sitemap.xml",
     "/robots.txt"
   ];
 
-  const isPublicRoute = publicRoutes.some(route => path === route || path.startsWith("/terms") || path.startsWith("/privacy"));
+  const isPublicRoute = publicRoutes.some(route => path === route || path.startsWith("/terms") || path.startsWith("/privacy") || path.startsWith("/help"));
 
   // 除外ルート設定
   const isInviteRoute = path.startsWith("/invite/");
-  const isPublicPageRoute = path.startsWith("/public/"); // ★追加: 公開ページを除外
+  const isPublicPageRoute = path.startsWith("/public/");
   const isApiRoute = path.startsWith("/api/");
   const isStaticAsset = path.match(/\.(svg|png|jpg|jpeg|gif|webp|ico)$/);
 
   // 未ログインユーザーのリダイレクト処理
-  // ★修正: !isPublicPageRoute を条件に追加
   if (!user && !isPublicRoute && !isInviteRoute && !isPublicPageRoute && !isApiRoute && !isStaticAsset) {
     url.pathname = "/login";
     url.searchParams.set("next", path);

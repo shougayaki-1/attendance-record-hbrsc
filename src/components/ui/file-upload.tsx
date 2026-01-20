@@ -2,7 +2,7 @@
 
 import { useState, useRef } from "react";
 import { Button } from "@/components/ui/button";
-import { Loader2, X, FileText, Paperclip, Plus } from "lucide-react";
+import { Loader2, X, FileText, Paperclip } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { AttachmentFile } from "@/types/app";
@@ -15,6 +15,20 @@ type Props = {
     className?: string;
 };
 
+// サーバー側と同じ許可リスト (MIMEタイプと拡張子)
+const ACCEPTED_TYPES = [
+    "image/*",
+    "application/pdf",
+    ".pdf",
+    ".csv",
+    ".doc", ".docx",
+    ".xls", ".xlsx",
+    ".ppt", ".pptx",
+    ".zip",
+    "text/plain",
+    "text/csv"
+].join(",");
+
 export function FileUpload({ teamId, files, onChange, className }: Props) {
     const [isUploading, setIsUploading] = useState(false);
     const fileInputRef = useRef<HTMLInputElement>(null);
@@ -26,17 +40,15 @@ export function FileUpload({ teamId, files, onChange, className }: Props) {
         setIsUploading(true);
         const toastId = toast.loading(`${fileList.length}件のファイルをアップロード中...`);
 
-        // 成功したファイルを格納する配列
         const uploadedFiles: AttachmentFile[] = [];
         let errorCount = 0;
 
         try {
-            // 順番にアップロード処理
             for (let i = 0; i < fileList.length; i++) {
-                const file = fileList[i];
+                // ★修正: item(i) または インデックスアクセス後のチェック
+                const file = fileList.item(i);
+                if (!file) continue;
 
-                // 容量チェック (50MBまで緩和)
-                // ※ 注意: next.config.ts の bodySizeLimit も合わせて増やす必要があります
                 if (file.size > 50 * 1024 * 1024) {
                     toast.error(`${file.name}: サイズが大きすぎます (50MB以下)`, { id: toastId });
                     errorCount++;
@@ -61,7 +73,6 @@ export function FileUpload({ teamId, files, onChange, className }: Props) {
                 }
             }
 
-            // 既存のリストに追加
             if (uploadedFiles.length > 0) {
                 onChange([...files, ...uploadedFiles]);
             }
@@ -72,11 +83,10 @@ export function FileUpload({ teamId, files, onChange, className }: Props) {
                 toast.success("すべてアップロードしました", { id: toastId });
             }
 
-        } catch (e) {
+        } catch (_e) { // eslint-disable-line @typescript-eslint/no-unused-vars
             toast.error("予期せぬエラーが発生しました", { id: toastId });
         } finally {
             setIsUploading(false);
-            // Inputをリセット
             if (fileInputRef.current) fileInputRef.current.value = "";
         }
     };
@@ -119,7 +129,8 @@ export function FileUpload({ teamId, files, onChange, className }: Props) {
                     ref={fileInputRef}
                     className="hidden"
                     onChange={handleFileChange}
-                    multiple // ★複数選択を許可
+                    multiple
+                    accept={ACCEPTED_TYPES}
                 />
                 <Button
                     type="button"
@@ -135,9 +146,17 @@ export function FileUpload({ teamId, files, onChange, className }: Props) {
                     )}
                     {isUploading ? "アップロード中..." : "ファイルを添付 (複数可/50MB迄)"}
                 </Button>
-                <p className="text-[10px] text-slate-400 mt-1 pl-1">
-                    ※Google Driveに保存され、リンクを知っている全員が閲覧可能になります。
-                </p>
+                
+                {/* 警告文を赤字で強調表示 */}
+                <div className="mt-2 pl-1 bg-red-50 p-2 rounded-lg border border-red-100">
+                    <p className="text-[10px] font-bold text-red-600 flex items-center gap-1">
+                        【重要】Google Drive設定について
+                    </p>
+                    <p className="text-[10px] text-red-500 leading-tight mt-1">
+                        アップロードされたファイルは<strong>「リンクを知っている全員が閲覧可能」</strong>になります。<br/>
+                        個人情報や機密情報を含むファイルはアップロードしないでください。
+                    </p>
+                </div>
             </div>
         </div>
     );
