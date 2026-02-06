@@ -3,6 +3,7 @@
 import { InvitationData } from "@/actions/member-invite-actions";
 import { format } from "date-fns";
 import { logActivity } from "@/lib/logger"; // ★追加: ロガーのインポート
+import { env } from "@/env";
 
 // 汎用メッセージ型
 export type MailMessage = {
@@ -19,8 +20,8 @@ type GasPayload = {
     messages: MailMessage[];
 };
 
-const GAS_URL = process.env.GAS_MAIL_APP_URL;
-const API_TOKEN = process.env.GAS_API_TOKEN;
+const GAS_URL = env.GAS_MAIL_APP_URL;
+const API_TOKEN = env.GAS_API_TOKEN;
 
 // 既存の招待用関数
 export async function sendBatchMailViaGas(teamName: string, invitations: InvitationData[], origin: string) {

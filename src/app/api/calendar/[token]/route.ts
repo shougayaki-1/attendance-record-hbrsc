@@ -1,12 +1,13 @@
 import { createClient } from "@supabase/supabase-js";
 import { Database } from "@/types/supabase";
 import { unstable_cache } from "next/cache";
+import { env } from "@/env";
 
 // 型定義付きのクライアントを作成
 // 注意: Route Handler内での admin クライアント作成
 const supabaseAdmin = createClient<Database>(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
+    env.NEXT_PUBLIC_SUPABASE_URL,
+    env.SUPABASE_SERVICE_ROLE_KEY
 );
 
 // キャッシュ付きのデータ取得関数

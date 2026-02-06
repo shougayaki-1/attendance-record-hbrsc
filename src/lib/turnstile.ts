@@ -1,5 +1,7 @@
+import { env } from "@/env";
+
 export async function verifyTurnstileToken(token: string) {
-  const secretKey = process.env.TURNSTILE_SECRET_KEY;
+  const secretKey = env.TURNSTILE_SECRET_KEY;
   if (!secretKey) return true; // 開発環境などでキーがない場合はスルー
 
   const formData = new FormData();

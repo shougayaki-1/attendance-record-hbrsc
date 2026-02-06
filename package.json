@@ -37,6 +37,7 @@
     "@sentry/nextjs": "^8.55.0",
     "@supabase/ssr": "^0.5.2",
     "@supabase/supabase-js": "^2.89.0",
+    "@t3-oss/env-nextjs": "^0.13.10",
     "@yudiel/react-qr-scanner": "^2.5.0",
     "babel-plugin-react-compiler": "^1.0.0",
     "class-variance-authority": "^0.7.1",

@@ -1,7 +1,8 @@
 import { MetadataRoute } from 'next';
+import { env } from '@/env';
 
 export default function sitemap(): MetadataRoute.Sitemap {
-    const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'https://attendance-app.com';
+    const baseUrl = env.NEXT_PUBLIC_BASE_URL;
 
     return [
         {

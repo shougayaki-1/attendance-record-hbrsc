@@ -7,6 +7,7 @@ import { requireAdminRole } from "@/lib/auth-check";
 import { Database } from "@/types/supabase";
 import { syncMemberGroups } from "@/actions/member-actions";
 import { randomBytes, randomInt } from "crypto";
+import { env } from "@/env";
 
 // 型定義: 一括処理の結果
 export type BulkResult =
@@ -37,8 +38,8 @@ type InvitationWithPin = Database['public']['Tables']['member_invitations']['Row
 
 function createAdminClient() {
     return createSupabaseClient<Database>(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.SUPABASE_SERVICE_ROLE_KEY!,
+        env.NEXT_PUBLIC_SUPABASE_URL,
+        env.SUPABASE_SERVICE_ROLE_KEY,
         {
             auth: {
                 autoRefreshToken: false,

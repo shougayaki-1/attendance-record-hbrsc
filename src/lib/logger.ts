@@ -1,4 +1,5 @@
 import { headers } from "next/headers";
+import { env } from "@/env";
 
 type LogPayload = {
   action: string;
@@ -12,8 +13,8 @@ type LogPayload = {
 
 export async function logActivity(payload: LogPayload) {
   // 環境変数 (Cloudflare WorkerのURLと認証キー)
-  const WORKER_URL = process.env.CLOUDFLARE_LOGGER_URL;
-  const AUTH_KEY = process.env.CLOUDFLARE_LOGGER_KEY;
+  const WORKER_URL = env.CLOUDFLARE_LOGGER_URL;
+  const AUTH_KEY = env.CLOUDFLARE_LOGGER_KEY;
 
   // 設定がない場合（ローカル開発環境など）はコンソールに出力して終了
   if (!WORKER_URL || !AUTH_KEY) {

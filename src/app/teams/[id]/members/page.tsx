@@ -8,14 +8,15 @@ import { UnifiedMember } from "@/types/app";
 import { Database } from "@/types/supabase";
 import { getTeamInvitations } from "@/actions/member-invite-actions";
 import { safeParseTeam } from "@/lib/type-guards";
+import { env } from "@/env";
 
 type Group = Database['public']['Tables']['groups']['Row'];
 
 // Admin Client 作成用ヘルパー
 function createAdminClient() {
     return createSupabaseClient<Database>(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.SUPABASE_SERVICE_ROLE_KEY!,
+        env.NEXT_PUBLIC_SUPABASE_URL,
+        env.SUPABASE_SERVICE_ROLE_KEY,
         {
             auth: {
                 autoRefreshToken: false,

@@ -1,14 +1,12 @@
 // エディタ上の型エラーを回避するための暫定的な型定義
-// 本来は `npm install -D @cloudflare/workers-types` を行い tsconfig.json を設定してください
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type D1Database = any;
 
 export interface Env {
   DB: D1Database;
-  AUTH_KEY: string; // 認証用キー（環境変数）
+  AUTH_KEY: string;
 }
 
-// リクエストデータの型定義を作成
 type LogRequestData = {
   userId?: string;
   teamId?: string;
@@ -21,49 +19,97 @@ type LogRequestData = {
 
 const worker = {
   async fetch(request: Request, env: Env): Promise<Response> {
-    // POST以外は拒否
-    if (request.method !== 'POST') return new Response('Method Not Allowed', { status: 405 });
+    const url = new URL(request.url);
 
-    // 簡易認証 (アプリ側と同じキーを持っているか)
+    // 1. CORSヘッダー (必要に応じて調整)
+    const corsHeaders = {
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type, X-Auth-Key",
+    };
+
+    if (request.method === "OPTIONS") {
+      return new Response(null, { headers: corsHeaders });
+    }
+
+    // 2. 認証チェック
     const authKey = request.headers.get('X-Auth-Key');
     if (!env.AUTH_KEY || authKey !== env.AUTH_KEY) {
-      return new Response('Unauthorized', { status: 403 });
+      return new Response('Unauthorized', { status: 403, headers: corsHeaders });
     }
 
-    try {
-      // json() はジェネリックを受け取らないため、キャストを使用
-      const data = await request.json() as LogRequestData;
-      
-      const { userId, teamId, action, details, ip, status, environment } = data;
+    // 3. GET: ログ取得 (Admin用)
+    if (request.method === 'GET') {
+      try {
+        const limit = parseInt(url.searchParams.get('limit') || '50');
+        const userId = url.searchParams.get('userId');
+        const action = url.searchParams.get('action');
 
-      // D1への書き込み
-      await env.DB.prepare(
-        `INSERT INTO audit_logs (timestamp, user_id, team_id, action, details, ip_address, status, environment) 
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .bind(
-        new Date().toISOString(),
-        userId || null,
-        teamId || null,
-        action,
-        JSON.stringify(details || {}),
-        ip || 'unknown',
-        status || 'info',
-        environment || 'production'
-      )
-      .run();
+        let query = `SELECT * FROM audit_logs`;
+        const params: (string | number)[] = [];
+        const conditions: string[] = [];
 
-      return new Response(JSON.stringify({ success: true }), { 
-        headers: { 'Content-Type': 'application/json' } 
-      });
+        if (userId) {
+          conditions.push("user_id = ?");
+          params.push(userId);
+        }
+        if (action) {
+          conditions.push("action = ?");
+          params.push(action);
+        }
 
-    } catch (e: unknown) {
-      // error型を特定してメッセージを取得
-      const errorMessage = e instanceof Error ? e.message : String(e);
-      return new Response(JSON.stringify({ error: errorMessage }), { status: 500 });
+        if (conditions.length > 0) {
+          query += " WHERE " + conditions.join(" AND ");
+        }
+
+        query += ` ORDER BY id DESC LIMIT ?`;
+        params.push(limit);
+
+        const { results } = await env.DB.prepare(query).bind(...params).all();
+
+        return new Response(JSON.stringify(results), {
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+        });
+      } catch (e: unknown) {
+        const msg = e instanceof Error ? e.message : String(e);
+        return new Response(JSON.stringify({ error: msg }), { status: 500, headers: corsHeaders });
+      }
     }
+
+    // 4. POST: ログ保存
+    if (request.method === 'POST') {
+      try {
+        const data = await request.json() as LogRequestData;
+        const { userId, teamId, action, details, ip, status, environment } = data;
+
+        await env.DB.prepare(
+          `INSERT INTO audit_logs (timestamp, user_id, team_id, action, details, ip_address, status, environment) 
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .bind(
+          new Date().toISOString(),
+          userId || null,
+          teamId || null,
+          action,
+          JSON.stringify(details || {}),
+          ip || 'unknown',
+          status || 'info',
+          environment || 'production'
+        )
+        .run();
+
+        return new Response(JSON.stringify({ success: true }), { 
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' } 
+        });
+
+      } catch (e: unknown) {
+        const msg = e instanceof Error ? e.message : String(e);
+        return new Response(JSON.stringify({ error: msg }), { status: 500, headers: corsHeaders });
+      }
+    }
+
+    return new Response('Method Not Allowed', { status: 405, headers: corsHeaders });
   },
 };
 
-// 名前付き変数としてエクスポート (import/no-anonymous-default-export 対策)
 export default worker;

@@ -107,3 +107,27 @@ export type UserPermissions = {
     isManager: boolean;
     isCoach: boolean;
 };
+
+// ★追加: 監査ログ型
+export type AuditLog = {
+    id: number;
+    timestamp: string;
+    user_id: string | null;
+    team_id: string | null;
+    action: string;
+    details: string; // JSON string
+    ip_address: string;
+    status: string;
+    environment: string;
+};
+
+// ★追加: チーム一覧サマリ型
+export type TeamSummary = {
+    id: string;
+    name: string;
+    owner_name: string;
+    member_count: number;
+    billing_plan: string;
+    is_gas_enabled: boolean;
+    created_at: string;
+};

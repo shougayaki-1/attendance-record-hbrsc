@@ -10,6 +10,7 @@ import { requireAdminRole } from "@/lib/auth-check";
 import { Database } from "@/types/supabase";
 import { z } from "zod";
 import { randomBytes, randomInt } from "crypto";
+import { env } from "@/env";
 
 export type ActionResponse = {
     success?: boolean;
@@ -27,8 +28,8 @@ export type FamilyDetails = {
 // Admin Client Helper
 function createAdminClient() {
     return createSupabaseClient<Database>(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.SUPABASE_SERVICE_ROLE_KEY!,
+        env.NEXT_PUBLIC_SUPABASE_URL,
+        env.SUPABASE_SERVICE_ROLE_KEY,
         { auth: { persistSession: false } }
     );
 }

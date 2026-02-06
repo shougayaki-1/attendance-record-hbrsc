@@ -15,6 +15,7 @@ import { sendToGas, MailMessage } from "@/actions/gas-actions";
 import { Database } from "@/types/supabase";
 import { AttachmentFile } from "@/types/app";
 import { safeParseTeam } from "@/lib/type-guards";
+import { env } from "@/env";
 
 export type ActionResponse = {
     success?: boolean;
@@ -26,8 +27,8 @@ export type ActionResponse = {
 
 function createAdminClient() {
     return createSupabaseClient<Database>(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.SUPABASE_SERVICE_ROLE_KEY!,
+        env.NEXT_PUBLIC_SUPABASE_URL,
+        env.SUPABASE_SERVICE_ROLE_KEY,
         {
             auth: {
                 autoRefreshToken: false,
@@ -152,7 +153,7 @@ export async function createEvent(formData: FormData): Promise<ActionResponse> {
                 if (emails.length > 0) {
                     const messages: MailMessage[] = [];
                     const supabaseAdmin = createAdminClient();
-                    const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'https://attendance-app.com';
+                    const baseUrl = env.NEXT_PUBLIC_BASE_URL;
 
                     for (const email of emails) {
                         let token = crypto.randomUUID();
@@ -516,7 +517,7 @@ export async function sendAttendanceReminder(eventId: string): Promise<ActionRes
     if (!subs || subs.length === 0) return { error: "通知を許可している未回答者がいません" };
 
     const webpush = (await import('web-push')).default;
-    webpush.setVapidDetails('mailto:app.admin@hbrsc.org', process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY!, process.env.VAPID_PRIVATE_KEY!);
+    webpush.setVapidDetails('mailto:app.admin@hbrsc.org', env.NEXT_PUBLIC_VAPID_PUBLIC_KEY, env.VAPID_PRIVATE_KEY);
 
     const dateStr = formatJst(eventRaw.start_at, "M/d(E)");
     const teamName = team?.abbreviation || team?.name || "チーム";

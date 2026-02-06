@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache";
 import { loginSchema, signupSchema, passwordSchema, emailSchema, profileSchema } from "@/lib/schemas";
 import { logActivity } from "@/lib/logger"; // ★追加: ログ機能
 import { verifyTurnstileToken } from "@/lib/turnstile"; // ★追加: Bot検証
+import { env } from "@/env";
 
 export type ActionResponse = {
     success?: boolean;
@@ -14,9 +15,7 @@ export type ActionResponse = {
 };
 
 const getBaseUrl = () => {
-    if (process.env.NEXT_PUBLIC_BASE_URL) return process.env.NEXT_PUBLIC_BASE_URL;
-    if (process.env.VERCEL_URL) return `https://${process.env.VERCEL_URL}`;
-    return 'http://localhost:3000';
+    return env.NEXT_PUBLIC_BASE_URL;
 };
 
 const BASE_URL = getBaseUrl();

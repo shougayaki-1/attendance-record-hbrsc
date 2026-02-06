@@ -1,11 +1,12 @@
 import { createClient } from "@supabase/supabase-js";
 import { Database } from "@/types/supabase";
+import { env } from "@/env";
 
 // Admin Client (RLS回避用)
 function createAdminClient() {
     return createClient<Database>(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.SUPABASE_SERVICE_ROLE_KEY!,
+        env.NEXT_PUBLIC_SUPABASE_URL,
+        env.SUPABASE_SERVICE_ROLE_KEY,
         {
             auth: {
                 autoRefreshToken: false,

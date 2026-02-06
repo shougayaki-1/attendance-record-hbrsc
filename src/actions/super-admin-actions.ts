@@ -4,6 +4,9 @@ import { createClient } from "@supabase/supabase-js";
 import { createClient as createServerClient } from "@/utils/supabase/server";
 import { Database } from "@/types/supabase";
 import { revalidatePath } from "next/cache";
+import { env } from "@/env";
+// ★修正: TeamSummary と AuditLog をインポート
+import { TeamSummary, AuditLog } from "@/types/app";
 
 // Admin Client (RLS回避用)
 function createAdminClient() {
@@ -33,15 +36,8 @@ export async function isSuperAdmin(): Promise<boolean> {
     return (count || 0) > 0;
 }
 
-export type TeamSummary = {
-    id: string;
-    name: string;
-    owner_name: string;
-    member_count: number;
-    billing_plan: string;
-    is_gas_enabled: boolean;
-    created_at: string;
-};
+// ★削除: ここにあった type TeamSummary の定義を削除してください
+// export type TeamSummary = { ... };
 
 // 全チームデータの取得
 export async function getAllTeamsForAdmin(): Promise<TeamSummary[]> {
@@ -49,8 +45,6 @@ export async function getAllTeamsForAdmin(): Promise<TeamSummary[]> {
 
     const supabaseAdmin = createAdminClient();
 
-    // 1. チームとメンバー数を取得
-    // ※ profilesとの結合(join)はリレーションエラーになるため削除し、別途取得する方式に変更
     const { data: teams, error } = await supabaseAdmin
         .from("teams")
         .select(`
@@ -61,11 +55,9 @@ export async function getAllTeamsForAdmin(): Promise<TeamSummary[]> {
 
     if (error) throw new Error(error.message);
 
-    // 2. オーナーIDのリストを作成
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const ownerIds = Array.from(new Set(teams.map((t: any) => t.owner_id).filter(Boolean))) as string[];
 
-    // 3. プロフィール情報を別途取得
     const profileMap = new Map<string, string>();
     if (ownerIds.length > 0) {
         const { data: profiles } = await supabaseAdmin
@@ -78,12 +70,10 @@ export async function getAllTeamsForAdmin(): Promise<TeamSummary[]> {
         });
     }
 
-    // 4. データ結合して整形
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     return teams.map((t: any) => ({
         id: t.id,
         name: t.name,
-        // マップから名前を取得、なければUnknown
         owner_name: profileMap.get(t.owner_id) || "Unknown",
         member_count: t.members?.[0]?.count || 0,
         billing_plan: t.billing_plan || "free",
@@ -98,8 +88,6 @@ export async function updateTeamStatus(teamId: string, updates: { billing_plan?:
 
     const supabaseAdmin = createAdminClient();
 
-    // 型エラー回避のために as any を使用
-    // (types/supabase.ts の Update 型で name が必須になっている場合の対策)
     const { error } = await supabaseAdmin
         .from("teams")
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -110,4 +98,43 @@ export async function updateTeamStatus(teamId: string, updates: { billing_plan?:
 
     revalidatePath("/super-admin");
     return { success: true };
+}
+
+// 監査ログ取得アクション
+export async function getAuditLogs(params?: { userId?: string; action?: string; limit?: number }): Promise<AuditLog[]> {
+    if (!(await isSuperAdmin())) throw new Error("Forbidden");
+
+    const workerUrl = env.CLOUDFLARE_LOGGER_URL;
+    const authKey = env.CLOUDFLARE_LOGGER_KEY;
+
+    if (!workerUrl || !authKey) {
+        console.warn("Cloudflare Logger settings are missing.");
+        return [];
+    }
+
+    try {
+        const url = new URL(workerUrl);
+        if (params?.userId) url.searchParams.set("userId", params.userId);
+        if (params?.action) url.searchParams.set("action", params.action);
+        if (params?.limit) url.searchParams.set("limit", params.limit.toString());
+
+        const res = await fetch(url.toString(), {
+            method: "GET",
+            headers: {
+                "X-Auth-Key": authKey,
+                "Content-Type": "application/json",
+            },
+            cache: "no-store",
+        });
+
+        if (!res.ok) {
+            throw new Error(`Logger API Error: ${res.statusText}`);
+        }
+
+        const logs = await res.json() as AuditLog[];
+        return logs;
+    } catch (e) {
+        console.error("Failed to fetch audit logs:", e);
+        return [];
+    }
 }
