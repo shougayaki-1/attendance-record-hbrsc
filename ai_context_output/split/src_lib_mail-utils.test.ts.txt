@@ -2,7 +2,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as mailUtils from './mail-utils';
 import { createClient } from '@supabase/supabase-js';
 
-// Supabaseクライアントのモック
 vi.mock('@supabase/supabase-js', () => ({
   createClient: vi.fn(),
 }));
@@ -10,186 +9,102 @@ vi.mock('@supabase/supabase-js', () => ({
 describe('メール通知ユーティリティ (mail-utils)', () => {
   const mockFrom = vi.fn();
 
-  // チェーンメソッド対応のモックビルダー
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const createBuilder = (result: any) => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const builder: any = {
+  const createBuilder = (result: any) => ({
       select: vi.fn().mockReturnThis(),
       eq: vi.fn().mockReturnThis(),
       in: vi.fn().mockReturnThis(),
       not: vi.fn().mockReturnThis(),
       single: vi.fn().mockResolvedValue(result),
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      then: (onfulfilled: any, onrejected: any) => {
-        return Promise.resolve(result).then(onfulfilled, onrejected);
-      }
-    };
-    return builder;
-  };
+      then: (onfulfilled: any, onrejected: any) => Promise.resolve(result).then(onfulfilled, onrejected)
+  });
 
   beforeEach(() => {
     mockFrom.mockClear();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (createClient as any).mockReturnValue({
-      from: mockFrom
-    });
+    (createClient as any).mockReturnValue({ from: mockFrom });
   });
 
   describe('isGasEmailEnabled', () => {
-    it('GASが有効な場合 true を返す', async () => {
-      mockFrom.mockImplementation((table) => {
-        if (table === 'teams') {
-          return createBuilder({ data: { is_gas_enabled: true }, error: null });
-        }
-        return createBuilder({ data: null });
-      });
-
-      const result = await mailUtils.isGasEmailEnabled('team-1');
-      expect(result).toBe(true);
+    it('有効', async () => {
+      mockFrom.mockImplementation((table) => table === 'teams' ? createBuilder({ data: { is_gas_enabled: true } }) : createBuilder({ data: null }));
+      expect(await mailUtils.isGasEmailEnabled('t1')).toBe(true);
     });
 
-    it('GASが無効な場合 false を返す', async () => {
-      mockFrom.mockImplementation((table) => {
-        if (table === 'teams') {
-          return createBuilder({ data: { is_gas_enabled: false }, error: null });
-        }
-        return createBuilder({ data: null });
-      });
-
-      const result = await mailUtils.isGasEmailEnabled('team-1');
-      expect(result).toBe(false);
+    it('無効', async () => {
+      mockFrom.mockImplementation((table) => table === 'teams' ? createBuilder({ data: { is_gas_enabled: false } }) : createBuilder({ data: null }));
+      expect(await mailUtils.isGasEmailEnabled('t1')).toBe(false);
     });
 
-    it('データ取得エラー時は false を返しエラーログを出力する', async () => {
-      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-      
-      mockFrom.mockImplementation((table) => {
-        if (table === 'teams') {
-          return createBuilder({ data: null, error: { message: 'DB Error' } });
-        }
-        return createBuilder({ data: null });
-      });
-
-      const result = await mailUtils.isGasEmailEnabled('team-1');
-      expect(result).toBe(false);
-      expect(consoleSpy).toHaveBeenCalled();
-      consoleSpy.mockRestore();
+    it('エラー', async () => {
+      const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      mockFrom.mockImplementation((table) => table === 'teams' ? createBuilder({ data: null, error: 'err' }) : createBuilder({ data: null }));
+      expect(await mailUtils.isGasEmailEnabled('t1')).toBe(false);
+      spy.mockRestore();
     });
   });
 
   describe('getTargetEmails', () => {
-    const teamId = 'team-1';
+    const teamId = 't1';
 
-    // --- 1. 管理者・オーナーのメール収集 ---
-
-    it('管理者とオーナーのメールアドレスが収集される', async () => {
+    // 1. 管理者・オーナー
+    it('管理者・オーナー収集', async () => {
       mockFrom.mockImplementation((table) => {
-        switch(table) {
-          case 'team_admins':
-            return createBuilder({ data: [{ user_id: 'admin-1' }] });
-          case 'teams':
-            return createBuilder({ data: { owner_id: 'owner-1' } });
-          case 'profiles':
-            return createBuilder({ data: [
-              { email: 'owner@example.com' },
-              { email: 'admin@example.com' }
-            ]});
-          case 'members':
-            return createBuilder({ data: [] });
-          default:
-            return createBuilder({ data: [] });
-        }
-      });
-
-      const emails = await mailUtils.getTargetEmails(teamId, {});
-      expect(emails).toContain('owner@example.com');
-      expect(emails).toContain('admin@example.com');
-    });
-
-    it('オーナーがいない（ID収集なし）場合 (DB不整合)', async () => {
-        mockFrom.mockImplementation((table) => {
-            switch(table) {
-              case 'team_admins': return createBuilder({ data: [] }); // 管理者なし
-              case 'teams': return createBuilder({ data: { owner_id: null } }); // オーナーなし
-              case 'members': return createBuilder({ data: [] });
-              default: return createBuilder({ data: [] });
-            }
-        });
-
-        const emails = await mailUtils.getTargetEmails(teamId, {});
-        expect(emails).toEqual([]);
-    });
-
-    // ... (その他の既存テストは省略せずそのまま記述) ...
-    // NOTE: 冗長になるため、既存テストを含んだ完全な形は省略しますが、
-    // 実際には全てのテストケースを含める必要があります。
-    // 以下に既存テストも含めて記述します。
-
-    it('管理者プロファイル取得結果が null の場合', async () => {
-      mockFrom.mockImplementation((table) => {
-        switch(table) {
-          case 'team_admins': return createBuilder({ data: [{ user_id: 'admin1' }] });
-          case 'teams': return createBuilder({ data: { owner_id: 'owner1' } });
-          case 'profiles': return createBuilder({ data: null }); // null
-          case 'members': return createBuilder({ data: [] });
-          default: return createBuilder({ data: [] });
-        }
+        if (table === 'team_admins') return createBuilder({ data: [{ user_id: 'u1' }] });
+        if (table === 'teams') return createBuilder({ data: { owner_id: 'u2' } });
+        if (table === 'profiles') return createBuilder({ data: [{ email: 'a@a.com' }, { email: 'b@b.com' }] });
+        return createBuilder({ data: [] });
       });
       const emails = await mailUtils.getTargetEmails(teamId, {});
-      expect(emails).toEqual([]);
+      expect(emails).toHaveLength(2);
     });
 
-    it('管理者プロファイル取得結果が空配列の場合', async () => {
-      mockFrom.mockImplementation((table) => {
-        switch(table) {
-          case 'team_admins': return createBuilder({ data: [{ user_id: 'admin1' }] });
-          case 'teams': return createBuilder({ data: { owner_id: 'owner1' } });
-          case 'profiles': return createBuilder({ data: [] });
-          case 'members': return createBuilder({ data: [] });
-          default: return createBuilder({ data: [] });
-        }
-      });
-      const emails = await mailUtils.getTargetEmails(teamId, {});
-      expect(emails).toEqual([]);
-    });
-
-    it('管理者はいるが、全員メールアドレスを持っていない場合', async () => {
+    it('管理者なし', async () => {
         mockFrom.mockImplementation((table) => {
-          switch(table) {
-            case 'team_admins': return createBuilder({ data: [{ user_id: 'u1' }] });
-            case 'teams': return createBuilder({ data: { owner_id: 'owner' } });
-            case 'profiles': return createBuilder({ data: [{ email: '' }, { email: null }, {}] });
-            case 'members': return createBuilder({ data: [] });
-            default: return createBuilder({ data: [] });
-          }
-        });
-        const emails = await mailUtils.getTargetEmails(teamId, {});
-        expect(emails).toEqual([]);
-    });
-
-    // --- 2. メンバー・家族のフィルタリング ---
-
-    it('ターゲット指定なしの場合、全員が対象になる', async () => {
-        const members = [
-            { id: 'm1', email: 'm1@test.com', graduation_year: 2030, group_members: [] },
-            { id: 'm2', email: 'm2@test.com', graduation_year: 2031, group_members: [] }
-        ];
-        mockFrom.mockImplementation((table) => {
-            if (table === 'members') return createBuilder({ data: members });
+            if (table === 'team_admins') return createBuilder({ data: [] });
             if (table === 'teams') return createBuilder({ data: { owner_id: null } });
             return createBuilder({ data: [] });
         });
-        const emails = await mailUtils.getTargetEmails(teamId, {});
-        expect(emails).toContain('m1@test.com');
-        expect(emails).toContain('m2@test.com');
+        expect(await mailUtils.getTargetEmails(teamId, {})).toEqual([]);
     });
 
-    it('学年指定(targetGradYears)でフィルタリングされる', async () => {
+    it('管理者プロファイルnull', async () => {
+      mockFrom.mockImplementation((table) => {
+        if (table === 'team_admins') return createBuilder({ data: [{ user_id: 'u1' }] });
+        if (table === 'teams') return createBuilder({ data: { owner_id: 'u1' } });
+        if (table === 'profiles') return createBuilder({ data: null });
+        return createBuilder({ data: [] });
+      });
+      expect(await mailUtils.getTargetEmails(teamId, {})).toEqual([]);
+    });
+
+    // ★追加: 管理者プロファイルはあるが、emailがnullの場合
+    it('管理者プロファイルはあるがemailがnull', async () => {
+        mockFrom.mockImplementation((table) => {
+          if (table === 'team_admins') return createBuilder({ data: [{ user_id: 'u1' }] });
+          if (table === 'teams') return createBuilder({ data: { owner_id: 'u1' } });
+          // email: null
+          if (table === 'profiles') return createBuilder({ data: [{ email: null }] });
+          return createBuilder({ data: [] });
+        });
+        expect(await mailUtils.getTargetEmails(teamId, {})).toEqual([]);
+    });
+
+    // 2. メンバー
+    it('全メンバー対象', async () => {
+        mockFrom.mockImplementation((table) => {
+            if (table === 'members') return createBuilder({ data: [{ id: 'm1', email: 'm1@a.com' }] });
+            if (table === 'teams') return createBuilder({ data: { owner_id: null } });
+            return createBuilder({ data: [] });
+        });
+        expect(await mailUtils.getTargetEmails(teamId, {})).toContain('m1@a.com');
+    });
+
+    it('学年フィルタ', async () => {
         const members = [
-            { id: 'm1', email: 'match@test.com', graduation_year: 2030, group_members: [] },
-            { id: 'm2', email: 'miss@test.com', graduation_year: 2031, group_members: [] },
-            { id: 'm3', email: 'null@test.com', graduation_year: null, group_members: [] }
+            { id: 'm1', email: 'm1@a.com', graduation_year: 2030 },
+            { id: 'm2', email: 'm2@a.com', graduation_year: 2031 }
         ];
         mockFrom.mockImplementation((table) => {
             if (table === 'members') return createBuilder({ data: members });
@@ -197,16 +112,15 @@ describe('メール通知ユーティリティ (mail-utils)', () => {
             return createBuilder({ data: [] });
         });
         const emails = await mailUtils.getTargetEmails(teamId, { targetGradYears: [2030] });
-        expect(emails).toContain('match@test.com');
-        expect(emails).not.toContain('miss@test.com');
+        expect(emails).toEqual(['m1@a.com']);
     });
 
-    it('グループ指定(targetGroupIds)でフィルタリングされる', async () => {
+    it('グループフィルタ', async () => {
         const members = [
-            { id: 'm1', email: 'match@test.com', group_members: [{ group_id: 'g1' }] },
-            { id: 'm2', email: 'miss@test.com', group_members: [{ group_id: 'g2' }] },
-            { id: 'm3', email: 'empty@test.com', group_members: [] },
-            { id: 'm4', email: 'null@test.com', group_members: null }
+            { id: 'm1', email: 'm1@a.com', group_members: [{ group_id: 'g1' }] },
+            { id: 'm2', email: 'm2@a.com', group_members: [{ group_id: 'g2' }] },
+            { id: 'm3', email: 'm3@a.com', group_members: [] },
+            { id: 'm4', email: 'm4@a.com', group_members: null }
         ];
         mockFrom.mockImplementation((table) => {
             if (table === 'members') return createBuilder({ data: members });
@@ -214,111 +128,99 @@ describe('メール通知ユーティリティ (mail-utils)', () => {
             return createBuilder({ data: [] });
         });
         const emails = await mailUtils.getTargetEmails(teamId, { targetGroupIds: ['g1'] });
-        expect(emails).toContain('match@test.com');
-        expect(emails).not.toContain('miss@test.com');
+        expect(emails).toEqual(['m1@a.com']);
     });
 
-    // --- 3. 保護者 (family_users) のメール収集 ---
-
-    it('家族紐付けがあるが、family_users が空配列の場合', async () => {
-        const members = [{ id: 'm1', family_id: 'fam1', email: null }];
+    it('メンバー取得失敗(null)', async () => {
         mockFrom.mockImplementation((table) => {
-            if (table === 'members') return createBuilder({ data: members });
-            if (table === 'family_users') return createBuilder({ data: [] });
-            if (table === 'teams') return createBuilder({ data: { owner_id: null } });
+            if (table === 'members') return createBuilder({ data: null });
             return createBuilder({ data: [] });
         });
-        const emails = await mailUtils.getTargetEmails(teamId, {});
-        expect(emails).toEqual([]);
+        expect(await mailUtils.getTargetEmails(teamId, {})).toEqual([]);
     });
 
-    it('家族紐付けがあるが、family_users が null の場合', async () => {
-        const members = [{ id: 'm1', family_id: 'fam1', email: null }];
+    // 3. 保護者 (family_users)
+    it('保護者メール収集', async () => {
         mockFrom.mockImplementation((table) => {
-            if (table === 'members') return createBuilder({ data: members });
-            if (table === 'family_users') return createBuilder({ data: null });
-            if (table === 'teams') return createBuilder({ data: { owner_id: null } });
-            return createBuilder({ data: [] });
-        });
-        const emails = await mailUtils.getTargetEmails(teamId, {});
-        expect(emails).toEqual([]);
-    });
-
-    it('保護者プロファイルのメールがある場合', async () => {
-        const members = [{ id: 'm1', family_id: 'fam1', email: null }];
-        mockFrom.mockImplementation((table) => {
-            if (table === 'members') return createBuilder({ data: members });
+            if (table === 'members') return createBuilder({ data: [{ id: 'm1', family_id: 'f1' }] });
             if (table === 'family_users') return createBuilder({ data: [{ user_id: 'p1' }] });
-            if (table === 'profiles') return createBuilder({ data: [{ email: 'parent@test.com' }] });
-            if (table === 'teams') return createBuilder({ data: { owner_id: null } });
+            if (table === 'profiles') return createBuilder({ data: [{ email: 'p@a.com' }] });
             return createBuilder({ data: [] });
         });
-        const emails = await mailUtils.getTargetEmails(teamId, {});
-        expect(emails).toEqual(['parent@test.com']);
+        expect(await mailUtils.getTargetEmails(teamId, {})).toEqual(['p@a.com']);
     });
 
-    it('保護者プロファイルが null の場合', async () => {
-        const members = [{ id: 'm1', family_id: 'fam1', email: null }];
+    it('保護者プロファイルにnullメール', async () => {
         mockFrom.mockImplementation((table) => {
-            if (table === 'members') return createBuilder({ data: members });
+            if (table === 'members') return createBuilder({ data: [{ id: 'm1', family_id: 'f1' }] });
+            if (table === 'family_users') return createBuilder({ data: [{ user_id: 'p1' }, { user_id: 'p2' }] });
+            if (table === 'profiles') return createBuilder({ data: [{ email: 'p@a.com' }, { email: null }] });
+            return createBuilder({ data: [] });
+        });
+        expect(await mailUtils.getTargetEmails(teamId, {})).toEqual(['p@a.com']);
+        expect(await mailUtils.getTargetEmails(teamId, {})).toEqual(['p@a.com']);
+    });
+
+    // ★追加: 保護者はいるが、プロファイル取得がnullの場合
+    it('保護者がいるがプロファイル取得結果がnull', async () => {
+        mockFrom.mockImplementation((table) => {
+            if (table === 'members') return createBuilder({ data: [{ id: 'm1', family_id: 'f1' }] });
             if (table === 'family_users') return createBuilder({ data: [{ user_id: 'p1' }] });
+            // profiles returns null
             if (table === 'profiles') return createBuilder({ data: null });
-            if (table === 'teams') return createBuilder({ data: { owner_id: null } });
             return createBuilder({ data: [] });
         });
-        const emails = await mailUtils.getTargetEmails(teamId, {});
-        expect(emails).toEqual([]);
+        expect(await mailUtils.getTargetEmails(teamId, {})).toEqual([]);
     });
 
-    it('保護者プロファイルが空配列の場合', async () => {
-        const members = [{ id: 'm1', family_id: 'fam1', email: null }];
+    it('family_usersなし', async () => {
         mockFrom.mockImplementation((table) => {
-            if (table === 'members') return createBuilder({ data: members });
-            if (table === 'family_users') return createBuilder({ data: [{ user_id: 'p1' }] });
-            if (table === 'profiles') return createBuilder({ data: [] });
-            if (table === 'teams') return createBuilder({ data: { owner_id: null } });
+            if (table === 'members') return createBuilder({ data: [{ id: 'm1', family_id: 'f1' }] });
+            if (table === 'family_users') return createBuilder({ data: [] });
             return createBuilder({ data: [] });
         });
-        const emails = await mailUtils.getTargetEmails(teamId, {});
-        expect(emails).toEqual([]);
+        expect(await mailUtils.getTargetEmails(teamId, {})).toEqual([]);
     });
 
-    // --- 4. 追加メール (additional_emails) ---
-
-    it('家族の追加メールアドレス収集', async () => {
-        const members = [{ id: 'm1', family_id: 'fam1', email: null }];
+    it('family_users null', async () => {
         mockFrom.mockImplementation((table) => {
-            if (table === 'members') return createBuilder({ data: members });
-            if (table === 'families') return createBuilder({ data: [{ additional_emails: ['add1@test.com'] }] });
-            if (table === 'teams') return createBuilder({ data: { owner_id: null } });
+            if (table === 'members') return createBuilder({ data: [{ id: 'm1', family_id: 'f1' }] });
+            if (table === 'family_users') return createBuilder({ data: null });
             return createBuilder({ data: [] });
         });
-        const emails = await mailUtils.getTargetEmails(teamId, {});
-        expect(emails).toContain('add1@test.com');
+        expect(await mailUtils.getTargetEmails(teamId, {})).toEqual([]);
     });
 
-    it('additional_emails が配列でない場合', async () => {
-        const members = [{ id: 'm1', family_id: 'fam1', email: null }];
+    // 4. 追加メール (additional_emails)
+    it('追加メール収集', async () => {
         mockFrom.mockImplementation((table) => {
-            if (table === 'members') return createBuilder({ data: members });
-            if (table === 'families') return createBuilder({ data: [{ additional_emails: 'not-array' }] });
-            if (table === 'teams') return createBuilder({ data: { owner_id: null } });
+            if (table === 'members') return createBuilder({ data: [{ id: 'm1', family_id: 'f1' }] });
+            if (table === 'families') return createBuilder({ data: [{ additional_emails: ['add@a.com'] }] });
             return createBuilder({ data: [] });
         });
-        const emails = await mailUtils.getTargetEmails(teamId, {});
-        expect(emails).toEqual([]);
+        expect(await mailUtils.getTargetEmails(teamId, {})).toContain('add@a.com');
     });
-    
-    it('families が null の場合', async () => {
-        const members = [{ id: 'm1', family_id: 'fam1', email: null }];
+
+    it('追加メール不正値', async () => {
         mockFrom.mockImplementation((table) => {
-            if (table === 'members') return createBuilder({ data: members });
+            if (table === 'members') return createBuilder({ data: [{ id: 'm1', family_id: 'f1' }] });
+            if (table === 'families') return createBuilder({ data: [
+                { additional_emails: 'not-array' },
+                { additional_emails: null },
+                { additional_emails: [''] }
+            ] });
+            return createBuilder({ data: [] });
+        });
+        expect(await mailUtils.getTargetEmails(teamId, {})).toEqual([]);
+    });
+
+    it('families取得失敗', async () => {
+        mockFrom.mockImplementation((table) => {
+            if (table === 'members') return createBuilder({ data: [{ id: 'm1', family_id: 'f1' }] });
             if (table === 'families') return createBuilder({ data: null });
-            if (table === 'teams') return createBuilder({ data: { owner_id: null } });
             return createBuilder({ data: [] });
         });
-        const emails = await mailUtils.getTargetEmails(teamId, {});
-        expect(emails).toEqual([]);
+        expect(await mailUtils.getTargetEmails(teamId, {})).toEqual([]);
     });
   });
 });

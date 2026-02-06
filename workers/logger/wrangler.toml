@@ -1,0 +1,13 @@
+name = "audit-logger"
+main = "src/index.ts"
+compatibility_date = "2024-01-01"
+
+# D1データベースのバインディング
+[[d1_databases]]
+binding = "DB"
+database_name = "audit-db"
+database_id = "6751dea3-d080-4f2a-8d02-706b93407a4d"
+
+# 認証キー（環境変数）
+[vars]
+# AUTH_KEY はダッシュボードまたはsecretコマンドで設定します

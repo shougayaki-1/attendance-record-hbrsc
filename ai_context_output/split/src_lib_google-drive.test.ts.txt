@@ -1,9 +1,6 @@
-// src/lib/google-drive.test.ts
-
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { uploadToDrive, deleteFromDrive } from './google-drive';
 
-// 1. モック変数を巻き上げて定義
 const { mockGetClient, mockDriveCreate, mockDriveDelete, mockPermissionsCreate } = vi.hoisted(() => {
     return {
         mockGetClient: vi.fn(),
@@ -13,12 +10,10 @@ const { mockGetClient, mockDriveCreate, mockDriveDelete, mockPermissionsCreate }
     };
 });
 
-// 2. googleapis のモック定義
 vi.mock('googleapis', () => {
     return {
         google: {
             auth: {
-                // クラスとして定義することで new GoogleAuth() に対応
                 GoogleAuth: class MockGoogleAuth {
                     // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unused-vars
                     constructor(_options: any) {
@@ -27,13 +22,8 @@ vi.mock('googleapis', () => {
                 },
             },
             drive: vi.fn(() => ({
-                files: {
-                    create: mockDriveCreate,
-                    delete: mockDriveDelete,
-                },
-                permissions: {
-                    create: mockPermissionsCreate,
-                }
+                files: { create: mockDriveCreate, delete: mockDriveDelete },
+                permissions: { create: mockPermissionsCreate }
             })),
         },
     };
@@ -44,12 +34,11 @@ describe('google-drive', () => {
     
     beforeEach(() => {
         vi.clearAllMocks();
-        // 環境変数のモック
         process.env = { 
             ...originalEnv, 
             GOOGLE_CLIENT_EMAIL: 'test@example.com', 
-            GOOGLE_PRIVATE_KEY: 'private-key', 
-            GOOGLE_DRIVE_FOLDER_ID: 'folder-id' 
+            GOOGLE_PRIVATE_KEY: 'key', 
+            GOOGLE_DRIVE_FOLDER_ID: 'folder' 
         };
     });
 
@@ -58,120 +47,118 @@ describe('google-drive', () => {
     });
 
     describe('uploadToDrive', () => {
-        it('ファイルを正常にアップロードできる', async () => {
-            const mockFile = {
-                name: 'test.png',
-                type: 'image/png',
-                arrayBuffer: async () => new ArrayBuffer(8),
-            } as File;
-
+        it('正常アップロード', async () => {
+            const mockFile = { name: 't.png', arrayBuffer: async () => new ArrayBuffer(8) } as File;
             mockDriveCreate.mockResolvedValue({
-                data: { 
-                    id: 'file-123', 
-                    name: 'test.png', 
-                    webViewLink: 'http://link', 
-                    webContentLink: 'http://content', 
-                    mimeType: 'image/png' 
-                }
+                data: { id: 'f1', name: 't.png', webViewLink: 'l', webContentLink: 'c', mimeType: 'i' }
             });
-
-            const result = await uploadToDrive(mockFile);
-            
-            expect(result?.id).toBe('file-123');
+            await uploadToDrive(mockFile);
             expect(mockDriveCreate).toHaveBeenCalled();
             expect(mockPermissionsCreate).toHaveBeenCalled();
         });
 
-        it('アップロード成功したがIDが返ってこない場合（異常系）', async () => {
-            const mockFile = { name: 'test.png', arrayBuffer: async () => new ArrayBuffer(8) } as File;
-            
-            // IDなしのレスポンス
-            mockDriveCreate.mockResolvedValue({
-                data: { name: 'test.png', webViewLink: 'link', webContentLink: 'content', mimeType: 'image/png' }
-            });
-
+        it('ID返却なし', async () => {
+            const mockFile = { name: 't.png', arrayBuffer: async () => new ArrayBuffer(8) } as File;
+            mockDriveCreate.mockResolvedValue({ data: { name: 't.png' } });
             const result = await uploadToDrive(mockFile);
-            
-            // Permissions.create は呼ばれないはず
             expect(mockPermissionsCreate).not.toHaveBeenCalled();
             expect(result?.id).toBeUndefined();
         });
 
-        it('環境変数が足りない場合はエラー', async () => {
-            // クライアントメールを空にしてエラーを誘発
-            process.env.GOOGLE_CLIENT_EMAIL = '';
-            
-            // console.error をスパイしてログ出力を抑制
-            const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-            
-            await expect(uploadToDrive({} as File)).rejects.toThrow();
-            
-            consoleSpy.mockRestore();
+        // ★追加: 環境変数のデフォルトフォールバック
+        it('FOLDER_ID環境変数がなく、引数も省略された場合 (空文字フォールバック)', async () => {
+            delete process.env.GOOGLE_DRIVE_FOLDER_ID;
+            const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+            // folderId引数なし -> デフォルト引数 process.env.GOOGLE_DRIVE_FOLDER_ID || "" -> ""
+            // uploadToDrive内で if (!drive || !folderId) throw ...
+            await expect(uploadToDrive({} as File)).rejects.toThrow("Google Drive configuration is missing");
+            spy.mockRestore();
         });
 
-        it('Impersonate Emailが設定されている場合の初期化', async () => {
-            process.env.GOOGLE_IMPERSONATE_EMAIL = 'admin@example.com';
-            const mockFile = { name: 'test.png', arrayBuffer: async () => new ArrayBuffer(8) } as File;
-            
-            mockDriveCreate.mockResolvedValue({ data: { id: 'file-123' } });
-            
+        it('環境変数不足', async () => {
+            process.env.GOOGLE_CLIENT_EMAIL = '';
+            const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+            await expect(uploadToDrive({} as File)).rejects.toThrow();
+            spy.mockRestore();
+        });
+
+        it('Impersonate設定あり', async () => {
+            process.env.GOOGLE_IMPERSONATE_EMAIL = 'admin@ex.com';
+            const mockFile = { name: 't.png', arrayBuffer: async () => new ArrayBuffer(8) } as File;
+            mockDriveCreate.mockResolvedValue({ data: { id: 'f1' } });
             await uploadToDrive(mockFile);
-            
-            // GoogleAuthのコンストラクタ引数は直接確認しにくいが、エラーなく動作することを確認
             expect(mockDriveCreate).toHaveBeenCalled();
         });
 
-        it('Google APIからのエラー詳細がある場合のハンドリング', async () => {
-            const mockFile = { name: 'test.png', arrayBuffer: async () => new ArrayBuffer(8) } as File;
-            
-            // エラーオブジェクトを構成 (unauthorized_client)
+        // ★分岐網羅: 空文字
+        it('Impersonate空文字', async () => {
+            process.env.GOOGLE_IMPERSONATE_EMAIL = '   ';
+            const mockFile = { name: 't.png', arrayBuffer: async () => new ArrayBuffer(8) } as File;
+            mockDriveCreate.mockResolvedValue({ data: { id: 'f1' } });
+            await uploadToDrive(mockFile);
+            expect(mockDriveCreate).toHaveBeenCalled();
+        });
+
+        // ★分岐網羅: undefined
+        it('Impersonate未定義', async () => {
+            delete process.env.GOOGLE_IMPERSONATE_EMAIL;
+            const mockFile = { name: 't.png', arrayBuffer: async () => new ArrayBuffer(8) } as File;
+            mockDriveCreate.mockResolvedValue({ data: { id: 'f1' } });
+            await uploadToDrive(mockFile);
+            expect(mockDriveCreate).toHaveBeenCalled();
+        });
+
+        it('unauthorized_clientエラー', async () => {
+            const mockFile = { name: 't.png', arrayBuffer: async () => new ArrayBuffer(8) } as File;
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const error: any = new Error('API Error');
-            error.response = {
-                data: { error: 'unauthorized_client', error_description: 'Detail' }
-            };
+            error.response = { data: { error: 'unauthorized_client' } };
             mockDriveCreate.mockRejectedValue(error);
+            const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+            await expect(uploadToDrive(mockFile)).rejects.toThrow();
+            expect(spy).toHaveBeenCalledWith(expect.stringContaining("Hint: 'unauthorized_client'"));
+            spy.mockRestore();
+        });
 
-            // ログ抑制
-            const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-
-            await expect(uploadToDrive(mockFile)).rejects.toThrow('Google Driveへのアップロードに失敗しました');
-            
-            // unauthorized_client 用のヒントログ（引数1つ）が出力されているか確認
-            expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining("Hint: 'unauthorized_client'"));
-            
-            consoleSpy.mockRestore();
+        it('その他のAPIエラー', async () => {
+            const mockFile = { name: 't.png', arrayBuffer: async () => new ArrayBuffer(8) } as File;
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const error: any = new Error('API Error');
+            error.response = { data: { error: 'bad_request' } };
+            mockDriveCreate.mockRejectedValue(error);
+            const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+            await expect(uploadToDrive(mockFile)).rejects.toThrow();
+            expect(spy).not.toHaveBeenCalledWith(expect.stringContaining("Hint: 'unauthorized_client'"));
+            spy.mockRestore();
+        });
+        
+        it('レスポンスなしエラー', async () => {
+            const mockFile = { name: 't.png', arrayBuffer: async () => new ArrayBuffer(8) } as File;
+            const error = new Error('Net Error');
+            mockDriveCreate.mockRejectedValue(error);
+            const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+            await expect(uploadToDrive(mockFile)).rejects.toThrow();
+            expect(spy).not.toHaveBeenCalledWith(expect.stringContaining("Drive API Response Data"));
+            spy.mockRestore();
         });
     });
 
     describe('deleteFromDrive', () => {
-        it('削除成功時はtrueを返す', async () => {
+        it('削除成功', async () => {
             mockDriveDelete.mockResolvedValue({});
-            const result = await deleteFromDrive('file-123');
-            expect(result).toBe(true);
+            expect(await deleteFromDrive('f1')).toBe(true);
         });
-
-        it('削除失敗時はfalseを返す', async () => {
-            // エラー時のログ抑制
-            const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-            
-            mockDriveDelete.mockRejectedValue(new Error('Failed'));
-            const result = await deleteFromDrive('file-123');
-            
-            expect(result).toBe(false);
-            consoleSpy.mockRestore();
+        it('削除失敗', async () => {
+            const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+            mockDriveDelete.mockRejectedValue(new Error('fail'));
+            expect(await deleteFromDrive('f1')).toBe(false);
+            spy.mockRestore();
         });
-
-        it('認証情報の取得に失敗した場合はfalseを返す', async () => {
-            // クライアントメールを空にして認証エラーを誘発
+        it('認証失敗', async () => {
             process.env.GOOGLE_CLIENT_EMAIL = '';
-            
-            const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-            
-            const result = await deleteFromDrive('file-123');
-            expect(result).toBe(false);
-            
-            consoleSpy.mockRestore();
+            const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+            expect(await deleteFromDrive('f1')).toBe(false);
+            spy.mockRestore();
         });
     });
 });

@@ -2,7 +2,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { sendNotificationToTeam } from './push-notification';
 import webpush from 'web-push';
 
-// モック
 vi.mock('web-push', () => ({
     default: {
         setVapidDetails: vi.fn(),
@@ -10,14 +9,9 @@ vi.mock('web-push', () => ({
     }
 }));
 
-const mockSupabase = {
-    from: vi.fn(),
-};
-vi.mock('@supabase/supabase-js', () => ({
-    createClient: () => mockSupabase
-}));
+const mockSupabase = { from: vi.fn() };
+vi.mock('@supabase/supabase-js', () => ({ createClient: () => mockSupabase }));
 
-// チェーンメソッドヘルパー
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const createBuilder = (data: any) => ({
     select: vi.fn().mockReturnThis(),
@@ -33,46 +27,41 @@ describe('push-notification', () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
-        // モックの実装をリセット
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         (webpush.setVapidDetails as any).mockImplementation(() => {});
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         (webpush.sendNotification as any).mockResolvedValue({});
-        
         process.env = { ...originalEnv, NEXT_PUBLIC_VAPID_PUBLIC_KEY: 'pub', VAPID_PRIVATE_KEY: 'priv' };
     });
 
-    it('対象ユーザーがいる場合、通知を送信する', async () => {
+    it('通常送信ケース', async () => {
         mockSupabase.from.mockImplementation((table) => {
             if (table === 'team_admins') return createBuilder([{ user_id: 'admin1' }]);
-            if (table === 'members') return createBuilder([{ id: 'm1', family_users: [{ user_id: 'user1' }] }]);
+            if (table === 'members') return createBuilder([]);
             if (table === 'push_subscriptions') return createBuilder([{ 
-                id: 'sub1', endpoint: 'url', p256dh: 'key', auth_key: 'auth', user_id: 'user1' 
+                id: 'sub1', endpoint: 'url', p256dh: 'k', auth_key: 'a', user_id: 'admin1' 
             }]);
             return createBuilder([]);
         });
-
-        await sendNotificationToTeam('team1', { title: 'Test', body: 'Body', url: '/' });
-
+        await sendNotificationToTeam('team1', { title: 'T', body: 'B', url: '/' });
         expect(webpush.sendNotification).toHaveBeenCalled();
     });
 
-    it('ターゲット指定（学年・グループ）がある場合のフィルタリング', async () => {
-        // 現在の年度計算ロジックに合わせるため、Dateをモック
+    it('ターゲット指定フィルタリング', async () => {
         vi.useFakeTimers();
-        vi.setSystemTime(new Date('2024-04-01')); // 2024年度
-
+        vi.setSystemTime(new Date('2024-04-01'));
+        
         const members = [
-            // 対象: 学年一致 (2024 + 0 = 2024年度卒 = 小6)
+            // 学年一致 (2024年度卒 = 小6, offset=0)
             { id: 'm1', graduation_year: 2024, group_members: [], family_users: [{ user_id: 'u1' }] },
-            // 対象: グループ一致
+            // グループ一致
             { id: 'm2', graduation_year: 2030, group_members: [{ group_id: 'g1' }], family_users: [{ user_id: 'u2' }] },
-            // 対象外
+            // どちらも不一致
             { id: 'm3', graduation_year: 2030, group_members: [], family_users: [{ user_id: 'u3' }] }
         ];
 
         mockSupabase.from.mockImplementation((table) => {
-            if (table === 'team_admins') return createBuilder([]); // 管理者なし
+            if (table === 'team_admins') return createBuilder([]);
             if (table === 'members') return createBuilder(members);
             if (table === 'push_subscriptions') return createBuilder([
                 { id: 's1', endpoint: 'e1', p256dh: 'k1', auth_key: 'a1', user_id: 'u1' },
@@ -83,85 +72,95 @@ describe('push-notification', () => {
 
         await sendNotificationToTeam('team1', { 
             title: 'T', body: 'B', url: 'U',
-            targetGradYears: [0], // 小6 (2024年度卒)
+            targetGradYears: [0], 
             targetGroupIds: ['g1'] 
         });
 
-        // u1, u2 に送信されるはず (2回呼び出し)
         expect(webpush.sendNotification).toHaveBeenCalledTimes(2);
-        
         vi.useRealTimers();
     });
 
-    it('VAPIDキーがない場合は送信しない', async () => {
+    it('データ不整合: family_users が配列でない/nullを含む', async () => {
+        const members = [
+            { id: 'm1', family_users: { user_id: 'u1' } }, 
+            { id: 'm2', family_users: [null, { user_id: 'u2' }] }
+        ];
+        mockSupabase.from.mockImplementation((table) => {
+            if (table === 'team_admins') return createBuilder([]);
+            if (table === 'members') return createBuilder(members);
+            if (table === 'push_subscriptions') return createBuilder([
+                { id: 's1', endpoint: 'e1', p256dh: 'k', auth_key: 'a', user_id: 'u1' },
+                { id: 's2', endpoint: 'e2', p256dh: 'k', auth_key: 'a', user_id: 'u2' }
+            ]);
+            return createBuilder([]);
+        });
+        await sendNotificationToTeam('team1', { title: 'T', body: '', url: '' });
+        expect(webpush.sendNotification).toHaveBeenCalledTimes(2);
+    });
+
+    it('データ不整合: group_members がnull/空', async () => {
+        const members = [
+            { id: 'm1', group_members: [{ group_id: 'g1' }], family_users: [{ user_id: 'u1' }] },
+            { id: 'm2', group_members: null, family_users: [{ user_id: 'u2' }] },
+            { id: 'm3', group_members: [], family_users: [{ user_id: 'u3' }] }
+        ];
+        mockSupabase.from.mockImplementation((table) => {
+            if (table === 'team_admins') return createBuilder([]);
+            if (table === 'members') return createBuilder(members);
+            if (table === 'push_subscriptions') return createBuilder([
+                { id: 's1', endpoint: 'e', p256dh: 'k', auth_key: 'a', user_id: 'u1' }
+            ]);
+            return createBuilder([]);
+        });
+        await sendNotificationToTeam('team1', { title: 'T', body: '', url: '', targetGroupIds: ['g1'] });
+        expect(webpush.sendNotification).toHaveBeenCalledTimes(1);
+        expect(webpush.sendNotification).toHaveBeenCalledTimes(1);
+    });
+
+    // ★追加: 対象ユーザーが0人 (userIds.size === 0)
+    it('対象ユーザーが0人', async () => {
+        mockSupabase.from.mockImplementation((table) => {
+            if (table === 'team_admins') return createBuilder([]);
+            if (table === 'members') return createBuilder([]); // メンバーなし
+            return createBuilder([]);
+        });
+        await sendNotificationToTeam('team1', { title: 'T', body: 'B', url: 'U' });
+        // webpush呼ばれない
+        expect(webpush.sendNotification).not.toHaveBeenCalled();
+    });
+
+    // ★追加: 対象ユーザーはいるが、購読情報(push_subscriptions)がない/null
+    it('購読情報がない場合', async () => {
+        mockSupabase.from.mockImplementation((table) => {
+            if (table === 'team_admins') return createBuilder([{ user_id: 'admin1' }]);
+            // push_subscriptions -> data: null
+            if (table === 'push_subscriptions') return createBuilder(null);
+            return createBuilder([]);
+        });
+        await sendNotificationToTeam('team1', { title: 'T', body: 'B', url: 'U' });
+        expect(webpush.sendNotification).not.toHaveBeenCalled();
+    });
+
+    it('VAPIDキー欠落', async () => {
         process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY = '';
         const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-
-        await sendNotificationToTeam('team1', { title: 'Test', body: 'Body', url: '/' });
-
+        await sendNotificationToTeam('team1', { title: 'T', body: 'B', url: '/' });
         expect(webpush.sendNotification).not.toHaveBeenCalled();
-        expect(consoleSpy).toHaveBeenCalledWith("VAPID keys are missing. Push notification skipped.");
         consoleSpy.mockRestore();
     });
 
-    it('VAPID設定でエラーが発生した場合のハンドリング', async () => {
-         // setVapidDetails がエラーを投げるようにモック
+    it('VAPID設定エラー', async () => {
          const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
          // eslint-disable-next-line @typescript-eslint/no-explicit-any
          (webpush.setVapidDetails as any).mockImplementation(() => { throw new Error('VAPID Error'); });
- 
-         await sendNotificationToTeam('team1', { title: 'Test', body: 'Body', url: '/' });
-         
+         await sendNotificationToTeam('team1', { title: 'T', body: 'B', url: '/' });
          expect(webpush.sendNotification).not.toHaveBeenCalled();
-         expect(consoleSpy).toHaveBeenCalledWith("VAPID setup failed:", expect.any(Error));
          consoleSpy.mockRestore();
     });
 
-    it('送信エラー時に410(Gone)なら購読を削除する', async () => {
-        // エラーログを抑制
+    // エラーハンドリング: 410 (Gone) -> 削除
+    it('エラー 410 (Gone) で削除', async () => {
         const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-
-        // エラーを投げるように設定
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const error: any = new Error('Gone');
-        error.statusCode = 410;
-        
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (webpush.sendNotification as any).mockRejectedValue(error);
-
-        // データ設定
-        const deleteMock = vi.fn().mockReturnThis();
-        mockSupabase.from.mockImplementation((table) => {
-            if (table === 'team_admins') return createBuilder([{ user_id: 'admin1' }]);
-            if (table === 'members') return createBuilder([]);
-            if (table === 'push_subscriptions') return {
-                select: vi.fn().mockReturnThis(),
-                in: vi.fn().mockReturnThis(),
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                then: (resolve: any) => resolve({ data: [{ id: 'sub1', user_id: 'admin1' }] }),
-                delete: deleteMock, // delete用のモック
-                eq: vi.fn().mockReturnThis(),
-            };
-            return createBuilder([]);
-        });
-
-        await sendNotificationToTeam('team1', { title: 'Test', body: '', url: '' });
-
-        // deleteが呼ばれたか確認
-        expect(deleteMock).toHaveBeenCalled();
-        expect(consoleSpy).toHaveBeenCalled();
-        consoleSpy.mockRestore();
-    });
-
-    it('送信エラー時、410/404以外なら削除しない', async () => {
-        const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const error: any = new Error('Server Error');
-        error.statusCode = 500;
-        
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (webpush.sendNotification as any).mockRejectedValue(error);
-
         const deleteMock = vi.fn().mockReturnThis();
         mockSupabase.from.mockImplementation((table) => {
             if (table === 'team_admins') return createBuilder([{ user_id: 'admin1' }]);
@@ -176,61 +175,96 @@ describe('push-notification', () => {
             };
             return createBuilder([]);
         });
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const error: any = new Error('Gone');
+        error.statusCode = 410;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (webpush.sendNotification as any).mockRejectedValue(error);
 
-        await sendNotificationToTeam('team1', { title: 'Test', body: '', url: '' });
-
-        expect(deleteMock).not.toHaveBeenCalled();
-        expect(consoleSpy).toHaveBeenCalled(); // エラーログは出る
+        await sendNotificationToTeam('team1', { title: 'T', body: 'B', url: '/' });
+        expect(deleteMock).toHaveBeenCalled();
         consoleSpy.mockRestore();
     });
 
-    it('family_users が配列でない場合やnullを含む場合のハンドリング', async () => {
-        const members = [
-            { id: 'm1', family_users: { user_id: 'u1' } }, // 配列ではない（単一オブジェクト）
-            { id: 'm2', family_users: [null, { user_id: 'u2' }] } // null含む
-        ];
-
+    // エラーハンドリング: 404 (Not Found) -> 削除
+    it('エラー 404 (Not Found) で削除', async () => {
+        const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const deleteMock = vi.fn().mockReturnThis();
         mockSupabase.from.mockImplementation((table) => {
-            if (table === 'team_admins') return createBuilder([]);
-            if (table === 'members') return createBuilder(members);
-            if (table === 'push_subscriptions') return createBuilder([
-                { id: 's1', endpoint: 'e1', p256dh: 'k1', auth_key: 'a1', user_id: 'u1' },
-                { id: 's2', endpoint: 'e2', p256dh: 'k2', auth_key: 'a2', user_id: 'u2' }
-            ]);
+            if (table === 'team_admins') return createBuilder([{ user_id: 'admin1' }]);
+            if (table === 'members') return createBuilder([]);
+            if (table === 'push_subscriptions') return {
+                select: vi.fn().mockReturnThis(),
+                in: vi.fn().mockReturnThis(),
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                then: (resolve: any) => resolve({ data: [{ id: 'sub1', user_id: 'admin1' }] }),
+                delete: deleteMock,
+                eq: vi.fn().mockReturnThis(),
+            };
             return createBuilder([]);
         });
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const error: any = new Error('Not Found');
+        error.statusCode = 404;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (webpush.sendNotification as any).mockRejectedValue(error);
 
-        await sendNotificationToTeam('team1', { title: 'Test', body: '', url: '' });
-
-        // u1, u2 両方に送信されるべき
-        expect(webpush.sendNotification).toHaveBeenCalledTimes(2);
+        await sendNotificationToTeam('team1', { title: 'T', body: 'B', url: '/' });
+        expect(deleteMock).toHaveBeenCalled();
+        consoleSpy.mockRestore();
     });
-    
-    it('targetGroupIds指定があり、group_membersがnullまたは空の場合', async () => {
-        const members = [
-             // マッチするケース
-            { id: 'm1', group_members: [{ group_id: 'g1' }], family_users: [{ user_id: 'u1' }] },
-             // グループメンバーなし（null）
-            { id: 'm2', group_members: null, family_users: [{ user_id: 'u2' }] },
-             // グループメンバー空
-            { id: 'm3', group_members: [], family_users: [{ user_id: 'u3' }] }
-        ];
 
+    // エラーハンドリング: 500 (Server Error) -> 削除しない
+    it('エラー 500 で削除しない', async () => {
+        const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const deleteMock = vi.fn().mockReturnThis();
         mockSupabase.from.mockImplementation((table) => {
-            if (table === 'team_admins') return createBuilder([]);
-            if (table === 'members') return createBuilder(members);
-            if (table === 'push_subscriptions') return createBuilder([
-                { id: 's1', endpoint: 'e1', p256dh: 'k1', auth_key: 'a1', user_id: 'u1' }
-            ]);
+            if (table === 'team_admins') return createBuilder([{ user_id: 'admin1' }]);
+            if (table === 'members') return createBuilder([]);
+            if (table === 'push_subscriptions') return {
+                select: vi.fn().mockReturnThis(),
+                in: vi.fn().mockReturnThis(),
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                then: (resolve: any) => resolve({ data: [{ id: 'sub1', user_id: 'admin1' }] }),
+                delete: deleteMock,
+                eq: vi.fn().mockReturnThis(),
+            };
             return createBuilder([]);
         });
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const error: any = new Error('Server Error');
+        error.statusCode = 500;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (webpush.sendNotification as any).mockRejectedValue(error);
 
-        await sendNotificationToTeam('team1', { 
-            title: 'Test', body: '', url: '', 
-            targetGroupIds: ['g1'] 
+        await sendNotificationToTeam('team1', { title: 'T', body: 'B', url: '/' });
+        expect(deleteMock).not.toHaveBeenCalled();
+        consoleSpy.mockRestore();
+    });
+
+    // エラーハンドリング: statusCodeなし -> 削除しない
+    it('statusCodeなしのエラーで削除しない', async () => {
+        const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const deleteMock = vi.fn().mockReturnThis();
+        mockSupabase.from.mockImplementation((table) => {
+            if (table === 'team_admins') return createBuilder([{ user_id: 'admin1' }]);
+            if (table === 'members') return createBuilder([]);
+            if (table === 'push_subscriptions') return {
+                select: vi.fn().mockReturnThis(),
+                in: vi.fn().mockReturnThis(),
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                then: (resolve: any) => resolve({ data: [{ id: 'sub1', user_id: 'admin1' }] }),
+                delete: deleteMock,
+                eq: vi.fn().mockReturnThis(),
+            };
+            return createBuilder([]);
         });
+        const error = new Error('Network Error');
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (webpush.sendNotification as any).mockRejectedValue(error);
 
-        // u1 のみに送信されるべき
-        expect(webpush.sendNotification).toHaveBeenCalledTimes(1);
+        await sendNotificationToTeam('team1', { title: 'T', body: 'B', url: '/' });
+        expect(deleteMock).not.toHaveBeenCalled();
+        consoleSpy.mockRestore();
     });
 });

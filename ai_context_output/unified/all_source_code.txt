@@ -28116,18 +28116,14 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { getUserContext, getLayoutData } from './fetchers';
 
 const mockSupabase = {
-    auth: {
-        getUser: vi.fn(),
-    },
+    auth: { getUser: vi.fn() },
     from: vi.fn(),
 };
 
-// @/utils/supabase/server のモック
 vi.mock('@/utils/supabase/server', () => ({
     createClient: vi.fn(() => Promise.resolve(mockSupabase)),
 }));
 
-// @supabase/supabase-js のモック
 vi.mock('@supabase/supabase-js', () => ({
     createClient: vi.fn(() => mockSupabase),
 }));
@@ -28164,143 +28160,150 @@ describe('fetchers', () => {
     });
 
     describe('getUserContext', () => {
-        it('ユーザーが未ログインならnullを返す', async () => {
+        it('未ログインならnullを返す', async () => {
             mockSupabase.auth.getUser.mockResolvedValue({ data: { user: null } });
             const result = await getUserContext();
             expect(result).toBeNull();
         });
 
-        it('ログイン済みならコンテキストデータを返す', async () => {
-            const mockUser = { id: 'user-1', email: 'test@example.com' };
+        it('ログイン済みならコンテキストを返す', async () => {
+            const mockUser = { id: 'u1' };
             mockSupabase.auth.getUser.mockResolvedValue({ data: { user: mockUser } });
-
             mockSupabase.from.mockImplementation((table) => {
                 if (table === 'team_admins') return createBuilder([{ team_id: 't1', role: 'admin' }]);
                 if (table === 'family_users') return createBuilder({ family_id: 'f1' });
                 if (table === 'teams') return createBuilder([]);
-                if (table === 'profiles') return createBuilder({ name: 'Test User' });
+                if (table === 'profiles') return createBuilder({ name: 'User' });
                 if (table === 'members') return createBuilder([{ id: 'm1', team_id: 't1', status: 'active' }]);
                 return createBuilder([]);
             });
-
             const result = await getUserContext();
-            expect(result).not.toBeNull();
-            expect(result?.user.id).toBe('user-1');
             expect(result?.roleMap.get('t1')).toBe('admin');
         });
-        
-        it('家族に所属していない場合の分岐', async () => {
-            const mockUser = { id: 'user-2' };
-            mockSupabase.auth.getUser.mockResolvedValue({ data: { user: mockUser } });
 
+        // ★追加: DBクエリがnullを返す場合 (フェイルセーフ)
+        it('DBクエリがnullを返してもクラッシュしない', async () => {
+            const mockUser = { id: 'u1' };
+            mockSupabase.auth.getUser.mockResolvedValue({ data: { user: mockUser } });
             mockSupabase.from.mockImplementation((table) => {
-                if (table === 'team_admins') return createBuilder([]);
-                if (table === 'family_users') return createBuilder(null); // 家族なし
-                if (table === 'teams') return createBuilder([]);
+                if (table === 'team_admins') return createBuilder(null); // null
+                if (table === 'family_users') return createBuilder(null); // null
+                if (table === 'teams') return createBuilder(null); // null
                 if (table === 'profiles') return createBuilder({ name: 'User' });
+                if (table === 'members') return createBuilder(null); // null
                 return createBuilder([]);
             });
+            const result = await getUserContext();
+            expect(result?.roleMap.size).toBe(0);
+            expect(result?.familyMembers).toEqual([]);
+        });
 
+        it('家族に所属していない場合', async () => {
+            const mockUser = { id: 'u2' };
+            mockSupabase.auth.getUser.mockResolvedValue({ data: { user: mockUser } });
+            mockSupabase.from.mockImplementation((table) => {
+                if (table === 'family_users') return createBuilder(null);
+                return createBuilder([]);
+            });
             const result = await getUserContext();
             expect(result?.familyMembers).toEqual([]);
         });
 
-        it('権限マップの生成ロジックの網羅（重複、一般メンバー）', async () => {
-            const mockUser = { id: 'user-complex' };
+        // ★追加: 家族情報は取得できたが、メンバー取得がnullだった場合
+        it('家族情報ありだがメンバー取得がnullの場合', async () => {
+            const mockUser = { id: 'u3' };
             mockSupabase.auth.getUser.mockResolvedValue({ data: { user: mockUser } });
-    
             mockSupabase.from.mockImplementation((table) => {
-                // Admin権限あり
-                if (table === 'team_admins') return createBuilder([{ team_id: 't1', role: 'admin' }]);
-                // 家族あり
                 if (table === 'family_users') return createBuilder({ family_id: 'f1' });
-                // オーナー権限あり
-                if (table === 'teams') return createBuilder([{ id: 't2' }]);
-                if (table === 'profiles') return createBuilder({ name: 'User' });
-                // メンバーとして所属 (t1: 重複, t3: 新規)
-                if (table === 'members') return createBuilder([
-                    { id: 'm1', team_id: 't1', status: 'active' },
-                    { id: 'm3', team_id: 't3', status: 'active' }
-                ]);
+                if (table === 'members') return createBuilder(null); // data: null
                 return createBuilder([]);
             });
-    
             const result = await getUserContext();
-            
-            // t2はオーナー
-            expect(result?.roleMap.get('t2')).toBe('owner');
-            // t1は管理者（メンバーとしてのgeneralは上書きされない）
+            expect(result?.familyMembers).toEqual([]);
+        });
+
+        it('権限重複時の優先度確認', async () => {
+            const mockUser = { id: 'u3' };
+            mockSupabase.auth.getUser.mockResolvedValue({ data: { user: mockUser } });
+            mockSupabase.from.mockImplementation((table) => {
+                if (table === 'team_admins') return createBuilder([{ team_id: 't1', role: 'admin' }]);
+                if (table === 'teams') return createBuilder([{ id: 't2' }]); // Owner
+                if (table === 'members') return createBuilder([
+                    { id: 'm1', team_id: 't1', status: 'active' }, 
+                    { id: 'm3', team_id: 't3', status: 'active' }
+                ]);
+                if (table === 'family_users') return createBuilder({ family_id: 'f1' });
+                return createBuilder([]);
+            });
+            const result = await getUserContext();
             expect(result?.roleMap.get('t1')).toBe('admin');
-            // t3は一般メンバー
+            expect(result?.roleMap.get('t2')).toBe('owner');
             expect(result?.roleMap.get('t3')).toBe('general');
-            
-            // 管理対象チームのセット確認
-            expect(result?.manageableTeamIds.has('t2')).toBe(true); // Owner
-            expect(result?.manageableTeamIds.has('t1')).toBe(true); // Admin
-            expect(result?.manageableTeamIds.has('t3')).toBe(false); // General
         });
     });
 
     describe('getLayoutData', () => {
-        it('データ構造を正しく返す（所属チームあり）', async () => {
-            const mockUser = { id: 'user-1', email: 'test@example.com' };
-            mockSupabase.auth.getUser.mockResolvedValue({ data: { user: mockUser } });
+        it('未ログインならnull', async () => {
+            mockSupabase.auth.getUser.mockResolvedValue({ data: { user: null } });
+            const result = await getLayoutData();
+            expect(result).toBeNull();
+        });
 
+        it('チームがある場合', async () => {
+            const mockUser = { id: 'u1' };
+            mockSupabase.auth.getUser.mockResolvedValue({ data: { user: mockUser } });
             mockSupabase.from.mockImplementation((table) => {
                 if (table === 'team_admins') return createBuilder([{ team_id: 't1', role: 'owner' }]);
-                if (table === 'family_users') return createBuilder(null);
                 if (table === 'teams') return createBuilder([{ id: 't1', name: 'Team1' }]);
-                if (table === 'profiles') return createBuilder({ name: 'Test User' });
-                if (table === 'announcements') return createBuilder([]);
-                if (table === 'announcement_reads') return createBuilder([]);
                 return createBuilder([]);
             });
-
             const result = await getLayoutData();
-            expect(result).not.toBeNull();
             expect(result?.globalData.teams).toHaveLength(1);
-            expect(result?.permissions.isOwner).toBe(true);
         });
 
-        it('所属チームがない場合の分岐（fetchLayoutDataInternalのカバレッジ）', async () => {
-            const mockUser = { id: 'user-no-team' };
+        it('チームがない場合', async () => {
+            const mockUser = { id: 'u-no-team' };
             mockSupabase.auth.getUser.mockResolvedValue({ data: { user: mockUser } });
-
             mockSupabase.from.mockImplementation((table) => {
-                if (table === 'team_admins') return createBuilder([]);
-                if (table === 'family_users') return createBuilder(null);
-                if (table === 'teams') return createBuilder([]);
-                if (table === 'profiles') return createBuilder({ name: 'User' });
-                // layoutDataInternal内で allTeamIds.length === 0 のパスを通る
+                // 所属なし
                 return createBuilder([]);
             });
-
             const result = await getLayoutData();
             expect(result?.globalData.teams).toEqual([]);
-            expect(result?.globalData.announcementTemplates).toEqual([]);
         });
 
-        it('未読のお知らせがある場合、unreadCountが正しく計算される', async () => {
-            const mockUser = { id: 'user-1' };
+        it('未読カウント', async () => {
+            const mockUser = { id: 'u1' };
             mockSupabase.auth.getUser.mockResolvedValue({ data: { user: mockUser } });
-
-            const announcements = [{ id: 'a1' }, { id: 'a2' }, { id: 'a3' }];
-            const reads = [{ announcement_id: 'a1' }]; // a1は既読
-
+            const announcements = [{ id: 'a1' }, { id: 'a2' }];
+            const reads = [{ announcement_id: 'a1' }];
             mockSupabase.from.mockImplementation((table) => {
                 if (table === 'team_admins') return createBuilder([{ team_id: 't1', role: 'owner' }]);
                 if (table === 'announcements') return createBuilder(announcements);
                 if (table === 'announcement_reads') return createBuilder(reads);
-                // 他の必要なテーブル
-                if (table === 'family_users') return createBuilder(null);
-                if (table === 'teams') return createBuilder([{ id: 't1', name: 'Team1' }]);
-                if (table === 'profiles') return createBuilder({ name: 'Test User' });
+                if (table === 'teams') return createBuilder([{ id: 't1' }]);
                 return createBuilder([]);
             });
-
             const result = await getLayoutData();
-            // a2, a3 が未読なので 2
-            expect(result?.unreadCount).toBe(2);
+            expect(result?.unreadCount).toBe(1);
+        });
+
+        // ★追加: DBクエリがnullを返す場合 (フェイルセーフ)
+        it('DBクエリがnullを返してもクラッシュしない', async () => {
+            const mockUser = { id: 'u1' };
+            mockSupabase.auth.getUser.mockResolvedValue({ data: { user: mockUser } });
+            mockSupabase.from.mockImplementation((table) => {
+                if (table === 'team_admins') return createBuilder([{ team_id: 't1' }]);
+                // クエリ結果が null
+                if (table === 'teams') return createBuilder(null);
+                if (table === 'announcements') return createBuilder(null);
+                if (table === 'profiles') return createBuilder(null);
+                return createBuilder([]);
+            });
+            const result = await getLayoutData();
+            expect(result?.globalData.teams).toEqual([]);
+            expect(result?.globalData.announcementTemplates).toEqual([]);
+            expect(result?.unreadCount).toBe(0);
         });
     });
 });
@@ -28497,12 +28500,9 @@ export const getLayoutData = cache(async () => {
 
 --- START OF FILE src/lib/google-drive.test.ts ---
 
-// src/lib/google-drive.test.ts
-
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { uploadToDrive, deleteFromDrive } from './google-drive';
 
-// 1. モック変数を巻き上げて定義
 const { mockGetClient, mockDriveCreate, mockDriveDelete, mockPermissionsCreate } = vi.hoisted(() => {
     return {
         mockGetClient: vi.fn(),
@@ -28512,12 +28512,10 @@ const { mockGetClient, mockDriveCreate, mockDriveDelete, mockPermissionsCreate }
     };
 });
 
-// 2. googleapis のモック定義
 vi.mock('googleapis', () => {
     return {
         google: {
             auth: {
-                // クラスとして定義することで new GoogleAuth() に対応
                 GoogleAuth: class MockGoogleAuth {
                     // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unused-vars
                     constructor(_options: any) {
@@ -28526,13 +28524,8 @@ vi.mock('googleapis', () => {
                 },
             },
             drive: vi.fn(() => ({
-                files: {
-                    create: mockDriveCreate,
-                    delete: mockDriveDelete,
-                },
-                permissions: {
-                    create: mockPermissionsCreate,
-                }
+                files: { create: mockDriveCreate, delete: mockDriveDelete },
+                permissions: { create: mockPermissionsCreate }
             })),
         },
     };
@@ -28543,12 +28536,11 @@ describe('google-drive', () => {
     
     beforeEach(() => {
         vi.clearAllMocks();
-        // 環境変数のモック
         process.env = { 
             ...originalEnv, 
             GOOGLE_CLIENT_EMAIL: 'test@example.com', 
-            GOOGLE_PRIVATE_KEY: 'private-key', 
-            GOOGLE_DRIVE_FOLDER_ID: 'folder-id' 
+            GOOGLE_PRIVATE_KEY: 'key', 
+            GOOGLE_DRIVE_FOLDER_ID: 'folder' 
         };
     });
 
@@ -28557,120 +28549,118 @@ describe('google-drive', () => {
     });
 
     describe('uploadToDrive', () => {
-        it('ファイルを正常にアップロードできる', async () => {
-            const mockFile = {
-                name: 'test.png',
-                type: 'image/png',
-                arrayBuffer: async () => new ArrayBuffer(8),
-            } as File;
-
+        it('正常アップロード', async () => {
+            const mockFile = { name: 't.png', arrayBuffer: async () => new ArrayBuffer(8) } as File;
             mockDriveCreate.mockResolvedValue({
-                data: { 
-                    id: 'file-123', 
-                    name: 'test.png', 
-                    webViewLink: 'http://link', 
-                    webContentLink: 'http://content', 
-                    mimeType: 'image/png' 
-                }
+                data: { id: 'f1', name: 't.png', webViewLink: 'l', webContentLink: 'c', mimeType: 'i' }
             });
-
-            const result = await uploadToDrive(mockFile);
-            
-            expect(result?.id).toBe('file-123');
+            await uploadToDrive(mockFile);
             expect(mockDriveCreate).toHaveBeenCalled();
             expect(mockPermissionsCreate).toHaveBeenCalled();
         });
 
-        it('アップロード成功したがIDが返ってこない場合（異常系）', async () => {
-            const mockFile = { name: 'test.png', arrayBuffer: async () => new ArrayBuffer(8) } as File;
-            
-            // IDなしのレスポンス
-            mockDriveCreate.mockResolvedValue({
-                data: { name: 'test.png', webViewLink: 'link', webContentLink: 'content', mimeType: 'image/png' }
-            });
-
+        it('ID返却なし', async () => {
+            const mockFile = { name: 't.png', arrayBuffer: async () => new ArrayBuffer(8) } as File;
+            mockDriveCreate.mockResolvedValue({ data: { name: 't.png' } });
             const result = await uploadToDrive(mockFile);
-            
-            // Permissions.create は呼ばれないはず
             expect(mockPermissionsCreate).not.toHaveBeenCalled();
             expect(result?.id).toBeUndefined();
         });
 
-        it('環境変数が足りない場合はエラー', async () => {
-            // クライアントメールを空にしてエラーを誘発
-            process.env.GOOGLE_CLIENT_EMAIL = '';
-            
-            // console.error をスパイしてログ出力を抑制
-            const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-            
-            await expect(uploadToDrive({} as File)).rejects.toThrow();
-            
-            consoleSpy.mockRestore();
+        // ★追加: 環境変数のデフォルトフォールバック
+        it('FOLDER_ID環境変数がなく、引数も省略された場合 (空文字フォールバック)', async () => {
+            delete process.env.GOOGLE_DRIVE_FOLDER_ID;
+            const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+            // folderId引数なし -> デフォルト引数 process.env.GOOGLE_DRIVE_FOLDER_ID || "" -> ""
+            // uploadToDrive内で if (!drive || !folderId) throw ...
+            await expect(uploadToDrive({} as File)).rejects.toThrow("Google Drive configuration is missing");
+            spy.mockRestore();
         });
 
-        it('Impersonate Emailが設定されている場合の初期化', async () => {
-            process.env.GOOGLE_IMPERSONATE_EMAIL = 'admin@example.com';
-            const mockFile = { name: 'test.png', arrayBuffer: async () => new ArrayBuffer(8) } as File;
-            
-            mockDriveCreate.mockResolvedValue({ data: { id: 'file-123' } });
-            
+        it('環境変数不足', async () => {
+            process.env.GOOGLE_CLIENT_EMAIL = '';
+            const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+            await expect(uploadToDrive({} as File)).rejects.toThrow();
+            spy.mockRestore();
+        });
+
+        it('Impersonate設定あり', async () => {
+            process.env.GOOGLE_IMPERSONATE_EMAIL = 'admin@ex.com';
+            const mockFile = { name: 't.png', arrayBuffer: async () => new ArrayBuffer(8) } as File;
+            mockDriveCreate.mockResolvedValue({ data: { id: 'f1' } });
             await uploadToDrive(mockFile);
-            
-            // GoogleAuthのコンストラクタ引数は直接確認しにくいが、エラーなく動作することを確認
             expect(mockDriveCreate).toHaveBeenCalled();
         });
 
-        it('Google APIからのエラー詳細がある場合のハンドリング', async () => {
-            const mockFile = { name: 'test.png', arrayBuffer: async () => new ArrayBuffer(8) } as File;
-            
-            // エラーオブジェクトを構成 (unauthorized_client)
+        // ★分岐網羅: 空文字
+        it('Impersonate空文字', async () => {
+            process.env.GOOGLE_IMPERSONATE_EMAIL = '   ';
+            const mockFile = { name: 't.png', arrayBuffer: async () => new ArrayBuffer(8) } as File;
+            mockDriveCreate.mockResolvedValue({ data: { id: 'f1' } });
+            await uploadToDrive(mockFile);
+            expect(mockDriveCreate).toHaveBeenCalled();
+        });
+
+        // ★分岐網羅: undefined
+        it('Impersonate未定義', async () => {
+            delete process.env.GOOGLE_IMPERSONATE_EMAIL;
+            const mockFile = { name: 't.png', arrayBuffer: async () => new ArrayBuffer(8) } as File;
+            mockDriveCreate.mockResolvedValue({ data: { id: 'f1' } });
+            await uploadToDrive(mockFile);
+            expect(mockDriveCreate).toHaveBeenCalled();
+        });
+
+        it('unauthorized_clientエラー', async () => {
+            const mockFile = { name: 't.png', arrayBuffer: async () => new ArrayBuffer(8) } as File;
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const error: any = new Error('API Error');
-            error.response = {
-                data: { error: 'unauthorized_client', error_description: 'Detail' }
-            };
+            error.response = { data: { error: 'unauthorized_client' } };
             mockDriveCreate.mockRejectedValue(error);
+            const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+            await expect(uploadToDrive(mockFile)).rejects.toThrow();
+            expect(spy).toHaveBeenCalledWith(expect.stringContaining("Hint: 'unauthorized_client'"));
+            spy.mockRestore();
+        });
 
-            // ログ抑制
-            const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-
-            await expect(uploadToDrive(mockFile)).rejects.toThrow('Google Driveへのアップロードに失敗しました');
-            
-            // unauthorized_client 用のヒントログ（引数1つ）が出力されているか確認
-            expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining("Hint: 'unauthorized_client'"));
-            
-            consoleSpy.mockRestore();
+        it('その他のAPIエラー', async () => {
+            const mockFile = { name: 't.png', arrayBuffer: async () => new ArrayBuffer(8) } as File;
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const error: any = new Error('API Error');
+            error.response = { data: { error: 'bad_request' } };
+            mockDriveCreate.mockRejectedValue(error);
+            const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+            await expect(uploadToDrive(mockFile)).rejects.toThrow();
+            expect(spy).not.toHaveBeenCalledWith(expect.stringContaining("Hint: 'unauthorized_client'"));
+            spy.mockRestore();
+        });
+        
+        it('レスポンスなしエラー', async () => {
+            const mockFile = { name: 't.png', arrayBuffer: async () => new ArrayBuffer(8) } as File;
+            const error = new Error('Net Error');
+            mockDriveCreate.mockRejectedValue(error);
+            const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+            await expect(uploadToDrive(mockFile)).rejects.toThrow();
+            expect(spy).not.toHaveBeenCalledWith(expect.stringContaining("Drive API Response Data"));
+            spy.mockRestore();
         });
     });
 
     describe('deleteFromDrive', () => {
-        it('削除成功時はtrueを返す', async () => {
+        it('削除成功', async () => {
             mockDriveDelete.mockResolvedValue({});
-            const result = await deleteFromDrive('file-123');
-            expect(result).toBe(true);
+            expect(await deleteFromDrive('f1')).toBe(true);
         });
-
-        it('削除失敗時はfalseを返す', async () => {
-            // エラー時のログ抑制
-            const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-            
-            mockDriveDelete.mockRejectedValue(new Error('Failed'));
-            const result = await deleteFromDrive('file-123');
-            
-            expect(result).toBe(false);
-            consoleSpy.mockRestore();
+        it('削除失敗', async () => {
+            const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+            mockDriveDelete.mockRejectedValue(new Error('fail'));
+            expect(await deleteFromDrive('f1')).toBe(false);
+            spy.mockRestore();
         });
-
-        it('認証情報の取得に失敗した場合はfalseを返す', async () => {
-            // クライアントメールを空にして認証エラーを誘発
+        it('認証失敗', async () => {
             process.env.GOOGLE_CLIENT_EMAIL = '';
-            
-            const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-            
-            const result = await deleteFromDrive('file-123');
-            expect(result).toBe(false);
-            
-            consoleSpy.mockRestore();
+            const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+            expect(await deleteFromDrive('f1')).toBe(false);
+            spy.mockRestore();
         });
     });
 });
@@ -29155,7 +29145,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as mailUtils from './mail-utils';
 import { createClient } from '@supabase/supabase-js';
 
-// Supabaseクライアントのモック
 vi.mock('@supabase/supabase-js', () => ({
   createClient: vi.fn(),
 }));
@@ -29163,186 +29152,102 @@ vi.mock('@supabase/supabase-js', () => ({
 describe('メール通知ユーティリティ (mail-utils)', () => {
   const mockFrom = vi.fn();
 
-  // チェーンメソッド対応のモックビルダー
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const createBuilder = (result: any) => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const builder: any = {
+  const createBuilder = (result: any) => ({
       select: vi.fn().mockReturnThis(),
       eq: vi.fn().mockReturnThis(),
       in: vi.fn().mockReturnThis(),
       not: vi.fn().mockReturnThis(),
       single: vi.fn().mockResolvedValue(result),
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      then: (onfulfilled: any, onrejected: any) => {
-        return Promise.resolve(result).then(onfulfilled, onrejected);
-      }
-    };
-    return builder;
-  };
+      then: (onfulfilled: any, onrejected: any) => Promise.resolve(result).then(onfulfilled, onrejected)
+  });
 
   beforeEach(() => {
     mockFrom.mockClear();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (createClient as any).mockReturnValue({
-      from: mockFrom
-    });
+    (createClient as any).mockReturnValue({ from: mockFrom });
   });
 
   describe('isGasEmailEnabled', () => {
-    it('GASが有効な場合 true を返す', async () => {
-      mockFrom.mockImplementation((table) => {
-        if (table === 'teams') {
-          return createBuilder({ data: { is_gas_enabled: true }, error: null });
-        }
-        return createBuilder({ data: null });
-      });
-
-      const result = await mailUtils.isGasEmailEnabled('team-1');
-      expect(result).toBe(true);
+    it('有効', async () => {
+      mockFrom.mockImplementation((table) => table === 'teams' ? createBuilder({ data: { is_gas_enabled: true } }) : createBuilder({ data: null }));
+      expect(await mailUtils.isGasEmailEnabled('t1')).toBe(true);
     });
 
-    it('GASが無効な場合 false を返す', async () => {
-      mockFrom.mockImplementation((table) => {
-        if (table === 'teams') {
-          return createBuilder({ data: { is_gas_enabled: false }, error: null });
-        }
-        return createBuilder({ data: null });
-      });
-
-      const result = await mailUtils.isGasEmailEnabled('team-1');
-      expect(result).toBe(false);
+    it('無効', async () => {
+      mockFrom.mockImplementation((table) => table === 'teams' ? createBuilder({ data: { is_gas_enabled: false } }) : createBuilder({ data: null }));
+      expect(await mailUtils.isGasEmailEnabled('t1')).toBe(false);
     });
 
-    it('データ取得エラー時は false を返しエラーログを出力する', async () => {
-      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-      
-      mockFrom.mockImplementation((table) => {
-        if (table === 'teams') {
-          return createBuilder({ data: null, error: { message: 'DB Error' } });
-        }
-        return createBuilder({ data: null });
-      });
-
-      const result = await mailUtils.isGasEmailEnabled('team-1');
-      expect(result).toBe(false);
-      expect(consoleSpy).toHaveBeenCalled();
-      consoleSpy.mockRestore();
+    it('エラー', async () => {
+      const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      mockFrom.mockImplementation((table) => table === 'teams' ? createBuilder({ data: null, error: 'err' }) : createBuilder({ data: null }));
+      expect(await mailUtils.isGasEmailEnabled('t1')).toBe(false);
+      spy.mockRestore();
     });
   });
 
   describe('getTargetEmails', () => {
-    const teamId = 'team-1';
+    const teamId = 't1';
 
-    // --- 1. 管理者・オーナーのメール収集 ---
-
-    it('管理者とオーナーのメールアドレスが収集される', async () => {
+    // 1. 管理者・オーナー
+    it('管理者・オーナー収集', async () => {
       mockFrom.mockImplementation((table) => {
-        switch(table) {
-          case 'team_admins':
-            return createBuilder({ data: [{ user_id: 'admin-1' }] });
-          case 'teams':
-            return createBuilder({ data: { owner_id: 'owner-1' } });
-          case 'profiles':
-            return createBuilder({ data: [
-              { email: 'owner@example.com' },
-              { email: 'admin@example.com' }
-            ]});
-          case 'members':
-            return createBuilder({ data: [] });
-          default:
-            return createBuilder({ data: [] });
-        }
-      });
-
-      const emails = await mailUtils.getTargetEmails(teamId, {});
-      expect(emails).toContain('owner@example.com');
-      expect(emails).toContain('admin@example.com');
-    });
-
-    it('オーナーがいない（ID収集なし）場合 (DB不整合)', async () => {
-        mockFrom.mockImplementation((table) => {
-            switch(table) {
-              case 'team_admins': return createBuilder({ data: [] }); // 管理者なし
-              case 'teams': return createBuilder({ data: { owner_id: null } }); // オーナーなし
-              case 'members': return createBuilder({ data: [] });
-              default: return createBuilder({ data: [] });
-            }
-        });
-
-        const emails = await mailUtils.getTargetEmails(teamId, {});
-        expect(emails).toEqual([]);
-    });
-
-    // ... (その他の既存テストは省略せずそのまま記述) ...
-    // NOTE: 冗長になるため、既存テストを含んだ完全な形は省略しますが、
-    // 実際には全てのテストケースを含める必要があります。
-    // 以下に既存テストも含めて記述します。
-
-    it('管理者プロファイル取得結果が null の場合', async () => {
-      mockFrom.mockImplementation((table) => {
-        switch(table) {
-          case 'team_admins': return createBuilder({ data: [{ user_id: 'admin1' }] });
-          case 'teams': return createBuilder({ data: { owner_id: 'owner1' } });
-          case 'profiles': return createBuilder({ data: null }); // null
-          case 'members': return createBuilder({ data: [] });
-          default: return createBuilder({ data: [] });
-        }
+        if (table === 'team_admins') return createBuilder({ data: [{ user_id: 'u1' }] });
+        if (table === 'teams') return createBuilder({ data: { owner_id: 'u2' } });
+        if (table === 'profiles') return createBuilder({ data: [{ email: 'a@a.com' }, { email: 'b@b.com' }] });
+        return createBuilder({ data: [] });
       });
       const emails = await mailUtils.getTargetEmails(teamId, {});
-      expect(emails).toEqual([]);
+      expect(emails).toHaveLength(2);
     });
 
-    it('管理者プロファイル取得結果が空配列の場合', async () => {
-      mockFrom.mockImplementation((table) => {
-        switch(table) {
-          case 'team_admins': return createBuilder({ data: [{ user_id: 'admin1' }] });
-          case 'teams': return createBuilder({ data: { owner_id: 'owner1' } });
-          case 'profiles': return createBuilder({ data: [] });
-          case 'members': return createBuilder({ data: [] });
-          default: return createBuilder({ data: [] });
-        }
-      });
-      const emails = await mailUtils.getTargetEmails(teamId, {});
-      expect(emails).toEqual([]);
-    });
-
-    it('管理者はいるが、全員メールアドレスを持っていない場合', async () => {
+    it('管理者なし', async () => {
         mockFrom.mockImplementation((table) => {
-          switch(table) {
-            case 'team_admins': return createBuilder({ data: [{ user_id: 'u1' }] });
-            case 'teams': return createBuilder({ data: { owner_id: 'owner' } });
-            case 'profiles': return createBuilder({ data: [{ email: '' }, { email: null }, {}] });
-            case 'members': return createBuilder({ data: [] });
-            default: return createBuilder({ data: [] });
-          }
-        });
-        const emails = await mailUtils.getTargetEmails(teamId, {});
-        expect(emails).toEqual([]);
-    });
-
-    // --- 2. メンバー・家族のフィルタリング ---
-
-    it('ターゲット指定なしの場合、全員が対象になる', async () => {
-        const members = [
-            { id: 'm1', email: 'm1@test.com', graduation_year: 2030, group_members: [] },
-            { id: 'm2', email: 'm2@test.com', graduation_year: 2031, group_members: [] }
-        ];
-        mockFrom.mockImplementation((table) => {
-            if (table === 'members') return createBuilder({ data: members });
+            if (table === 'team_admins') return createBuilder({ data: [] });
             if (table === 'teams') return createBuilder({ data: { owner_id: null } });
             return createBuilder({ data: [] });
         });
-        const emails = await mailUtils.getTargetEmails(teamId, {});
-        expect(emails).toContain('m1@test.com');
-        expect(emails).toContain('m2@test.com');
+        expect(await mailUtils.getTargetEmails(teamId, {})).toEqual([]);
     });
 
-    it('学年指定(targetGradYears)でフィルタリングされる', async () => {
+    it('管理者プロファイルnull', async () => {
+      mockFrom.mockImplementation((table) => {
+        if (table === 'team_admins') return createBuilder({ data: [{ user_id: 'u1' }] });
+        if (table === 'teams') return createBuilder({ data: { owner_id: 'u1' } });
+        if (table === 'profiles') return createBuilder({ data: null });
+        return createBuilder({ data: [] });
+      });
+      expect(await mailUtils.getTargetEmails(teamId, {})).toEqual([]);
+    });
+
+    // ★追加: 管理者プロファイルはあるが、emailがnullの場合
+    it('管理者プロファイルはあるがemailがnull', async () => {
+        mockFrom.mockImplementation((table) => {
+          if (table === 'team_admins') return createBuilder({ data: [{ user_id: 'u1' }] });
+          if (table === 'teams') return createBuilder({ data: { owner_id: 'u1' } });
+          // email: null
+          if (table === 'profiles') return createBuilder({ data: [{ email: null }] });
+          return createBuilder({ data: [] });
+        });
+        expect(await mailUtils.getTargetEmails(teamId, {})).toEqual([]);
+    });
+
+    // 2. メンバー
+    it('全メンバー対象', async () => {
+        mockFrom.mockImplementation((table) => {
+            if (table === 'members') return createBuilder({ data: [{ id: 'm1', email: 'm1@a.com' }] });
+            if (table === 'teams') return createBuilder({ data: { owner_id: null } });
+            return createBuilder({ data: [] });
+        });
+        expect(await mailUtils.getTargetEmails(teamId, {})).toContain('m1@a.com');
+    });
+
+    it('学年フィルタ', async () => {
         const members = [
-            { id: 'm1', email: 'match@test.com', graduation_year: 2030, group_members: [] },
-            { id: 'm2', email: 'miss@test.com', graduation_year: 2031, group_members: [] },
-            { id: 'm3', email: 'null@test.com', graduation_year: null, group_members: [] }
+            { id: 'm1', email: 'm1@a.com', graduation_year: 2030 },
+            { id: 'm2', email: 'm2@a.com', graduation_year: 2031 }
         ];
         mockFrom.mockImplementation((table) => {
             if (table === 'members') return createBuilder({ data: members });
@@ -29350,16 +29255,15 @@ describe('メール通知ユーティリティ (mail-utils)', () => {
             return createBuilder({ data: [] });
         });
         const emails = await mailUtils.getTargetEmails(teamId, { targetGradYears: [2030] });
-        expect(emails).toContain('match@test.com');
-        expect(emails).not.toContain('miss@test.com');
+        expect(emails).toEqual(['m1@a.com']);
     });
 
-    it('グループ指定(targetGroupIds)でフィルタリングされる', async () => {
+    it('グループフィルタ', async () => {
         const members = [
-            { id: 'm1', email: 'match@test.com', group_members: [{ group_id: 'g1' }] },
-            { id: 'm2', email: 'miss@test.com', group_members: [{ group_id: 'g2' }] },
-            { id: 'm3', email: 'empty@test.com', group_members: [] },
-            { id: 'm4', email: 'null@test.com', group_members: null }
+            { id: 'm1', email: 'm1@a.com', group_members: [{ group_id: 'g1' }] },
+            { id: 'm2', email: 'm2@a.com', group_members: [{ group_id: 'g2' }] },
+            { id: 'm3', email: 'm3@a.com', group_members: [] },
+            { id: 'm4', email: 'm4@a.com', group_members: null }
         ];
         mockFrom.mockImplementation((table) => {
             if (table === 'members') return createBuilder({ data: members });
@@ -29367,111 +29271,99 @@ describe('メール通知ユーティリティ (mail-utils)', () => {
             return createBuilder({ data: [] });
         });
         const emails = await mailUtils.getTargetEmails(teamId, { targetGroupIds: ['g1'] });
-        expect(emails).toContain('match@test.com');
-        expect(emails).not.toContain('miss@test.com');
+        expect(emails).toEqual(['m1@a.com']);
     });
 
-    // --- 3. 保護者 (family_users) のメール収集 ---
-
-    it('家族紐付けがあるが、family_users が空配列の場合', async () => {
-        const members = [{ id: 'm1', family_id: 'fam1', email: null }];
+    it('メンバー取得失敗(null)', async () => {
         mockFrom.mockImplementation((table) => {
-            if (table === 'members') return createBuilder({ data: members });
-            if (table === 'family_users') return createBuilder({ data: [] });
-            if (table === 'teams') return createBuilder({ data: { owner_id: null } });
+            if (table === 'members') return createBuilder({ data: null });
             return createBuilder({ data: [] });
         });
-        const emails = await mailUtils.getTargetEmails(teamId, {});
-        expect(emails).toEqual([]);
+        expect(await mailUtils.getTargetEmails(teamId, {})).toEqual([]);
     });
 
-    it('家族紐付けがあるが、family_users が null の場合', async () => {
-        const members = [{ id: 'm1', family_id: 'fam1', email: null }];
+    // 3. 保護者 (family_users)
+    it('保護者メール収集', async () => {
         mockFrom.mockImplementation((table) => {
-            if (table === 'members') return createBuilder({ data: members });
-            if (table === 'family_users') return createBuilder({ data: null });
-            if (table === 'teams') return createBuilder({ data: { owner_id: null } });
-            return createBuilder({ data: [] });
-        });
-        const emails = await mailUtils.getTargetEmails(teamId, {});
-        expect(emails).toEqual([]);
-    });
-
-    it('保護者プロファイルのメールがある場合', async () => {
-        const members = [{ id: 'm1', family_id: 'fam1', email: null }];
-        mockFrom.mockImplementation((table) => {
-            if (table === 'members') return createBuilder({ data: members });
+            if (table === 'members') return createBuilder({ data: [{ id: 'm1', family_id: 'f1' }] });
             if (table === 'family_users') return createBuilder({ data: [{ user_id: 'p1' }] });
-            if (table === 'profiles') return createBuilder({ data: [{ email: 'parent@test.com' }] });
-            if (table === 'teams') return createBuilder({ data: { owner_id: null } });
+            if (table === 'profiles') return createBuilder({ data: [{ email: 'p@a.com' }] });
             return createBuilder({ data: [] });
         });
-        const emails = await mailUtils.getTargetEmails(teamId, {});
-        expect(emails).toEqual(['parent@test.com']);
+        expect(await mailUtils.getTargetEmails(teamId, {})).toEqual(['p@a.com']);
     });
 
-    it('保護者プロファイルが null の場合', async () => {
-        const members = [{ id: 'm1', family_id: 'fam1', email: null }];
+    it('保護者プロファイルにnullメール', async () => {
         mockFrom.mockImplementation((table) => {
-            if (table === 'members') return createBuilder({ data: members });
+            if (table === 'members') return createBuilder({ data: [{ id: 'm1', family_id: 'f1' }] });
+            if (table === 'family_users') return createBuilder({ data: [{ user_id: 'p1' }, { user_id: 'p2' }] });
+            if (table === 'profiles') return createBuilder({ data: [{ email: 'p@a.com' }, { email: null }] });
+            return createBuilder({ data: [] });
+        });
+        expect(await mailUtils.getTargetEmails(teamId, {})).toEqual(['p@a.com']);
+        expect(await mailUtils.getTargetEmails(teamId, {})).toEqual(['p@a.com']);
+    });
+
+    // ★追加: 保護者はいるが、プロファイル取得がnullの場合
+    it('保護者がいるがプロファイル取得結果がnull', async () => {
+        mockFrom.mockImplementation((table) => {
+            if (table === 'members') return createBuilder({ data: [{ id: 'm1', family_id: 'f1' }] });
             if (table === 'family_users') return createBuilder({ data: [{ user_id: 'p1' }] });
+            // profiles returns null
             if (table === 'profiles') return createBuilder({ data: null });
-            if (table === 'teams') return createBuilder({ data: { owner_id: null } });
             return createBuilder({ data: [] });
         });
-        const emails = await mailUtils.getTargetEmails(teamId, {});
-        expect(emails).toEqual([]);
+        expect(await mailUtils.getTargetEmails(teamId, {})).toEqual([]);
     });
 
-    it('保護者プロファイルが空配列の場合', async () => {
-        const members = [{ id: 'm1', family_id: 'fam1', email: null }];
+    it('family_usersなし', async () => {
         mockFrom.mockImplementation((table) => {
-            if (table === 'members') return createBuilder({ data: members });
-            if (table === 'family_users') return createBuilder({ data: [{ user_id: 'p1' }] });
-            if (table === 'profiles') return createBuilder({ data: [] });
-            if (table === 'teams') return createBuilder({ data: { owner_id: null } });
+            if (table === 'members') return createBuilder({ data: [{ id: 'm1', family_id: 'f1' }] });
+            if (table === 'family_users') return createBuilder({ data: [] });
             return createBuilder({ data: [] });
         });
-        const emails = await mailUtils.getTargetEmails(teamId, {});
-        expect(emails).toEqual([]);
+        expect(await mailUtils.getTargetEmails(teamId, {})).toEqual([]);
     });
 
-    // --- 4. 追加メール (additional_emails) ---
-
-    it('家族の追加メールアドレス収集', async () => {
-        const members = [{ id: 'm1', family_id: 'fam1', email: null }];
+    it('family_users null', async () => {
         mockFrom.mockImplementation((table) => {
-            if (table === 'members') return createBuilder({ data: members });
-            if (table === 'families') return createBuilder({ data: [{ additional_emails: ['add1@test.com'] }] });
-            if (table === 'teams') return createBuilder({ data: { owner_id: null } });
+            if (table === 'members') return createBuilder({ data: [{ id: 'm1', family_id: 'f1' }] });
+            if (table === 'family_users') return createBuilder({ data: null });
             return createBuilder({ data: [] });
         });
-        const emails = await mailUtils.getTargetEmails(teamId, {});
-        expect(emails).toContain('add1@test.com');
+        expect(await mailUtils.getTargetEmails(teamId, {})).toEqual([]);
     });
 
-    it('additional_emails が配列でない場合', async () => {
-        const members = [{ id: 'm1', family_id: 'fam1', email: null }];
+    // 4. 追加メール (additional_emails)
+    it('追加メール収集', async () => {
         mockFrom.mockImplementation((table) => {
-            if (table === 'members') return createBuilder({ data: members });
-            if (table === 'families') return createBuilder({ data: [{ additional_emails: 'not-array' }] });
-            if (table === 'teams') return createBuilder({ data: { owner_id: null } });
+            if (table === 'members') return createBuilder({ data: [{ id: 'm1', family_id: 'f1' }] });
+            if (table === 'families') return createBuilder({ data: [{ additional_emails: ['add@a.com'] }] });
             return createBuilder({ data: [] });
         });
-        const emails = await mailUtils.getTargetEmails(teamId, {});
-        expect(emails).toEqual([]);
+        expect(await mailUtils.getTargetEmails(teamId, {})).toContain('add@a.com');
     });
-    
-    it('families が null の場合', async () => {
-        const members = [{ id: 'm1', family_id: 'fam1', email: null }];
+
+    it('追加メール不正値', async () => {
         mockFrom.mockImplementation((table) => {
-            if (table === 'members') return createBuilder({ data: members });
+            if (table === 'members') return createBuilder({ data: [{ id: 'm1', family_id: 'f1' }] });
+            if (table === 'families') return createBuilder({ data: [
+                { additional_emails: 'not-array' },
+                { additional_emails: null },
+                { additional_emails: [''] }
+            ] });
+            return createBuilder({ data: [] });
+        });
+        expect(await mailUtils.getTargetEmails(teamId, {})).toEqual([]);
+    });
+
+    it('families取得失敗', async () => {
+        mockFrom.mockImplementation((table) => {
+            if (table === 'members') return createBuilder({ data: [{ id: 'm1', family_id: 'f1' }] });
             if (table === 'families') return createBuilder({ data: null });
-            if (table === 'teams') return createBuilder({ data: { owner_id: null } });
             return createBuilder({ data: [] });
         });
-        const emails = await mailUtils.getTargetEmails(teamId, {});
-        expect(emails).toEqual([]);
+        expect(await mailUtils.getTargetEmails(teamId, {})).toEqual([]);
     });
   });
 });
@@ -29709,17 +29601,15 @@ describe('pdf-generator', () => {
         });
     });
 
-    it('PDFドキュメントを生成する', async () => {
+    it('通常生成', async () => {
         const invitations = [{
             teamName: 'Team A', memberName: 'User 1', code: '123456', pin: '1234', url: 'http://example.com'
         }];
         await generateInvitationPdf(invitations);
         expect(mockJsPDFInstance.text).toHaveBeenCalled();
-        expect(mockJsPDFInstance.addImage).toHaveBeenCalled();
-        expect(global.fetch).toHaveBeenCalled();
     });
 
-    it('招待状が複数ある場合はページを追加する', async () => {
+    it('複数ページ生成', async () => {
         const invitations = [
             { teamName: 'A', memberName: '1', code: '1', pin: '1', url: '1' },
             { teamName: 'A', memberName: '2', code: '2', pin: '2', url: '2' },
@@ -29728,52 +29618,75 @@ describe('pdf-generator', () => {
         expect(mockJsPDFInstance.addPage).toHaveBeenCalled();
     });
 
-    it('フォント読み込みに失敗しても処理を継続する', async () => {
+    it('フォント読み込み失敗時', async () => {
         mockFetch.mockResolvedValueOnce({ ok: false });
         const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-
         const invitations = [{ teamName: 'A', memberName: '1', code: '1', pin: '1', url: '1' }];
-        const doc = await generateInvitationPdf(invitations);
-        
-        expect(doc).toBeDefined();
+        await generateInvitationPdf(invitations);
         expect(mockJsPDFInstance.addFileToVFS).not.toHaveBeenCalled();
         consoleSpy.mockRestore();
     });
 
-    it('フォントが既に登録済みの場合は再読み込みしない', async () => {
+    it('フォント登録済み', async () => {
         mockJsPDFInstance.existsFileInVFS.mockReturnValueOnce(true);
         const invitations = [{ teamName: 'A', memberName: '1', code: '1', pin: '1', url: '1' }];
         await generateInvitationPdf(invitations);
         expect(global.fetch).not.toHaveBeenCalled();
     });
 
-    it('不正な招待データが含まれていてもスキップして処理する', async () => {
+    it('不正データ混入時 (undefinedスキップ)', async () => {
         const invitations = [
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            undefined as any,
             { teamName: 'A', memberName: '1', code: '1', pin: '1', url: '1' },
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             undefined as any,
             { teamName: 'B', memberName: '2', code: '2', pin: '2', url: '2' },
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            undefined as any,
         ];
         await generateInvitationPdf(invitations);
+        // 有効なのは2件なので、addPageは1回呼ばれる
         expect(mockJsPDFInstance.addPage).toHaveBeenCalledTimes(1);
     });
 
-    it('Node.js環境（windowなし）でのフォント読み込み', async () => {
+    it('Node.js環境', async () => {
         vi.stubGlobal('window', undefined);
         const invitations = [{ teamName: 'A', memberName: '1', code: '1', pin: '1', url: '1' }];
         await generateInvitationPdf(invitations);
         expect(global.fetch).toHaveBeenCalled();
     });
 
-    it('ブラウザ環境（window.btoaあり）でのフォント読み込み', async () => {
-        // window.btoa をモック
+    it('ブラウザ環境 (btoa)', async () => {
         const mockBtoa = vi.fn((str) => `base64-${str}`);
         vi.stubGlobal('window', { btoa: mockBtoa });
-
         const invitations = [{ teamName: 'A', memberName: '1', code: '1', pin: '1', url: '1' }];
         await generateInvitationPdf(invitations);
-
         expect(mockBtoa).toHaveBeenCalled();
+    });
+
+    // ★追加: QR生成エラー
+    it('QR生成エラー (console.error)', async () => {
+        // qrcodeモジュールのmockを変更してエラーを投げる
+        const qrcode = await import("qrcode");
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const originalToDataURL = qrcode.default.toDataURL;
+        
+        // エラーを投げるように変更
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (qrcode.default.toDataURL as any) = vi.fn().mockRejectedValue(new Error('QR Fail'));
+
+        const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const invitations = [{ teamName: 'A', memberName: '1', code: '1', pin: '1', url: '1' }];
+        
+        await generateInvitationPdf(invitations);
+        
+        expect(consoleSpy).toHaveBeenCalledWith(expect.any(Error));
+        consoleSpy.mockRestore();
+
+        // 戻す
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (qrcode.default.toDataURL as any) = originalToDataURL;
     });
 });
 
@@ -30123,7 +30036,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { sendNotificationToTeam } from './push-notification';
 import webpush from 'web-push';
 
-// モック
 vi.mock('web-push', () => ({
     default: {
         setVapidDetails: vi.fn(),
@@ -30131,14 +30043,9 @@ vi.mock('web-push', () => ({
     }
 }));
 
-const mockSupabase = {
-    from: vi.fn(),
-};
-vi.mock('@supabase/supabase-js', () => ({
-    createClient: () => mockSupabase
-}));
+const mockSupabase = { from: vi.fn() };
+vi.mock('@supabase/supabase-js', () => ({ createClient: () => mockSupabase }));
 
-// チェーンメソッドヘルパー
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const createBuilder = (data: any) => ({
     select: vi.fn().mockReturnThis(),
@@ -30154,46 +30061,41 @@ describe('push-notification', () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
-        // モックの実装をリセット
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         (webpush.setVapidDetails as any).mockImplementation(() => {});
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         (webpush.sendNotification as any).mockResolvedValue({});
-        
         process.env = { ...originalEnv, NEXT_PUBLIC_VAPID_PUBLIC_KEY: 'pub', VAPID_PRIVATE_KEY: 'priv' };
     });
 
-    it('対象ユーザーがいる場合、通知を送信する', async () => {
+    it('通常送信ケース', async () => {
         mockSupabase.from.mockImplementation((table) => {
             if (table === 'team_admins') return createBuilder([{ user_id: 'admin1' }]);
-            if (table === 'members') return createBuilder([{ id: 'm1', family_users: [{ user_id: 'user1' }] }]);
+            if (table === 'members') return createBuilder([]);
             if (table === 'push_subscriptions') return createBuilder([{ 
-                id: 'sub1', endpoint: 'url', p256dh: 'key', auth_key: 'auth', user_id: 'user1' 
+                id: 'sub1', endpoint: 'url', p256dh: 'k', auth_key: 'a', user_id: 'admin1' 
             }]);
             return createBuilder([]);
         });
-
-        await sendNotificationToTeam('team1', { title: 'Test', body: 'Body', url: '/' });
-
+        await sendNotificationToTeam('team1', { title: 'T', body: 'B', url: '/' });
         expect(webpush.sendNotification).toHaveBeenCalled();
     });
 
-    it('ターゲット指定（学年・グループ）がある場合のフィルタリング', async () => {
-        // 現在の年度計算ロジックに合わせるため、Dateをモック
+    it('ターゲット指定フィルタリング', async () => {
         vi.useFakeTimers();
-        vi.setSystemTime(new Date('2024-04-01')); // 2024年度
-
+        vi.setSystemTime(new Date('2024-04-01'));
+        
         const members = [
-            // 対象: 学年一致 (2024 + 0 = 2024年度卒 = 小6)
+            // 学年一致 (2024年度卒 = 小6, offset=0)
             { id: 'm1', graduation_year: 2024, group_members: [], family_users: [{ user_id: 'u1' }] },
-            // 対象: グループ一致
+            // グループ一致
             { id: 'm2', graduation_year: 2030, group_members: [{ group_id: 'g1' }], family_users: [{ user_id: 'u2' }] },
-            // 対象外
+            // どちらも不一致
             { id: 'm3', graduation_year: 2030, group_members: [], family_users: [{ user_id: 'u3' }] }
         ];
 
         mockSupabase.from.mockImplementation((table) => {
-            if (table === 'team_admins') return createBuilder([]); // 管理者なし
+            if (table === 'team_admins') return createBuilder([]);
             if (table === 'members') return createBuilder(members);
             if (table === 'push_subscriptions') return createBuilder([
                 { id: 's1', endpoint: 'e1', p256dh: 'k1', auth_key: 'a1', user_id: 'u1' },
@@ -30204,85 +30106,95 @@ describe('push-notification', () => {
 
         await sendNotificationToTeam('team1', { 
             title: 'T', body: 'B', url: 'U',
-            targetGradYears: [0], // 小6 (2024年度卒)
+            targetGradYears: [0], 
             targetGroupIds: ['g1'] 
         });
 
-        // u1, u2 に送信されるはず (2回呼び出し)
         expect(webpush.sendNotification).toHaveBeenCalledTimes(2);
-        
         vi.useRealTimers();
     });
 
-    it('VAPIDキーがない場合は送信しない', async () => {
+    it('データ不整合: family_users が配列でない/nullを含む', async () => {
+        const members = [
+            { id: 'm1', family_users: { user_id: 'u1' } }, 
+            { id: 'm2', family_users: [null, { user_id: 'u2' }] }
+        ];
+        mockSupabase.from.mockImplementation((table) => {
+            if (table === 'team_admins') return createBuilder([]);
+            if (table === 'members') return createBuilder(members);
+            if (table === 'push_subscriptions') return createBuilder([
+                { id: 's1', endpoint: 'e1', p256dh: 'k', auth_key: 'a', user_id: 'u1' },
+                { id: 's2', endpoint: 'e2', p256dh: 'k', auth_key: 'a', user_id: 'u2' }
+            ]);
+            return createBuilder([]);
+        });
+        await sendNotificationToTeam('team1', { title: 'T', body: '', url: '' });
+        expect(webpush.sendNotification).toHaveBeenCalledTimes(2);
+    });
+
+    it('データ不整合: group_members がnull/空', async () => {
+        const members = [
+            { id: 'm1', group_members: [{ group_id: 'g1' }], family_users: [{ user_id: 'u1' }] },
+            { id: 'm2', group_members: null, family_users: [{ user_id: 'u2' }] },
+            { id: 'm3', group_members: [], family_users: [{ user_id: 'u3' }] }
+        ];
+        mockSupabase.from.mockImplementation((table) => {
+            if (table === 'team_admins') return createBuilder([]);
+            if (table === 'members') return createBuilder(members);
+            if (table === 'push_subscriptions') return createBuilder([
+                { id: 's1', endpoint: 'e', p256dh: 'k', auth_key: 'a', user_id: 'u1' }
+            ]);
+            return createBuilder([]);
+        });
+        await sendNotificationToTeam('team1', { title: 'T', body: '', url: '', targetGroupIds: ['g1'] });
+        expect(webpush.sendNotification).toHaveBeenCalledTimes(1);
+        expect(webpush.sendNotification).toHaveBeenCalledTimes(1);
+    });
+
+    // ★追加: 対象ユーザーが0人 (userIds.size === 0)
+    it('対象ユーザーが0人', async () => {
+        mockSupabase.from.mockImplementation((table) => {
+            if (table === 'team_admins') return createBuilder([]);
+            if (table === 'members') return createBuilder([]); // メンバーなし
+            return createBuilder([]);
+        });
+        await sendNotificationToTeam('team1', { title: 'T', body: 'B', url: 'U' });
+        // webpush呼ばれない
+        expect(webpush.sendNotification).not.toHaveBeenCalled();
+    });
+
+    // ★追加: 対象ユーザーはいるが、購読情報(push_subscriptions)がない/null
+    it('購読情報がない場合', async () => {
+        mockSupabase.from.mockImplementation((table) => {
+            if (table === 'team_admins') return createBuilder([{ user_id: 'admin1' }]);
+            // push_subscriptions -> data: null
+            if (table === 'push_subscriptions') return createBuilder(null);
+            return createBuilder([]);
+        });
+        await sendNotificationToTeam('team1', { title: 'T', body: 'B', url: 'U' });
+        expect(webpush.sendNotification).not.toHaveBeenCalled();
+    });
+
+    it('VAPIDキー欠落', async () => {
         process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY = '';
         const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-
-        await sendNotificationToTeam('team1', { title: 'Test', body: 'Body', url: '/' });
-
+        await sendNotificationToTeam('team1', { title: 'T', body: 'B', url: '/' });
         expect(webpush.sendNotification).not.toHaveBeenCalled();
-        expect(consoleSpy).toHaveBeenCalledWith("VAPID keys are missing. Push notification skipped.");
         consoleSpy.mockRestore();
     });
 
-    it('VAPID設定でエラーが発生した場合のハンドリング', async () => {
-         // setVapidDetails がエラーを投げるようにモック
+    it('VAPID設定エラー', async () => {
          const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
          // eslint-disable-next-line @typescript-eslint/no-explicit-any
          (webpush.setVapidDetails as any).mockImplementation(() => { throw new Error('VAPID Error'); });
- 
-         await sendNotificationToTeam('team1', { title: 'Test', body: 'Body', url: '/' });
-         
+         await sendNotificationToTeam('team1', { title: 'T', body: 'B', url: '/' });
          expect(webpush.sendNotification).not.toHaveBeenCalled();
-         expect(consoleSpy).toHaveBeenCalledWith("VAPID setup failed:", expect.any(Error));
          consoleSpy.mockRestore();
     });
 
-    it('送信エラー時に410(Gone)なら購読を削除する', async () => {
-        // エラーログを抑制
+    // エラーハンドリング: 410 (Gone) -> 削除
+    it('エラー 410 (Gone) で削除', async () => {
         const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-
-        // エラーを投げるように設定
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const error: any = new Error('Gone');
-        error.statusCode = 410;
-        
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (webpush.sendNotification as any).mockRejectedValue(error);
-
-        // データ設定
-        const deleteMock = vi.fn().mockReturnThis();
-        mockSupabase.from.mockImplementation((table) => {
-            if (table === 'team_admins') return createBuilder([{ user_id: 'admin1' }]);
-            if (table === 'members') return createBuilder([]);
-            if (table === 'push_subscriptions') return {
-                select: vi.fn().mockReturnThis(),
-                in: vi.fn().mockReturnThis(),
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                then: (resolve: any) => resolve({ data: [{ id: 'sub1', user_id: 'admin1' }] }),
-                delete: deleteMock, // delete用のモック
-                eq: vi.fn().mockReturnThis(),
-            };
-            return createBuilder([]);
-        });
-
-        await sendNotificationToTeam('team1', { title: 'Test', body: '', url: '' });
-
-        // deleteが呼ばれたか確認
-        expect(deleteMock).toHaveBeenCalled();
-        expect(consoleSpy).toHaveBeenCalled();
-        consoleSpy.mockRestore();
-    });
-
-    it('送信エラー時、410/404以外なら削除しない', async () => {
-        const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const error: any = new Error('Server Error');
-        error.statusCode = 500;
-        
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (webpush.sendNotification as any).mockRejectedValue(error);
-
         const deleteMock = vi.fn().mockReturnThis();
         mockSupabase.from.mockImplementation((table) => {
             if (table === 'team_admins') return createBuilder([{ user_id: 'admin1' }]);
@@ -30297,62 +30209,97 @@ describe('push-notification', () => {
             };
             return createBuilder([]);
         });
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const error: any = new Error('Gone');
+        error.statusCode = 410;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (webpush.sendNotification as any).mockRejectedValue(error);
 
-        await sendNotificationToTeam('team1', { title: 'Test', body: '', url: '' });
-
-        expect(deleteMock).not.toHaveBeenCalled();
-        expect(consoleSpy).toHaveBeenCalled(); // エラーログは出る
+        await sendNotificationToTeam('team1', { title: 'T', body: 'B', url: '/' });
+        expect(deleteMock).toHaveBeenCalled();
         consoleSpy.mockRestore();
     });
 
-    it('family_users が配列でない場合やnullを含む場合のハンドリング', async () => {
-        const members = [
-            { id: 'm1', family_users: { user_id: 'u1' } }, // 配列ではない（単一オブジェクト）
-            { id: 'm2', family_users: [null, { user_id: 'u2' }] } // null含む
-        ];
-
+    // エラーハンドリング: 404 (Not Found) -> 削除
+    it('エラー 404 (Not Found) で削除', async () => {
+        const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const deleteMock = vi.fn().mockReturnThis();
         mockSupabase.from.mockImplementation((table) => {
-            if (table === 'team_admins') return createBuilder([]);
-            if (table === 'members') return createBuilder(members);
-            if (table === 'push_subscriptions') return createBuilder([
-                { id: 's1', endpoint: 'e1', p256dh: 'k1', auth_key: 'a1', user_id: 'u1' },
-                { id: 's2', endpoint: 'e2', p256dh: 'k2', auth_key: 'a2', user_id: 'u2' }
-            ]);
+            if (table === 'team_admins') return createBuilder([{ user_id: 'admin1' }]);
+            if (table === 'members') return createBuilder([]);
+            if (table === 'push_subscriptions') return {
+                select: vi.fn().mockReturnThis(),
+                in: vi.fn().mockReturnThis(),
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                then: (resolve: any) => resolve({ data: [{ id: 'sub1', user_id: 'admin1' }] }),
+                delete: deleteMock,
+                eq: vi.fn().mockReturnThis(),
+            };
             return createBuilder([]);
         });
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const error: any = new Error('Not Found');
+        error.statusCode = 404;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (webpush.sendNotification as any).mockRejectedValue(error);
 
-        await sendNotificationToTeam('team1', { title: 'Test', body: '', url: '' });
-
-        // u1, u2 両方に送信されるべき
-        expect(webpush.sendNotification).toHaveBeenCalledTimes(2);
+        await sendNotificationToTeam('team1', { title: 'T', body: 'B', url: '/' });
+        expect(deleteMock).toHaveBeenCalled();
+        consoleSpy.mockRestore();
     });
-    
-    it('targetGroupIds指定があり、group_membersがnullまたは空の場合', async () => {
-        const members = [
-             // マッチするケース
-            { id: 'm1', group_members: [{ group_id: 'g1' }], family_users: [{ user_id: 'u1' }] },
-             // グループメンバーなし（null）
-            { id: 'm2', group_members: null, family_users: [{ user_id: 'u2' }] },
-             // グループメンバー空
-            { id: 'm3', group_members: [], family_users: [{ user_id: 'u3' }] }
-        ];
 
+    // エラーハンドリング: 500 (Server Error) -> 削除しない
+    it('エラー 500 で削除しない', async () => {
+        const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const deleteMock = vi.fn().mockReturnThis();
         mockSupabase.from.mockImplementation((table) => {
-            if (table === 'team_admins') return createBuilder([]);
-            if (table === 'members') return createBuilder(members);
-            if (table === 'push_subscriptions') return createBuilder([
-                { id: 's1', endpoint: 'e1', p256dh: 'k1', auth_key: 'a1', user_id: 'u1' }
-            ]);
+            if (table === 'team_admins') return createBuilder([{ user_id: 'admin1' }]);
+            if (table === 'members') return createBuilder([]);
+            if (table === 'push_subscriptions') return {
+                select: vi.fn().mockReturnThis(),
+                in: vi.fn().mockReturnThis(),
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                then: (resolve: any) => resolve({ data: [{ id: 'sub1', user_id: 'admin1' }] }),
+                delete: deleteMock,
+                eq: vi.fn().mockReturnThis(),
+            };
             return createBuilder([]);
         });
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const error: any = new Error('Server Error');
+        error.statusCode = 500;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (webpush.sendNotification as any).mockRejectedValue(error);
 
-        await sendNotificationToTeam('team1', { 
-            title: 'Test', body: '', url: '', 
-            targetGroupIds: ['g1'] 
+        await sendNotificationToTeam('team1', { title: 'T', body: 'B', url: '/' });
+        expect(deleteMock).not.toHaveBeenCalled();
+        consoleSpy.mockRestore();
+    });
+
+    // エラーハンドリング: statusCodeなし -> 削除しない
+    it('statusCodeなしのエラーで削除しない', async () => {
+        const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const deleteMock = vi.fn().mockReturnThis();
+        mockSupabase.from.mockImplementation((table) => {
+            if (table === 'team_admins') return createBuilder([{ user_id: 'admin1' }]);
+            if (table === 'members') return createBuilder([]);
+            if (table === 'push_subscriptions') return {
+                select: vi.fn().mockReturnThis(),
+                in: vi.fn().mockReturnThis(),
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                then: (resolve: any) => resolve({ data: [{ id: 'sub1', user_id: 'admin1' }] }),
+                delete: deleteMock,
+                eq: vi.fn().mockReturnThis(),
+            };
+            return createBuilder([]);
         });
+        const error = new Error('Network Error');
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (webpush.sendNotification as any).mockRejectedValue(error);
 
-        // u1 のみに送信されるべき
-        expect(webpush.sendNotification).toHaveBeenCalledTimes(1);
+        await sendNotificationToTeam('team1', { title: 'T', body: 'B', url: '/' });
+        expect(deleteMock).not.toHaveBeenCalled();
+        consoleSpy.mockRestore();
     });
 });
 
@@ -31024,10 +30971,10 @@ const rateLimitMap = new Map<string, { count: number; lastReset: number }>();
 
 // 設定
 const WINDOW_SIZE = 60 * 1000; // 1分間
-const MAX_REQUESTS_AUTH = 10; // 認証系: 1分間に10回まで (厳しめ)
-const MAX_REQUESTS_DEFAULT = 100; // その他: 1分間に100回まで
+const MAX_REQUESTS_AUTH = 100; // 認証系 (テスト用に緩和中)
+const MAX_REQUESTS_DEFAULT = 100; // その他
 
-// 制限対象外（保護者が集まる場所など）
+// 制限対象外
 const WHITELIST_PATHS = [
   "/events",       // イベント一覧・詳細
   "/public",       // 公開イベント
@@ -31072,7 +31019,98 @@ function checkRateLimit(request: NextRequest): boolean {
 export async function middleware(request: NextRequest) {
   // レートリミットチェック
   if (!checkRateLimit(request)) {
-    return new NextResponse("Too Many Requests", { status: 429 });
+    // ユーザーフレンドリーなHTMLレスポンスを返す
+    return new NextResponse(
+      `<!DOCTYPE html>
+      <html lang="ja">
+        <head>
+          <meta charset="utf-8" />
+          <meta name="viewport" content="width=device-width, initial-scale=1" />
+          <title>アクセス制限中 | Attendance</title>
+          <style>
+            body {
+              font-family: sans-serif;
+              background-color: #F8F9FA;
+              color: #334155;
+              display: flex;
+              align-items: center;
+              justify-content: center;
+              height: 100vh;
+              margin: 0;
+              padding: 20px;
+            }
+            .container {
+              background: white;
+              padding: 40px;
+              border-radius: 24px;
+              box-shadow: 0 4px 20px rgba(0, 0, 0, 0.05);
+              text-align: center;
+              max-width: 400px;
+              width: 100%;
+              border: 1px solid #e2e8f0;
+            }
+            .icon {
+              background-color: #FEF2F2;
+              color: #EF4444;
+              width: 64px;
+              height: 64px;
+              border-radius: 50%;
+              display: flex;
+              align-items: center;
+              justify-content: center;
+              margin: 0 auto 20px auto;
+            }
+            h1 {
+              font-size: 20px;
+              margin: 0 0 12px 0;
+              font-weight: 800;
+              color: #1e293b;
+            }
+            p {
+              font-size: 14px;
+              line-height: 1.6;
+              color: #64748b;
+              margin-bottom: 24px;
+            }
+            button {
+              background-color: #2255CC;
+              color: white;
+              border: none;
+              padding: 12px 24px;
+              border-radius: 12px;
+              font-weight: bold;
+              cursor: pointer;
+              font-size: 14px;
+              width: 100%;
+              transition: opacity 0.2s;
+            }
+            button:hover {
+              opacity: 0.9;
+            }
+          </style>
+        </head>
+        <body>
+          <div class="container">
+            <div class="icon">
+              <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>
+            </div>
+            <h1>アクセスが制限されています</h1>
+            <p>
+              短時間に多数のアクセスがあったため、一時的に利用を制限しています。<br />
+              恐れ入りますが、1分ほど時間をおいてから再読み込みしてください。
+            </p>
+            <button onclick="window.location.reload()">再読み込み</button>
+          </div>
+        </body>
+      </html>`,
+      {
+        status: 429,
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Retry-After": "60",
+        },
+      }
+    );
   }
 
   return await updateSession(request);

@@ -2,15 +2,16 @@
 
 import { InvitationData } from "@/actions/member-invite-actions";
 import { format } from "date-fns";
+import { logActivity } from "@/lib/logger"; // ★追加: ロガーのインポート
 
 // 汎用メッセージ型
 export type MailMessage = {
     recipient: string;
     subject: string;
     body: string;
-    senderName?: string; // ★追加: 送信者名
-    from?: string;       // ★追加: Fromアドレス (GAS側の制限あり)
-    replyTo?: string;    // ★追加: 返信先アドレス
+    senderName?: string; // 送信者名
+    from?: string;       // Fromアドレス (GAS側の制限あり)
+    replyTo?: string;    // 返信先アドレス
 };
 
 type GasPayload = {
@@ -61,6 +62,12 @@ export async function sendNotificationMail(recipients: string[], subject: string
 export async function sendToGas(messages: MailMessage[]) {
     if (!GAS_URL || !API_TOKEN) {
         console.error("GAS Config Missing");
+        // ★追加: 設定エラーログ
+        await logActivity({
+            action: "send_mail_config_error",
+            status: "failure",
+            error: "GAS_URL or API_TOKEN is missing in environment variables"
+        });
         return { success: false, message: "サーバー側のGAS設定が不足しています" };
     }
 
@@ -74,6 +81,8 @@ export async function sendToGas(messages: MailMessage[]) {
             messages: messages
         };
 
+        const startTime = Date.now(); // ★追加: 所要時間計測用
+
         const res = await fetch(GAS_URL, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -82,15 +91,49 @@ export async function sendToGas(messages: MailMessage[]) {
         });
 
         const data = await res.json();
+        const duration = Date.now() - startTime; // ★追加: 所要時間
 
         if (data.success) {
+            // ★追加: 送信成功ログ
+            await logActivity({
+                action: "send_mail_gas",
+                status: "success",
+                details: {
+                    count: messages.length,
+                    durationMs: duration,
+                    // 個人情報保護のため、実際のメールアドレスは記録せずハッシュ化するか
+                    // 問い合わせ対応用として割り切って記録するか検討が必要。
+                    // ここではデバッグ用にドメインのみ記録する等の加工例も考えられますが
+                    // 管理者用監査ログとしてそのまま記録します。
+                    recipients: messages.map(m => m.recipient),
+                    subjectSample: messages[0]?.subject
+                }
+            });
             return { success: true, count: messages.length };
         } else {
             console.error("GAS Error:", data);
+            // ★追加: GAS側エラーログ
+            await logActivity({
+                action: "send_mail_gas_failure",
+                status: "failure",
+                error: JSON.stringify(data),
+                details: {
+                    count: messages.length
+                }
+            });
             return { success: false, message: "GAS側でエラーが発生しました" };
         }
     } catch (e: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
         console.error("Fetch Error:", e);
+        // ★追加: 通信エラーログ
+        await logActivity({
+            action: "send_mail_network_error",
+            status: "failure",
+            error: e.message,
+            details: {
+                count: messages.length
+            }
+        });
         return { success: false, message: "GASへの送信に失敗しました" };
     }
 }
