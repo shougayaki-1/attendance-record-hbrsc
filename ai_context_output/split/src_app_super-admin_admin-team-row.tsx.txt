@@ -1,13 +1,14 @@
 "use client";
 
 import { useState, useOptimistic, startTransition } from "react";
-import { TeamSummary, updateTeamStatus } from "@/actions/super-admin-actions";
+import { updateTeamStatus } from "@/actions/super-admin-actions";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { format } from "date-fns";
 import { toast } from "sonner";
 import { Loader2 } from "lucide-react";
+import { TeamSummary } from "@/types/app";
 
 export function AdminTeamRow({ team }: { team: TeamSummary }) {
     const [isLoading, setIsLoading] = useState(false);

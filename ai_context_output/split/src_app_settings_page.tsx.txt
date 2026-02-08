@@ -4,6 +4,8 @@ import { redirect } from "next/navigation";
 import { SettingsClient } from "./settings-client";
 import { Database } from "@/types/supabase";
 
+import { env } from "@/env";
+
 export default async function SettingsPage() {
     const supabase = await createClient();
     const { data: { user }, error } = await supabase.auth.getUser();
@@ -13,8 +15,8 @@ export default async function SettingsPage() {
     }
 
     const supabaseAdmin = createSupabaseClient<Database>(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.SUPABASE_SERVICE_ROLE_KEY!,
+        env.NEXT_PUBLIC_SUPABASE_URL,
+        env.SUPABASE_SERVICE_ROLE_KEY,
         { auth: { persistSession: false } }
     );
 

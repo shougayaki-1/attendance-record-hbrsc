@@ -13,6 +13,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { FormError } from "@/components/ui/form-error";
 import { cn } from "@/lib/utils";
+import { Turnstile } from '@marsidev/react-turnstile'; // ★追加
 
 // 検索パラメータを処理するコンポーネント
 function LoginParamsHandler() {
@@ -41,15 +42,13 @@ function LoginParamsHandler() {
     return null;
 }
 
-// ★修正: Googleログインフォームをコンポーネント化して useSearchParams を使えるようにする
+// Googleログインフォーム
 function GoogleLoginForm() {
     const searchParams = useSearchParams();
-    // nextパラメータを取得（デフォルトは "/"）
     const next = searchParams.get("next") || "/";
 
     return (
         <form action={loginWithGoogle}>
-            {/* nextパラメータをhidden inputとして埋め込む */}
             <input type="hidden" name="next" value={next} />
             <Button
                 variant="outline"
@@ -74,10 +73,16 @@ export default function LoginPage() {
     const [isResetOpen, setIsResetOpen] = useState(false);
     const [showPassword, setShowPassword] = useState(false);
     const [errors, setErrors] = useState<Record<string, string[]>>({});
+    
+    // ★追加: Turnstileトークンの状態管理
+    const [turnstileToken, setTurnstileToken] = useState("");
 
     const handleAuth = async (formData: FormData, type: 'login' | 'signup') => {
         setIsLoading(true);
         setErrors({});
+
+        // ★追加: トークンを送信データに追加
+        formData.set("cf-turnstile-response", turnstileToken);
 
         const action = type === 'login' ? login : signup;
         const res = await action(formData);
@@ -86,6 +91,7 @@ export default function LoginPage() {
             if (res.fieldErrors) setErrors(res.fieldErrors);
             if (res.error) toast.error(res.error);
             setIsLoading(false);
+            // エラー時はトークンが無効になることがあるため、必要ならリセット処理を入れる（Turnstileコンポーネントが自動処理する場合もあり）
         } else if (res?.success) {
             toast.success(type === 'login' ? "ログインしました" : "登録しました。メールを確認してください。");
             if (type === 'login') {
@@ -98,6 +104,9 @@ export default function LoginPage() {
 
     const handleReset = async (formData: FormData) => {
         setIsLoading(true);
+        // パスワードリセットにもBot対策を入れるなら、ここでもトークンを付与する
+        formData.set("cf-turnstile-response", turnstileToken);
+        
         const res = await forgotPassword(formData);
         setIsLoading(false);
 
@@ -126,7 +135,6 @@ export default function LoginPage() {
                 </CardHeader>
                 <CardContent className="space-y-4">
 
-                    {/* ★修正: SuspenseでラップしてGoogleLoginFormを表示 */}
                     <Suspense fallback={<Button variant="outline" className="w-full h-12 rounded-xl border-slate-200" disabled><Loader2 className="h-5 w-5 animate-spin" /></Button>}>
                         <GoogleLoginForm />
                     </Suspense>
@@ -167,6 +175,7 @@ export default function LoginPage() {
                                                     <Label>メールアドレス</Label>
                                                     <Input name="email" type="email" required className="rounded-xl" placeholder="m@example.com" />
                                                 </div>
+                                                {/* ダイアログ内にもBot対策を入れるならここにTurnstileを配置 */}
                                                 <DialogFooter>
                                                     <Button type="submit" disabled={isLoading} className="rounded-xl bg-primary font-bold w-full">
                                                         {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} 送信
@@ -196,6 +205,15 @@ export default function LoginPage() {
                                     </Button>
                                 </div>
                                 <FormError messages={errors.password} />
+                            </div>
+
+                            {/* ★追加: Cloudflare Turnstile ウィジェット */}
+                            <div className="flex justify-center py-1">
+                                <Turnstile
+                                    siteKey={process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY!}
+                                    onSuccess={(token) => setTurnstileToken(token)}
+                                    options={{ theme: 'light', size: 'flexible' }}
+                                />
                             </div>
 
                             <div className="pt-2 flex flex-col gap-2">

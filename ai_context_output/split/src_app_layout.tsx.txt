@@ -7,6 +7,8 @@ import { OfflineIndicator } from "@/components/offline-indicator";
 import { GoogleAnalytics } from '@next/third-parties/google';
 import { IosPwaLinkHandler } from "@/components/ios-pwa-link-handler";
 
+import { env } from "@/env";
+
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 const poppins = Poppins({
   weight: ["400", "500", "600", "700", "800"],
@@ -45,7 +47,7 @@ export const viewport: Viewport = {
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
-  const gaId = process.env.NEXT_PUBLIC_GA_ID;
+  const gaId = env.NEXT_PUBLIC_GA_ID;
 
   return (
     <html lang="ja" suppressHydrationWarning>

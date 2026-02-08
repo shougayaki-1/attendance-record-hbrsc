@@ -4,12 +4,13 @@ import { createClient } from "@/utils/supabase/server";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import webpush from 'web-push';
 import { Database } from "@/types/supabase";
+import { env } from "@/env";
 
 // Admin Client
 function createAdminClient() {
     return createSupabaseClient<Database>(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.SUPABASE_SERVICE_ROLE_KEY!,
+        env.NEXT_PUBLIC_SUPABASE_URL,
+        env.SUPABASE_SERVICE_ROLE_KEY,
         { auth: { persistSession: false } }
     );
 }
@@ -35,8 +36,8 @@ export async function sendTestNotification() {
     // VAPID設定
     webpush.setVapidDetails(
         'mailto:app.admin@hbrsc.org',
-        process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY!,
-        process.env.VAPID_PRIVATE_KEY!
+        env.NEXT_PUBLIC_VAPID_PUBLIC_KEY,
+        env.VAPID_PRIVATE_KEY
     );
 
     const payload = JSON.stringify({

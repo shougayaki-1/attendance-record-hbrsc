@@ -2,6 +2,7 @@
 
 import { createClient } from "@/utils/supabase/server";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
+import { env } from "@/env";
 import { revalidatePath } from "next/cache";
 import { announcementSchema } from "@/lib/schemas";
 import { sendNotificationToTeam } from "@/lib/push-notification";
@@ -19,8 +20,8 @@ export type ActionResponse = {
 
 function createAdminClient() {
     return createSupabaseClient<Database>(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.SUPABASE_SERVICE_ROLE_KEY!,
+        env.NEXT_PUBLIC_SUPABASE_URL,
+        env.SUPABASE_SERVICE_ROLE_KEY,
         {
             auth: {
                 autoRefreshToken: false,
@@ -109,7 +110,7 @@ export async function createAnnouncement(formData: FormData): Promise<ActionResp
                     });
 
                     if (emails.length > 0) {
-                        const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'https://attendance-app.com';
+                        const baseUrl = env.NEXT_PUBLIC_BASE_URL;
                         const mailBody =
                             `${teamName} から新しいお知らせです。
 

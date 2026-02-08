@@ -1,12 +1,13 @@
 import { google } from 'googleapis';
 import { Readable } from 'stream';
+import { env } from '@/env';
 
 // 環境変数のチェックと取得
 const getAuth = () => {
-    const clientEmail = process.env.GOOGLE_CLIENT_EMAIL;
-    const privateKey = process.env.GOOGLE_PRIVATE_KEY?.replace(/\\n/g, '\n');
+    const clientEmail = env.GOOGLE_CLIENT_EMAIL;
+    const privateKey = env.GOOGLE_PRIVATE_KEY.replace(/\\n/g, '\n');
     // なりすまし対象のメールアドレス
-    const impersonateEmail = process.env.GOOGLE_IMPERSONATE_EMAIL;
+    const impersonateEmail = env.GOOGLE_IMPERSONATE_EMAIL;
 
     if (!clientEmail || !privateKey) {
         console.error("Google Drive Auth Error: Missing credentials (CLIENT_EMAIL or PRIVATE_KEY)");
@@ -51,7 +52,7 @@ export type DriveFile = {
  */
 export async function uploadToDrive(
     file: File,
-    folderId: string = process.env.GOOGLE_DRIVE_FOLDER_ID || ""
+    folderId: string = env.GOOGLE_DRIVE_FOLDER_ID
 ): Promise<DriveFile | null> {
     const drive = getDriveService();
     if (!drive || !folderId) {

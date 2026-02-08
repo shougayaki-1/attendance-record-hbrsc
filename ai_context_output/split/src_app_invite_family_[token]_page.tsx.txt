@@ -7,6 +7,7 @@ import Link from "next/link";
 import { Metadata } from "next";
 import { Database } from "@/types/supabase";
 import { JoinFamilyButton } from "./join-button";
+import { env } from "@/env";
 
 type Props = {
     params: Promise<{ token: string }>;
@@ -15,8 +16,8 @@ type Props = {
 // Adminクライアント作成ヘルパー
 function createAdminClient() {
     return createSupabaseClient<Database>(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.SUPABASE_SERVICE_ROLE_KEY!,
+        env.NEXT_PUBLIC_SUPABASE_URL,
+        env.SUPABASE_SERVICE_ROLE_KEY,
         { auth: { persistSession: false } }
     );
 }

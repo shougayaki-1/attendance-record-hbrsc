@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils";
 import { formatJst, shouldHideTime } from "@/lib/date-utils";
 import { Badge } from "@/components/ui/badge";
 import { LazyAddToCalendarButton } from "@/components/lazy-add-to-calendar"; // ★修正: 静的インポートに変更
+import { env } from "@/env";
 
 // ★削除: dynamic インポート定義を削除
 /*
@@ -24,8 +25,8 @@ const AddToCalendarButton = dynamic(...)
 
 function createAdminClient() {
     return createClient<Database>(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.SUPABASE_SERVICE_ROLE_KEY!,
+        env.NEXT_PUBLIC_SUPABASE_URL,
+        env.SUPABASE_SERVICE_ROLE_KEY,
         { auth: { persistSession: false } }
     );
 }

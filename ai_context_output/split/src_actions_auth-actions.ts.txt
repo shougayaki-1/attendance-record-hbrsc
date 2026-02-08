@@ -4,6 +4,9 @@ import { createClient } from "@/utils/supabase/server";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { loginSchema, signupSchema, passwordSchema, emailSchema, profileSchema } from "@/lib/schemas";
+import { logActivity } from "@/lib/logger"; // ★追加: ログ機能
+import { verifyTurnstileToken } from "@/lib/turnstile"; // ★追加: Bot検証
+import { env } from "@/env";
 
 export type ActionResponse = {
     success?: boolean;
@@ -12,9 +15,7 @@ export type ActionResponse = {
 };
 
 const getBaseUrl = () => {
-    if (process.env.NEXT_PUBLIC_BASE_URL) return process.env.NEXT_PUBLIC_BASE_URL;
-    if (process.env.VERCEL_URL) return `https://${process.env.VERCEL_URL}`;
-    return 'http://localhost:3000';
+    return env.NEXT_PUBLIC_BASE_URL;
 };
 
 const BASE_URL = getBaseUrl();
@@ -39,6 +40,12 @@ export async function loginWithGoogle(formData: FormData) {
 
     if (error) {
         console.error("Google Login Error:", error);
+        // ★追加: エラーログ
+        await logActivity({ 
+            action: "login_google_error", 
+            status: "failure", 
+            error: error.message 
+        });
         redirect("/login?error=google_auth_failed");
     }
 
@@ -47,6 +54,13 @@ export async function loginWithGoogle(formData: FormData) {
 
 // --- メールログイン ---
 export async function login(formData: FormData): Promise<ActionResponse> {
+    // ★追加: Bot対策チェック
+    const token = formData.get("cf-turnstile-response") as string;
+    if (!(await verifyTurnstileToken(token))) {
+        await logActivity({ action: "login_bot_detected", status: "warning" });
+        return { error: "セキュリティチェックに失敗しました。もう一度お試しください。" };
+    }
+
     const supabase = await createClient();
     const rawData = {
         email: formData.get("email"),
@@ -61,12 +75,28 @@ export async function login(formData: FormData): Promise<ActionResponse> {
         };
     }
 
-    const { error } = await supabase.auth.signInWithPassword({
+    const { data, error } = await supabase.auth.signInWithPassword({
         email: validated.data.email,
         password: validated.data.password
     });
 
-    if (error) return { error: "メールアドレスまたはパスワードが間違っています" };
+    if (error) {
+        // ★追加: 失敗ログ
+        await logActivity({ 
+            action: "login_failed", 
+            status: "failure", 
+            error: error.message,
+            details: { email: validated.data.email }
+        });
+        return { error: "メールアドレスまたはパスワードが間違っています" };
+    }
+
+    // ★追加: 成功ログ
+    await logActivity({ 
+        action: "login_success", 
+        userId: data.user.id, 
+        status: "success" 
+    });
 
     revalidatePath("/", "layout");
     return { success: true };
@@ -74,6 +104,13 @@ export async function login(formData: FormData): Promise<ActionResponse> {
 
 // --- 新規登録 ---
 export async function signup(formData: FormData): Promise<ActionResponse> {
+    // ★追加: Bot対策チェック
+    const token = formData.get("cf-turnstile-response") as string;
+    if (!(await verifyTurnstileToken(token))) {
+        await logActivity({ action: "signup_bot_detected", status: "warning" });
+        return { error: "セキュリティチェックに失敗しました。もう一度お試しください。" };
+    }
+
     const supabase = await createClient();
     const rawData = {
         email: formData.get("email"),
@@ -88,13 +125,30 @@ export async function signup(formData: FormData): Promise<ActionResponse> {
         };
     }
 
-    const { error } = await supabase.auth.signUp({
+    const { data, error } = await supabase.auth.signUp({
         email: validated.data.email,
         password: validated.data.password,
         options: { emailRedirectTo: `${BASE_URL}/auth/callback` }
     });
 
-    if (error) return { error: error.message };
+    if (error) {
+        // ★追加: 失敗ログ
+        await logActivity({ 
+            action: "signup_failed", 
+            status: "failure", 
+            error: error.message,
+            details: { email: validated.data.email }
+        });
+        return { error: error.message };
+    }
+
+    // ★追加: 成功ログ
+    await logActivity({ 
+        action: "signup_success", 
+        userId: data.user?.id, 
+        status: "success",
+        details: { email: validated.data.email }
+    });
 
     return { success: true };
 }
@@ -102,6 +156,17 @@ export async function signup(formData: FormData): Promise<ActionResponse> {
 // --- ログアウト ---
 export async function signOut() {
     const supabase = await createClient();
+    
+    // ★追加: ログアウトログ（セッションがあるうちにID取得）
+    const { data: { user } } = await supabase.auth.getUser();
+    if (user) {
+        await logActivity({ 
+            action: "logout", 
+            userId: user.id, 
+            status: "success" 
+        });
+    }
+
     await supabase.auth.signOut();
     redirect("/login");
 }
@@ -120,7 +185,23 @@ export async function forgotPassword(formData: FormData): Promise<ActionResponse
         redirectTo: `${BASE_URL}/auth/callback?next=/reset-password`,
     });
 
-    if (error) return { error: error.message };
+    if (error) {
+        // ★追加: エラーログ
+        await logActivity({ 
+            action: "password_reset_request_failed", 
+            status: "failure", 
+            error: error.message 
+        });
+        return { error: error.message };
+    }
+
+    // ★追加: 成功ログ
+    await logActivity({ 
+        action: "password_reset_request", 
+        status: "success",
+        details: { email: validated.data.email } // セキュリティ上、メールアドレスを記録するかは要検討
+    });
+
     return { success: true };
 }
 
@@ -134,9 +215,22 @@ export async function updatePassword(formData: FormData): Promise<ActionResponse
         return { fieldErrors: validated.error.flatten().fieldErrors as Record<string, string[]> };
     }
 
-    const { error } = await supabase.auth.updateUser({ password: validated.data.password });
+    const { data, error } = await supabase.auth.updateUser({ password: validated.data.password });
 
-    if (error) return { error: error.message };
+    if (error) {
+        await logActivity({ 
+            action: "password_update_failed", 
+            status: "failure", 
+            error: error.message 
+        });
+        return { error: error.message };
+    }
+
+    await logActivity({ 
+        action: "password_update_success", 
+        userId: data.user.id, 
+        status: "success" 
+    });
 
     revalidatePath("/", "layout");
     return { success: true };
@@ -152,12 +246,26 @@ export async function updateEmail(formData: FormData): Promise<ActionResponse> {
         return { fieldErrors: validated.error.flatten().fieldErrors as Record<string, string[]> };
     }
 
-    const { error } = await supabase.auth.updateUser(
+    const { data, error } = await supabase.auth.updateUser(
         { email: validated.data.email },
         { emailRedirectTo: `${BASE_URL}/profile` }
     );
 
-    if (error) return { error: error.message };
+    if (error) {
+        await logActivity({ 
+            action: "email_update_failed", 
+            status: "failure", 
+            error: error.message 
+        });
+        return { error: error.message };
+    }
+
+    await logActivity({ 
+        action: "email_update_request", 
+        userId: data.user.id, 
+        status: "success",
+        details: { newEmail: validated.data.email }
+    });
 
     return { success: true };
 }
@@ -189,6 +297,12 @@ export async function updateProfile(formData: FormData): Promise<ActionResponse>
 
     if (error) {
         console.error("Profile update error:", error);
+        await logActivity({ 
+            action: "profile_update_failed", 
+            userId: user.id, 
+            status: "failure", 
+            error: error.message 
+        });
         return { error: "更新に失敗しました: " + error.message };
     }
 
@@ -201,6 +315,12 @@ export async function updateProfile(formData: FormData): Promise<ActionResponse>
             console.error("Failed to clean up old avatar", e);
         }
     }
+
+    await logActivity({ 
+        action: "profile_update_success", 
+        userId: user.id, 
+        status: "success" 
+    });
 
     revalidatePath("/profile");
     return { success: true };

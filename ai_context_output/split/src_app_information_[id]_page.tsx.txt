@@ -15,6 +15,7 @@ import { LinkifiedText } from "@/components/linkified-text";
 import { ReadStats } from "./read-stats";
 import { Role, hasRole } from "@/lib/permissions";
 import { Database } from "@/types/supabase";
+import { env } from "@/env";
 
 export default async function InformationDetailPage({
     params,
@@ -27,8 +28,8 @@ export default async function InformationDetailPage({
     if (!user) redirect("/login");
 
     const supabaseAdmin = createSupabaseClient<Database>(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.SUPABASE_SERVICE_ROLE_KEY!,
+        env.NEXT_PUBLIC_SUPABASE_URL,
+        env.SUPABASE_SERVICE_ROLE_KEY,
         { auth: { persistSession: false } }
     );
 

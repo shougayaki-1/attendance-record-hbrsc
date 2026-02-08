@@ -9,6 +9,7 @@ import { requireCoachRole } from "@/lib/auth-check";
 import { ATTENDANCE_STATUS } from "@/lib/constants";
 import { Database } from "@/types/supabase";
 import { syncMemberGroups } from "@/actions/member-actions";
+import { env } from "@/env";
 
 export type ActionResponse = {
     success?: boolean;
@@ -34,17 +35,9 @@ const emailInputSchema = z.object({
 
 // Admin Client Helper
 function createAdminClient() {
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-
-    if (!supabaseUrl || !serviceRoleKey) {
-        console.error("Missing Env Vars for Admin Client");
-        throw new Error("Server configuration error: Missing Supabase Keys");
-    }
-
     return createSupabaseClient<Database>(
-        supabaseUrl,
-        serviceRoleKey,
+        env.NEXT_PUBLIC_SUPABASE_URL,
+        env.SUPABASE_SERVICE_ROLE_KEY,
         {
             auth: {
                 autoRefreshToken: false,

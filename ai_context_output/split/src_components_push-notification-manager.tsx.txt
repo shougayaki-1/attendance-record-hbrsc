@@ -7,6 +7,7 @@ import { Bell, Loader2, RefreshCw, Send, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { sendTestNotification, resetMySubscriptions } from "@/actions/debug-actions";
+import { env } from "@/env";
 
 type Props = {
     hideIfSubscribed?: boolean;
@@ -97,7 +98,7 @@ export function PushNotificationManager({ hideIfSubscribed = false, className }:
 
             const subscription = await registration.pushManager.subscribe({
                 userVisibleOnly: true,
-                applicationServerKey: process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY
+                applicationServerKey: env.NEXT_PUBLIC_VAPID_PUBLIC_KEY
             });
 
             const { data: { user } } = await supabase.auth.getUser();

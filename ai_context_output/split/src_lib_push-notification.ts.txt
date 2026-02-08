@@ -1,6 +1,7 @@
 import webpush from 'web-push';
 import { createClient } from "@supabase/supabase-js";
 import { Database } from "@/types/supabase";
+import { env } from "@/env";
 
 type PushPayload = {
     title: string;
@@ -13,8 +14,8 @@ type PushPayload = {
 // Admin Client (RLS回避用)
 function createAdminClient() {
     return createClient<Database>(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.SUPABASE_SERVICE_ROLE_KEY!,
+        env.NEXT_PUBLIC_SUPABASE_URL,
+        env.SUPABASE_SERVICE_ROLE_KEY,
         {
             auth: {
                 autoRefreshToken: false,
@@ -26,8 +27,8 @@ function createAdminClient() {
 
 // VAPID設定を行う関数
 function setupVapid() {
-    const publicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
-    const privateKey = process.env.VAPID_PRIVATE_KEY;
+    const publicKey = env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
+    const privateKey = env.VAPID_PRIVATE_KEY;
 
     if (publicKey && privateKey) {
         try {
