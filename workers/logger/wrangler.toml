@@ -11,3 +11,18 @@ database_id = "6751dea3-d080-4f2a-8d02-706b93407a4d"
 # 認証キー（環境変数）
 [vars]
 # AUTH_KEY はダッシュボードまたはsecretコマンドで設定します
+
+[observability]
+enabled = false
+head_sampling_rate = 1
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+persist = true
+invocation_logs = true
+
+[observability.traces]
+enabled = false
+persist = true
+head_sampling_rate = 1
