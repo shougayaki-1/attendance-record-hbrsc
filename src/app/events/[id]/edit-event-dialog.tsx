@@ -17,6 +17,7 @@ import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DEFAULT_GRADE_CONFIG, getCurrentFiscalYear, GradeConfig } from "@/lib/grade-logic";
+import { parseTimeString } from "@/lib/attendance-utils";
 import { FormError } from "@/components/ui/form-error";
 import { Event, Team, LocationTemplate, DescriptionTemplate, AttachmentFile } from "@/types/app";
 import { FileUpload } from "@/components/ui/file-upload";
@@ -99,16 +100,14 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
             if (dateStr) {
                 const startDateTime = new Date(dateStr);
                 const timeStr = formData.startTime || "00:00";
-                // ★修正: 分割代入にデフォルト値を設定
-                const [sh = 0, sm = 0] = timeStr.split(":").map(Number);
-                startDateTime.setHours(sh, sm);
+                const start = parseTimeString(timeStr);
+                startDateTime.setHours(start.hours, start.minutes);
                 submitData.set("startAt", startDateTime.toISOString());
 
                 if (formData.endTime) {
                     const endDateTime = new Date(dateStr);
-                    // ★修正: 分割代入にデフォルト値を設定
-                    const [eh = 0, em = 0] = formData.endTime.split(":").map(Number);
-                    endDateTime.setHours(eh, em);
+                    const end = parseTimeString(formData.endTime);
+                    endDateTime.setHours(end.hours, end.minutes);
                     submitData.set("endAt", endDateTime.toISOString());
                 }
             } else {

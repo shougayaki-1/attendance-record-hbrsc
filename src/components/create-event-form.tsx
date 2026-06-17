@@ -18,6 +18,7 @@ import { useRouter } from "next/navigation";
 import { FormError } from "@/components/ui/form-error";
 import { GlobalData, EventWithMyAttendance, AttachmentFile } from "@/types/app";
 import { TEAM_CATEGORY } from "@/lib/constants";
+import { parseTimeString } from "@/lib/attendance-utils";
 import { GroupTreeSelect } from "@/components/group-tree-select";
 import { FileUpload } from "@/components/ui/file-upload";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -148,16 +149,14 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
         if (isRecurring) return;
         const startDateTime = new Date(date!);
         const timeStr = formData.startTime || "00:00";
-        // ★修正: 分割代入にデフォルト値を設定
-        const [sh = 0, sm = 0] = timeStr.split(":").map(Number);
-        startDateTime.setHours(sh, sm);
+        const start = parseTimeString(timeStr);
+        startDateTime.setHours(start.hours, start.minutes);
 
         let endDateTime = null;
         if (formData.endTime) {
             endDateTime = new Date(startDateTime);
-            // ★修正: 分割代入にデフォルト値を設定
-            const [eh = 0, em = 0] = formData.endTime.split(":").map(Number);
-            endDateTime.setHours(eh, em);
+            const end = parseTimeString(formData.endTime);
+            endDateTime.setHours(end.hours, end.minutes);
         }
 
         const optimisticEvent: EventWithMyAttendance = {
@@ -232,16 +231,14 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
         try {
             const startDateTime = new Date(isRecurring ? (fd.get("repeatStartDate") as string) : date!);
             const timeStr = formData.startTime || "00:00";
-            // ★修正: 分割代入にデフォルト値を設定
-            const [sh = 0, sm = 0] = timeStr.split(":").map(Number);
-            startDateTime.setHours(sh, sm);
+            const start = parseTimeString(timeStr);
+            startDateTime.setHours(start.hours, start.minutes);
 
             let endDateTime = null;
             if (formData.endTime) {
                 endDateTime = new Date(startDateTime);
-                // ★修正: 分割代入にデフォルト値を設定
-                const [eh = 0, em = 0] = formData.endTime.split(":").map(Number);
-                endDateTime.setHours(eh, em);
+                const end = parseTimeString(formData.endTime);
+                endDateTime.setHours(end.hours, end.minutes);
             }
 
             let res;

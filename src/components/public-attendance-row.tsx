@@ -1,11 +1,11 @@
 "use client";
 
 import { OptimizedAvatar } from "@/components/optimized-avatar";
-import { Badge } from "@/components/ui/badge";
+import { StatusBadge, LateResponseBadge } from "@/components/ui/status-badge";
 import { TableCell } from "@/components/ui/table";
-import { MessageSquare, AlertTriangle, CheckCircle2, XCircle } from "lucide-react"; // ★アイコン追加
+import { MessageSquare } from "lucide-react";
 import { getGradeLabel, GradeConfig } from "@/lib/grade-logic";
-import { ATTENDANCE_STATUS, TEAM_CATEGORY } from "@/lib/constants";
+import { ATTENDANCE_STATUS, TEAM_CATEGORY, DATE_FORMAT } from "@/lib/constants";
 import { format } from "date-fns";
 
 export type PublicMember = {
@@ -48,25 +48,6 @@ export function PublicAttendanceRow({
     const status = attendance?.status || ATTENDANCE_STATUS.UNDECIDED;
     const isLate = responseDeadline && attendance?.updated_at && new Date(attendance.updated_at) > new Date(responseDeadline);
 
-    const renderBadge = () => {
-        switch (status) {
-            case ATTENDANCE_STATUS.PRESENT:
-                return <Badge className="bg-[#1976D2] hover:bg-[#1565C0]">出席</Badge>;
-            case ATTENDANCE_STATUS.ABSENT:
-                return <Badge className="bg-[#D32F2F] hover:bg-[#C62828]">欠席</Badge>;
-            case ATTENDANCE_STATUS.LATE:
-                return <Badge className="bg-[#FBC02D] hover:bg-[#F9A825] text-white">遅刻</Badge>;
-            case ATTENDANCE_STATUS.EARLY_LEAVE:
-                return <Badge className="bg-[#FBC02D] hover:bg-[#F9A825] text-white">早退</Badge>;
-            default:
-                // ★修正: 未回答時は既読ステータスを表示
-                if (isRead) {
-                    return <Badge variant="outline" className="text-green-600 border-green-200 bg-green-50 gap-1"><CheckCircle2 className="w-3 h-3" />既読</Badge>;
-                }
-                return <Badge variant="outline" className="text-slate-400 border-slate-200 bg-white gap-1"><XCircle className="w-3 h-3" />未読</Badge>;
-        }
-    };
-
     return (
         <>
             <TableCell className="pl-4 align-top py-4">
@@ -87,20 +68,16 @@ export function PublicAttendanceRow({
                 </div>
             </TableCell>
             <TableCell className="text-center align-top py-4">
-                {renderBadge()}
+                <StatusBadge status={status} isRead={isRead} />
             </TableCell>
 
             <TableCell className="text-center align-top py-4">
                 {attendance?.updated_at && (
                     <div className="flex flex-col items-center">
                         <span className="text-xs text-slate-600 font-mono">
-                            {format(new Date(attendance.updated_at), "MM/dd HH:mm")}
+                            {format(new Date(attendance.updated_at), DATE_FORMAT.ATTENDANCE_ROW)}
                         </span>
-                        {isLate && (
-                            <Badge variant="outline" className="text-[9px] text-red-500 border-red-200 bg-red-50 mt-1 gap-1 px-1 py-0 h-4">
-                                <AlertTriangle className="h-2.5 w-2.5" /> 期限後
-                            </Badge>
-                        )}
+                        {isLate && <LateResponseBadge className="mt-1" />}
                     </div>
                 )}
             </TableCell>

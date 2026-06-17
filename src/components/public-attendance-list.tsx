@@ -5,9 +5,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { TableHead, TableRow } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
-import { ATTENDANCE_STATUS } from "@/lib/constants";
+import { ATTENDANCE_STATUS, DATE_FORMAT } from "@/lib/constants";
 import { PublicAttendanceRow, PublicMember, PublicAttendance } from "./public-attendance-row";
-import { GradeConfig, getGradeLabel } from "@/lib/grade-logic";
+import { GradeConfig } from "@/lib/grade-logic";
+import { buildAttendanceCsvRows, filterMembersByStatus, sortMembersByGradeOrName, sanitizeFileName, triggerCsvDownload } from "@/lib/attendance-utils";
 import { TableVirtuoso } from "react-virtuoso";
 import { List, PieChart, Download, Loader2 } from "lucide-react";
 import { AttendanceStats } from "@/app/events/[id]/attendance-stats"; 
@@ -26,14 +27,6 @@ type Props = {
     responseDeadline?: string | null;
     eventTitle: string;
     eventDate: string;
-};
-
-const STATUS_LABELS: Record<string, string> = {
-    [ATTENDANCE_STATUS.PRESENT]: "出席",
-    [ATTENDANCE_STATUS.ABSENT]: "欠席",
-    [ATTENDANCE_STATUS.LATE]: "遅刻",
-    [ATTENDANCE_STATUS.EARLY_LEAVE]: "早退",
-    [ATTENDANCE_STATUS.UNDECIDED]: "未回答",
 };
 
 export function PublicAttendanceList({
@@ -55,54 +48,30 @@ export function PublicAttendanceList({
 
     const attendanceMap = new Map(attendances.map(a => [a.member_id, a]));
 
-    const filteredMembers = members
-        .filter((m) => {
-            if (filterStatus === "all") return true;
-            const att = attendanceMap.get(m.id);
-            const status = att?.status || ATTENDANCE_STATUS.UNDECIDED;
-            return status === filterStatus;
-        })
-        .sort((a, b) => {
-            if (sortOrder === "name") return a.name.localeCompare(b.name, "ja");
-            const gradeA = a.graduation_year || 9999;
-            const gradeB = b.graduation_year || 9999;
-            return gradeA - gradeB;
-        });
+    const filteredMembers = sortMembersByGradeOrName(
+        filterMembersByStatus(
+            members,
+            (m) => attendanceMap.get(m.id)?.status || ATTENDANCE_STATUS.UNDECIDED,
+            filterStatus
+        ),
+        sortOrder
+    );
 
     const handleDownloadCsv = async () => {
         setIsDownloading(true);
         try {
             const Papa = (await import("papaparse")).default;
 
-            const csvData = members.map(m => {
-                const att = attendanceMap.get(m.id);
-                const statusLabel = STATUS_LABELS[att?.status || ATTENDANCE_STATUS.UNDECIDED];
-                const attribute = teamCategory === "school"
-                    ? (m.role && m.role !== 'general' ? "スタッフ" : getGradeLabel(m.graduation_year, gradeConfig, fMonth, fDay))
-                    : "一般";
-                const groupNames = m.groups ? m.groups.map(g => g.name).join(", ") : "";
-                const updated = att?.updated_at ? format(new Date(att.updated_at), "yyyy/MM/dd HH:mm") : "";
-
-                return {
-                    "名前": m.name,
-                    "属性": attribute,
-                    "グループ": groupNames,
-                    "出欠": statusLabel,
-                    "備考": att?.note || "",
-                    "更新日時": updated
-                };
-            });
+            const csvData = buildAttendanceCsvRows(
+                members,
+                (m) => attendanceMap.get(m.id),
+                { teamCategory, gradeConfig, fMonth, fDay }
+            );
 
             const csv = Papa.unparse(csvData);
-            const blob = new Blob([new Uint8Array([0xEF, 0xBB, 0xBF]), csv], { type: "text/csv;charset=utf-8;" });
-            const link = document.createElement("a");
-            link.href = URL.createObjectURL(blob);
-            const datePrefix = format(new Date(eventDate), "yyyyMMdd");
-            const safeTitle = eventTitle.replace(/[\\/:*?"<>|]/g, "_");
-            link.setAttribute("download", `${datePrefix}_${safeTitle}_出欠一覧.csv`);
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
+            const datePrefix = format(new Date(eventDate), DATE_FORMAT.CSV_FILENAME);
+            const safeTitle = sanitizeFileName(eventTitle);
+            triggerCsvDownload(csv, `${datePrefix}_${safeTitle}_出欠一覧.csv`);
             toast.success("ダウンロードしました");
         } catch (e) {
             console.error(e);
