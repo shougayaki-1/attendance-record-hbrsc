@@ -18,6 +18,7 @@ import { useRouter } from "next/navigation";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DEFAULT_GRADE_CONFIG, getCurrentFiscalYear, GradeConfig } from "@/lib/grade-logic";
 import { parseTimeString } from "@/lib/attendance-utils";
+import { useConfirm } from "@/components/confirm-dialog";
 import { FormError } from "@/components/ui/form-error";
 import { Event, Team, LocationTemplate, DescriptionTemplate, AttachmentFile } from "@/types/app";
 import { FileUpload } from "@/components/ui/file-upload";
@@ -38,6 +39,7 @@ const toLocalISOString = (date: Date) => {
 
 export function EditEventDialog({ event, teamConfig, locationTemplates, descriptionTemplates, team }: Props) {
     const router = useRouter();
+    const confirm = useConfirm();
     const [open, setOpen] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
@@ -137,7 +139,12 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
     };
 
     const handleDelete = async () => {
-        if (!confirm("このイベントを削除しますか？\nこの操作は取り消せません。")) return;
+        if (!(await confirm({
+            title: "イベントの削除",
+            description: "このイベントを削除しますか？\nこの操作は取り消せません。",
+            confirmText: "削除する",
+            variant: "destructive",
+        }))) return;
         setIsDeleting(true);
         try {
             await deleteEvent(event.id);

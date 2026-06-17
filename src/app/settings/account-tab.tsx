@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { useConfirm } from "@/components/confirm-dialog";
 import { createClient } from "@/utils/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -31,6 +32,7 @@ type Props = {
 
 export function AccountTab({ user, profile, linkedProviders }: Props) {
     const router = useRouter();
+    const confirm = useConfirm();
     const supabase = createClient();
 
     // 基本情報
@@ -136,7 +138,12 @@ export function AccountTab({ user, profile, linkedProviders }: Props) {
     };
 
     const handleRegenerateToken = async () => {
-        if (!confirm("カレンダーURLを再発行しますか？\n古いURLは無効になります。")) return;
+        if (!(await confirm({
+            title: "カレンダーURLの再発行",
+            description: "カレンダーURLを再発行しますか？\n古いURLは無効になります。",
+            confirmText: "再発行する",
+            variant: "destructive",
+        }))) return;
         setIsRegenerating(true);
         try {
             const res = await regenerateCalendarToken();

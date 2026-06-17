@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Plus, Trash2, LucideIcon, MapPin, Edit2 } from "lucide-react";
 import { toast } from "sonner";
+import { useConfirm } from "@/components/confirm-dialog";
 import { FormError } from "@/components/ui/form-error";
 import { cn } from "@/lib/utils";
 import { AnyTemplate } from "@/types/app";
@@ -29,8 +30,14 @@ type TemplateItemProps = {
 };
 
 function TemplateItem({ item, title, subtitle, icon: Icon, onEdit, onDelete, onOptimisticDelete }: TemplateItemProps) {
+    const confirm = useConfirm();
     const handleDelete = async () => {
-        if (!confirm("削除しますか？")) return;
+        if (!(await confirm({
+            title: "テンプレートの削除",
+            description: "削除しますか？",
+            confirmText: "削除する",
+            variant: "destructive",
+        }))) return;
 
         // 1. Optimistic UI update
         onOptimisticDelete(item.id);

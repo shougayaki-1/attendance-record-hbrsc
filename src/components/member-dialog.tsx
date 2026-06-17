@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { UnifiedMember } from "@/types/app";
 import { addMemberSimple, updateMember, deleteMember, unarchiveMember, archiveMember } from "@/app/teams/[id]/members/actions";
 import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/confirm-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -51,6 +52,7 @@ export function MemberDialog({
     onOptimisticUpdate
 }: Props) {
     const router = useRouter();
+    const confirm = useConfirm();
     const [internalOpen, setInternalOpen] = useState(false);
 
     const isControlled = controlledOpen !== undefined;
@@ -181,7 +183,12 @@ export function MemberDialog({
 
     const handleDelete = async () => {
         if (!member) return;
-        if (!confirm("本当に削除しますか？\n（出欠データなども消えます。卒業生はアーカイブを推奨します）")) return;
+        if (!(await confirm({
+            title: "メンバーの削除",
+            description: "本当に削除しますか？\n（出欠データなども消えます。卒業生はアーカイブを推奨します）",
+            confirmText: "削除する",
+            variant: "destructive",
+        }))) return;
 
         if (onOptimisticUpdate) {
             onOptimisticUpdate({ type: "delete", id: member.id });
@@ -202,7 +209,11 @@ export function MemberDialog({
     // アーカイブ実行（新規追加）
     const handleArchive = async () => {
         if (!member) return;
-        if (!confirm("このメンバーをアーカイブしますか？\n（リストから非表示になりますが、データは残ります）")) return;
+        if (!(await confirm({
+            title: "メンバーのアーカイブ",
+            description: "このメンバーをアーカイブしますか？\n（リストから非表示になりますが、データは残ります）",
+            confirmText: "アーカイブする",
+        }))) return;
 
         if (onOptimisticUpdate) {
             onOptimisticUpdate({ type: "archive", id: member.id });
@@ -223,7 +234,11 @@ export function MemberDialog({
     // 復元実行
     const handleUnarchive = async () => {
         if (!member) return;
-        if (!confirm("このメンバーを復元しますか？")) return;
+        if (!(await confirm({
+            title: "メンバーの復元",
+            description: "このメンバーを復元しますか？",
+            confirmText: "復元する",
+        }))) return;
 
         if (onOptimisticUpdate) {
             const restoredMember = { ...member, status: MEMBER_STATUS.ACTIVE };

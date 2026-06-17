@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { useConfirm } from "@/components/confirm-dialog";
 import { createFamilyAction, deleteFamilyAction, transferFamilyOwnership, addFamilyEmail, removeFamilyEmail } from "@/actions/family-actions";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -36,6 +37,7 @@ type Props = {
 
 export function FamilyTab({ userId, familyData }: Props) {
     const router = useRouter();
+    const confirm = useConfirm();
     const [isDeleting, setIsDeleting] = useState(false);
     const [isTransferring, setIsTransferring] = useState(false);
     const [newOwnerId, setNewOwnerId] = useState<string>("");
@@ -99,7 +101,12 @@ export function FamilyTab({ userId, familyData }: Props) {
     // --- Actions ---
 
     const handleDeleteFamily = async () => {
-        if (!confirm("共有設定を解除し、グループを削除しますか？\n子供との連携も解除されます。")) return;
+        if (!(await confirm({
+            title: "共有設定の解除",
+            description: "共有設定を解除し、グループを削除しますか？\n子供との連携も解除されます。",
+            confirmText: "解除する",
+            variant: "destructive",
+        }))) return;
         setIsDeleting(true);
         try {
             await deleteFamilyAction(familyData.id);
@@ -114,7 +121,11 @@ export function FamilyTab({ userId, familyData }: Props) {
         if (!newOwnerId) return;
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const targetMember = otherMembers.find((m: any) => m.id === newOwnerId);
-        if (!confirm(`管理者権限を「${targetMember?.name}」さんに譲渡しますか？`)) return;
+        if (!(await confirm({
+            title: "管理者権限の譲渡",
+            description: `管理者権限を「${targetMember?.name}」さんに譲渡しますか？`,
+            confirmText: "譲渡する",
+        }))) return;
 
         setIsTransferring(true);
         try {
@@ -151,7 +162,12 @@ export function FamilyTab({ userId, familyData }: Props) {
     };
 
     const handleRemoveEmail = async (email: string) => {
-        if (!confirm(`通知先「${email}」を削除しますか？`)) return;
+        if (!(await confirm({
+            title: "通知先の削除",
+            description: `通知先「${email}」を削除しますか？`,
+            confirmText: "削除する",
+            variant: "destructive",
+        }))) return;
         try {
             const res = await removeFamilyEmail(email);
             if (res.error) toast.error(res.error);

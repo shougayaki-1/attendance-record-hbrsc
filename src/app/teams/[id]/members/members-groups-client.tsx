@@ -3,6 +3,7 @@
 import { useState, useMemo, useOptimistic, startTransition } from "react";
 import { UnifiedMember } from "@/types/app";
 import { MEMBER_STATUS, TEAM_CATEGORY } from "@/lib/constants";
+import { useConfirm } from "@/components/confirm-dialog";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -52,7 +53,8 @@ export function MembersGroupsClient({
     baseGraduationAge = 12,
     invitations
 }: Props) {
-    const hasPlayers = initialMembers.some(m => 
+    const confirm = useConfirm();
+    const hasPlayers = initialMembers.some(m =>
         m.status === MEMBER_STATUS.ACTIVE && (m.role === 'general' || !m.role)
     );
     
@@ -182,7 +184,11 @@ export function MembersGroupsClient({
     };
 
     const handleQuickRestore = async (member: UnifiedMember) => {
-        if (!confirm(`${member.name} を復元しますか？`)) return;
+        if (!(await confirm({
+            title: "メンバーの復元",
+            description: `${member.name} を復元しますか？`,
+            confirmText: "復元する",
+        }))) return;
         const restoredMember = { ...member, status: MEMBER_STATUS.ACTIVE };
         handleOptimisticMemberUpdate({ type: "update", member: restoredMember });
         toast.success("復元しました");
@@ -193,7 +199,11 @@ export function MembersGroupsClient({
     };
 
     const handleSyncGroups = async () => {
-        if (!confirm("全メンバーのグループ所属を再計算しますか？")) return;
+        if (!(await confirm({
+            title: "グループ所属の再計算",
+            description: "全メンバーのグループ所属を再計算しますか？",
+            confirmText: "再計算する",
+        }))) return;
         setIsSyncing(true);
         try {
             const res = await syncAllTeamMembersGroups(teamId);
