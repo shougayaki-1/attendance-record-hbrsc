@@ -5,6 +5,7 @@ import { verifyTokenAndSetCookie } from "@/actions/public-actions";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Loader2, AlertCircle } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { TOAST } from "@/lib/messages";
 
 export function AuthClient() {
     const searchParams = useSearchParams();
@@ -35,7 +36,7 @@ export function AuthClient() {
                 }
             } catch (e) {
                 console.error(e);
-                setErrorMsg("通信エラーが発生しました");
+                setErrorMsg(TOAST.NETWORK_ERROR);
             }
         };
 

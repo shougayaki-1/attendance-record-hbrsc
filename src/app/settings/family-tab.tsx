@@ -20,6 +20,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { toast } from "sonner";
+import { TOAST } from "@/lib/messages";
 
 type Props = {
     userId: string;
@@ -110,7 +111,7 @@ export function FamilyTab({ userId, familyData }: Props) {
         setIsDeleting(true);
         try {
             await deleteFamilyAction(familyData.id);
-            toast.success("削除しました");
+            toast.success(TOAST.DELETE_SUCCESS);
         } catch (_e) { // eslint-disable-line @typescript-eslint/no-unused-vars
             toast.error("削除に失敗しました");
             setIsDeleting(false);
@@ -171,7 +172,7 @@ export function FamilyTab({ userId, familyData }: Props) {
         try {
             const res = await removeFamilyEmail(email);
             if (res.error) toast.error(res.error);
-            else toast.success("削除しました");
+            else toast.success(TOAST.DELETE_SUCCESS);
         } catch {
             toast.error("エラーが発生しました");
         }

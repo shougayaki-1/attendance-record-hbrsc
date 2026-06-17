@@ -6,6 +6,7 @@ import { UnifiedMember } from "@/types/app";
 import { addMemberSimple, updateMember, deleteMember, unarchiveMember, archiveMember } from "@/app/teams/[id]/members/actions";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/confirm-dialog";
+import { TOAST } from "@/lib/messages";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -154,7 +155,7 @@ export function MemberDialog({
 
         // 修正: 短絡評価をif文に変更
         if (setOpen) setOpen(false);
-        toast.success(member ? "更新しました" : "登録しました");
+        toast.success(member ? TOAST.UPDATE_SUCCESS : "登録しました");
 
         setIsSubmitting(true);
         setErrors({});
@@ -175,7 +176,7 @@ export function MemberDialog({
                 router.refresh();
             }
         } catch (_e) { // eslint-disable-line @typescript-eslint/no-unused-vars
-            toast.error("通信エラーが発生しました");
+            toast.error(TOAST.NETWORK_ERROR);
         } finally {
             setIsSubmitting(false);
         }
@@ -196,7 +197,7 @@ export function MemberDialog({
 
         // 修正: 短絡評価をif文に変更
         if (setOpen) setOpen(false);
-        toast.success("削除しました");
+        toast.success(TOAST.DELETE_SUCCESS);
 
         setIsSubmitting(true);
         const res = await deleteMember(member.id, teamId);

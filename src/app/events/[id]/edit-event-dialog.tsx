@@ -19,6 +19,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { DEFAULT_GRADE_CONFIG, getCurrentFiscalYear, GradeConfig } from "@/lib/grade-logic";
 import { parseTimeString } from "@/lib/attendance-utils";
 import { useConfirm } from "@/components/confirm-dialog";
+import { VALIDATION } from "@/lib/messages";
 import { FormError } from "@/components/ui/form-error";
 import { Event, Team, LocationTemplate, DescriptionTemplate, AttachmentFile } from "@/types/app";
 import { FileUpload } from "@/components/ui/file-upload";
@@ -113,7 +114,7 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                     submitData.set("endAt", endDateTime.toISOString());
                 }
             } else {
-                setErrors({ startAt: ["日付を入力してください"] });
+                setErrors({ startAt: [VALIDATION.DATE_REQUIRED_INPUT] });
                 setIsSubmitting(false);
                 return;
             }

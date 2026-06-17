@@ -12,6 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Plus, Trash2, LucideIcon, MapPin, Edit2 } from "lucide-react";
 import { toast } from "sonner";
 import { useConfirm } from "@/components/confirm-dialog";
+import { TOAST } from "@/lib/messages";
 import { FormError } from "@/components/ui/form-error";
 import { cn } from "@/lib/utils";
 import { AnyTemplate } from "@/types/app";
@@ -41,7 +42,7 @@ function TemplateItem({ item, title, subtitle, icon: Icon, onEdit, onDelete, onO
 
         // 1. Optimistic UI update
         onOptimisticDelete(item.id);
-        toast.success("削除しました");
+        toast.success(TOAST.DELETE_SUCCESS);
 
         // 2. Server Action
         const res = await onDelete(item.id);
@@ -212,7 +213,7 @@ export function TemplateTab({
         );
 
         setIsOpen(false);
-        toast.success(editingItem ? "更新しました" : "作成しました");
+        toast.success(editingItem ? TOAST.UPDATE_SUCCESS : TOAST.CREATE_SUCCESS);
 
         // 2. Server Action
         const res = await onSave(formData);

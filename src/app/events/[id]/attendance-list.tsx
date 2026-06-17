@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { ATTENDANCE_STATUS, ROLES, DATE_FORMAT } from "@/lib/constants";
 import { Role, hasRole } from "@/lib/permissions";
 import { toast } from "sonner";
+import { TOAST } from "@/lib/messages";
 import { AttendanceSummary } from "./attendance-summary";
 import { AttendanceRow } from "./attendance-row";
 import { AttendanceStats } from "./attendance-stats";
@@ -78,7 +79,7 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
 
         try {
             await updateAttendance(eventId, memberId, status);
-            toast.success("更新しました");
+            toast.success(TOAST.UPDATE_SUCCESS);
         } catch (_error) { // eslint-disable-line @typescript-eslint/no-unused-vars
             toast.error("更新に失敗しました");
         }

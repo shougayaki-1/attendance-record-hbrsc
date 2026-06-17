@@ -12,6 +12,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Edit, Loader2, CalendarClock } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
+import { TOAST } from "@/lib/messages";
 import { FormError } from "@/components/ui/form-error";
 import { cn } from "@/lib/utils";
 
@@ -64,7 +65,7 @@ export function EditAnnouncementDialog({ announcement }: Props) {
         if (res.error) toast.error(res.error);
         setIsSubmitting(false);
       } else {
-        toast.success("更新しました");
+        toast.success(TOAST.UPDATE_SUCCESS);
         setOpen(false);
         setIsSubmitting(false);
       }
