@@ -11,6 +11,7 @@ import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { GraduationCap, Loader2, AlertCircle, Download, Undo2, CheckSquare, Square } from "lucide-react";
 import { toast } from "sonner";
+import { useConfirm } from "@/components/confirm-dialog";
 import { cn } from "@/lib/utils";
 // 未使用のAlert関連を削除
 
@@ -26,6 +27,7 @@ type ArchivableMember = {
 };
 
 export function ArchiveMembersDialog({ teamId }: Props) {
+    const confirm = useConfirm();
     const [open, setOpen] = useState(false);
     const [loading, setLoading] = useState(false);
     const [processing, setProcessing] = useState(false);
@@ -146,7 +148,11 @@ export function ArchiveMembersDialog({ teamId }: Props) {
             return;
         }
 
-        if (!confirm(`${selectedIds.size}名のメンバーをアーカイブします。よろしいですか？`)) return;
+        if (!(await confirm({
+            title: "メンバーのアーカイブ",
+            description: `${selectedIds.size}名のメンバーをアーカイブします。よろしいですか？`,
+            confirmText: "アーカイブする",
+        }))) return;
 
         setProcessing(true);
         const targetIds = Array.from(selectedIds);
@@ -165,7 +171,11 @@ export function ArchiveMembersDialog({ teamId }: Props) {
     };
 
     const handleUndo = async () => {
-        if (!confirm("直前の操作を取り消して、メンバーを復元しますか？")) return;
+        if (!(await confirm({
+            title: "アーカイブの取り消し",
+            description: "直前の操作を取り消して、メンバーを復元しますか？",
+            confirmText: "復元する",
+        }))) return;
 
         setProcessing(true);
         const res = await bulkUnarchiveMembers(teamId, lastArchivedIds);

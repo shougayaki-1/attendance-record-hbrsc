@@ -10,12 +10,13 @@ import { format } from "date-fns";
 import { ja } from "date-fns/locale";
 import { z } from "zod";
 import { requireManagerRole } from "@/lib/auth-check";
-import { getTargetEmails, isGasEmailEnabled } from "@/lib/mail-utils";
+import { isGasEmailEnabled } from "@/lib/mail-utils"; // 未使用のgetTargetEmailsを削除
 import { sendToGas, MailMessage } from "@/actions/gas-actions";
-import { Database } from "@/types/supabase";
+import { Database, Json } from "@/types/supabase"; // Json型を追加インポート
 import { AttachmentFile } from "@/types/app";
 import { safeParseTeam } from "@/lib/type-guards";
 import { env } from "@/env";
+import crypto from "crypto";
 
 export type ActionResponse = {
     success?: boolean;
@@ -55,14 +56,12 @@ export async function createEvent(formData: FormData): Promise<ActionResponse> {
 
     const { data: teamRaw } = await supabase.from("teams").select("*").eq("id", teamId).single();
     
-    // Type Guard を使用して安全にキャスト
     const team = safeParseTeam(teamRaw);
     if (!team) return { error: "チーム情報の取得に失敗しました" };
 
     const fMonth = team.fiscal_year_start_month || 4;
     const fDay = team.fiscal_year_start_day || 1;
 
-    // フォームデータの取得
     const rawData = {
         teamId: teamId,
         title: formData.get("title"),
@@ -123,100 +122,116 @@ export async function createEvent(formData: FormData): Promise<ActionResponse> {
         target_group_ids: data.targetGroupIds || null,
         response_deadline: data.responseDeadline || null,
         allow_late_answer: data.allowLateAnswer || false,
-        attachments: attachmentsJson as any, // eslint-disable-line @typescript-eslint/no-explicit-any
+        // ★修正: any排除。DBの型(Json[])に合わせる
+        attachments: attachmentsJson as unknown as Json[],
     }).select().single();
 
     if (error) return { error: "作成に失敗しました: " + error.message };
 
-    if (!data.scheduledAt || new Date(data.scheduledAt) <= new Date()) {
-        const dateStr = formatJst(data.startAt, "M/d(E) HH:mm");
+    try {
+        if (!data.scheduledAt || new Date(data.scheduledAt) <= new Date()) {
+            const dateStr = formatJst(data.startAt, "M/d(E) HH:mm");
 
-        await sendNotificationToTeam(teamId, {
-            title: `【${team.abbreviation || team.name}】新しい予定`,
-            body: `${dateStr} ${data.title}`,
-            url: `/events/${insertedEvent.id}`,
-            targetGradYears: insertedEvent.target_grad_years,
-            targetGroupIds: insertedEvent.target_group_ids,
-        });
+            // 1. Push通知
+            await sendNotificationToTeam(teamId, {
+                title: `【${team.abbreviation || team.name}】新しい予定`,
+                body: `${dateStr} ${data.title}`,
+                url: `/events/${insertedEvent.id}`,
+                targetGradYears: insertedEvent.target_grad_years,
+                targetGroupIds: insertedEvent.target_group_ids,
+            });
 
-        // GASメール送信 (非同期化: awaitせずに実行)
-        (async () => {
-            try {
-                const isGasEnabled = await isGasEmailEnabled(teamId);
-                if (!isGasEnabled) return;
+            // 2. メール送信 (GAS)
+            if (await isGasEmailEnabled(teamId)) {
+                const supabaseAdmin = createAdminClient();
+                
+                const { data: members } = await supabaseAdmin
+                    .from("members")
+                    .select("id, email, family_id, graduation_year, group_members(group_id)")
+                    .eq("team_id", teamId)
+                    .eq("status", "active")
+                    .not("email", "is", null);
 
-                const emails = await getTargetEmails(teamId, {
-                    targetGradYears: insertedEvent.target_grad_years,
-                    targetGroupIds: insertedEvent.target_group_ids
+                const messages: MailMessage[] = [];
+                const baseUrl = env.NEXT_PUBLIC_BASE_URL;
+
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                const targetMembers = (members || []).filter((m: any) => {
+                    let isTarget = true;
+                    if ((insertedEvent.target_grad_years?.length || 0) > 0 || (insertedEvent.target_group_ids?.length || 0) > 0) {
+                        isTarget = false;
+                        if (insertedEvent.target_grad_years?.length && m.graduation_year) {
+                            if (insertedEvent.target_grad_years.includes(m.graduation_year)) isTarget = true;
+                        }
+                        if (!isTarget && insertedEvent.target_group_ids?.length && m.group_members) {
+                            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                            const myGroups = m.group_members.map((gm: any) => gm.group_id);
+                            if (myGroups.some((gid: string) => insertedEvent.target_group_ids!.includes(gid))) {
+                                isTarget = true;
+                            }
+                        }
+                    }
+                    return isTarget;
                 });
 
-                if (emails.length > 0) {
-                    const messages: MailMessage[] = [];
-                    const supabaseAdmin = createAdminClient();
-                    const baseUrl = env.NEXT_PUBLIC_BASE_URL;
+                for (const member of targetMembers) {
+                    if (!member.email) continue;
 
-                    for (const email of emails) {
-                        let token = crypto.randomUUID();
-                        const { data: exist } = await supabaseAdmin
-                            .from("attendance_tokens")
-                            .select("token")
-                            .eq("event_id", insertedEvent.id)
-                            .eq("email", email)
-                            .maybeSingle();
+                    const rawToken = crypto.randomBytes(32).toString('hex');
+                    const tokenHash = crypto.createHmac('sha256', env.TOKEN_SECRET)
+                        .update(rawToken)
+                        .digest('hex');
+                    
+                    const expiresAt = new Date();
+                    expiresAt.setFullYear(expiresAt.getFullYear() + 1);
 
-                        if (exist) {
-                            token = exist.token;
-                        } else {
-                            await supabaseAdmin.from("attendance_tokens").insert({
-                                event_id: insertedEvent.id,
-                                email: email,
-                                token: token
-                            });
-                        }
+                    await supabaseAdmin.from("attendance_tokens").insert({
+                        token_hash: tokenHash,
+                        event_id: insertedEvent.id,
+                        member_id: member.id,
+                        team_id: teamId,
+                        expires_at: expiresAt.toISOString()
+                    });
 
-                        const magicLink = `${baseUrl}/public/events/${token}`;
-                        let mailBody =
-                            `${team.name} からのお知らせ\n\n` +
-                            `■ ${data.title}\n` +
-                            `日時: ${dateStr}\n` +
-                            `場所: ${data.location || "未定"}\n\n`;
+                    const magicLink = `${baseUrl}/public/events/auth?t=${rawToken}`;
+                    let mailBody = 
+                        `${team.name} からのお知らせ\n\n` +
+                        `■ ${data.title}\n` +
+                        `日時: ${dateStr}\n` +
+                        `場所: ${data.location || "未定"}\n\n`;
 
-                        if (attachmentsJson.length > 0) {
-                            mailBody += `【添付ファイル】\n`;
-                            attachmentsJson.forEach((f) => {
-                                mailBody += `・${f.name}: ${f.webViewLink}\n`;
-                            });
-                            mailBody += `\n`;
-                        }
-
-                        mailBody +=
-                            `▼ 出欠の回答・確認はこちら（ログイン不要）\n` +
-                            `${magicLink}\n\n` +
-                            `※このリンクから、あなたのお子様の出欠を回答・変更できます。\n` +
-                            `--------------------------------\n` +
-                            `Attendance App System`;
-
-                        const subjectPrefix = team.abbreviation ? `【${team.abbreviation}】` : `【${team.name}】`;
-                        const senderNameStr = team.abbreviation
-                            ? `[${team.abbreviation}] 出欠アプリ`
-                            : `[${team.name}] 出欠アプリ`;
-
-                        messages.push({
-                            recipient: email,
-                            subject: `${subjectPrefix} ${data.title}`,
-                            body: mailBody,
-                            senderName: senderNameStr,
-                        });
+                    if (attachmentsJson.length > 0) {
+                         mailBody += `【添付ファイル】\n`;
+                         attachmentsJson.forEach((f) => {
+                             mailBody += `・${f.name}: ${f.webViewLink}\n`;
+                         });
+                         mailBody += `\n`;
                     }
 
-                    if (messages.length > 0) {
-                        await sendToGas(messages);
-                    }
+                    mailBody +=
+                        `▼ 出欠の回答・確認はこちら (ログイン不要)\n` +
+                        `${magicLink}\n\n` +
+                        `--------------------------------\n` +
+                        `Attendance App System`;
+
+                    const subjectPrefix = team.abbreviation ? `【${team.abbreviation}】` : `【${team.name}】`;
+                    const senderNameStr = team.abbreviation ? `[${team.abbreviation}] 出欠アプリ` : `[${team.name}] 出欠アプリ`;
+
+                    messages.push({
+                        recipient: member.email,
+                        subject: `${subjectPrefix} ${data.title}`,
+                        body: mailBody,
+                        senderName: senderNameStr,
+                    });
                 }
-            } catch (e) {
-                console.error("Async Email Error:", e);
+
+                if (messages.length > 0) {
+                    await sendToGas(messages);
+                }
             }
-        })();
+        }
+    } catch (e) {
+        console.error("Notification Error:", e);
     }
 
     revalidatePath(`/teams/${teamId}`);
@@ -337,7 +352,8 @@ export async function createRecurringEvents(formData: FormData): Promise<ActionR
                 target_group_ids: targetGroupIds && targetGroupIds.length > 0 ? targetGroupIds : null,
                 response_deadline: newDeadline ? newDeadline.toISOString() : null,
                 allow_late_answer: allowLateAnswer,
-                attachments: attachmentsJson as any // eslint-disable-line @typescript-eslint/no-explicit-any
+                // ★修正: any排除
+                attachments: attachmentsJson as unknown as Json[]
             });
         }
         currentDate.setUTCDate(currentDate.getUTCDate() + 1);
@@ -348,8 +364,6 @@ export async function createRecurringEvents(formData: FormData): Promise<ActionR
 
     const { error } = await supabase.from("events").insert(eventsToInsert);
     if (error) return { error: "一括作成中にエラーが発生しました" };
-
-    // 通知ロジック省略（createEvent同様に非同期化推奨）
 
     revalidatePath(`/teams/${teamId}`);
     revalidatePath(`/events`);
@@ -429,7 +443,8 @@ export async function updateEvent(formData: FormData): Promise<ActionResponse> {
         target_group_ids: data.targetGroupIds || null,
         response_deadline: data.responseDeadline || null,
         allow_late_answer: data.allowLateAnswer || false,
-        attachments: attachmentsJson as any, // eslint-disable-line @typescript-eslint/no-explicit-any
+        // ★修正: any排除
+        attachments: attachmentsJson as unknown as Json[],
     };
 
     const { error } = await supabase.from("events").update(updates).eq("id", eventId);
@@ -484,50 +499,155 @@ export async function sendAttendanceReminder(eventId: string): Promise<ActionRes
     const team = safeParseTeam(teamRaw);
 
     const { data: membersRaw } = await supabase.from("members")
-        .select("id, family_id, graduation_year, status, group_members(group_id)")
+        .select("id, family_id, graduation_year, status, group_members(group_id), email, name")
         .eq("team_id", eventRaw.team_id);
 
-    // ... (ターゲット抽出ロジックは既存のまま)
-    const { data: attendances } = await supabase.from("attendances").select("member_id").eq("event_id", eventId);
-    const answeredIds = new Set(attendances?.map(a => a.member_id));
+    const { data: attendances } = await supabase.from("attendances").select("member_id, status").eq("event_id", eventId);
+    const answeredIds = new Set(attendances?.filter(a => a.status !== 'undecided').map(a => a.member_id));
 
-    const targetFamilyIds = Array.from(new Set(
-        membersRaw?.filter((m) => {
-            if (answeredIds.has(m.id)) return false;
-            if (m.status === 'archived') return false;
+    // 未回答メンバーを特定
+    const targetMembers = membersRaw?.filter((m) => {
+        if (answeredIds.has(m.id)) return false; 
+        if (m.status === 'archived') return false; 
 
-            let isTarget = true;
-            if ((eventRaw.target_grad_years && eventRaw.target_grad_years.length > 0) || (eventRaw.target_group_ids && eventRaw.target_group_ids.length > 0)) {
-                isTarget = false;
-                if (eventRaw.target_grad_years?.includes(m.graduation_year || 0)) isTarget = true;
-                if (!isTarget && eventRaw.target_group_ids && m.group_members) {
-                    if (m.group_members.some((gm: any) => eventRaw.target_group_ids!.includes(gm.group_id))) isTarget = true; // eslint-disable-line @typescript-eslint/no-explicit-any
-                }
+        let isTarget = true;
+        const targetGradYears = eventRaw.target_grad_years;
+        const targetGroupIds = eventRaw.target_group_ids;
+
+        if ((targetGradYears && targetGradYears.length > 0) || (targetGroupIds && targetGroupIds.length > 0)) {
+            isTarget = false;
+            
+            // 学年チェック
+            if (targetGradYears && targetGradYears.length > 0 && m.graduation_year !== null) {
+                if (targetGradYears.includes(m.graduation_year)) isTarget = true;
             }
-            return isTarget;
-        }).map((m) => m.family_id).filter((id): id is string => !!id)
-    ));
+            
+            // グループチェック
+            if (!isTarget && targetGroupIds && targetGroupIds.length > 0 && m.group_members) {
+                 const groupMembers = m.group_members as { group_id: string }[];
+                 if (groupMembers.some(gm => targetGroupIds.includes(gm.group_id))) {
+                     isTarget = true;
+                 }
+            }
+        }
+        return isTarget;
+    }) || [];
 
-    if (targetFamilyIds.length === 0) return { success: true };
+    if (targetMembers.length === 0) return { error: "未回答のメンバーがいません" };
 
+    // Push通知用のアカウント特定
+    const targetFamilyIds = Array.from(new Set(targetMembers.map(m => m.family_id).filter((id): id is string => id !== null)));
     const { data: targetUsers } = await supabase.from("family_users").select("user_id").in("family_id", targetFamilyIds);
     const userIds = targetUsers?.map(u => u.user_id) || [];
     const { data: subs } = await supabase.from("push_subscriptions").select("*").in("user_id", userIds);
 
-    if (!subs || subs.length === 0) return { error: "通知を許可している未回答者がいません" };
+    let pushCount = 0;
+    let mailCount = 0;
 
-    const webpush = (await import('web-push')).default;
-    webpush.setVapidDetails('mailto:app.admin@hbrsc.org', env.NEXT_PUBLIC_VAPID_PUBLIC_KEY, env.VAPID_PRIVATE_KEY);
+    // 1. Push通知の送信
+    if (subs && subs.length > 0) {
+        try {
+            const webpush = (await import('web-push')).default;
+            webpush.setVapidDetails('mailto:app.admin@hbrsc.org', env.NEXT_PUBLIC_VAPID_PUBLIC_KEY, env.VAPID_PRIVATE_KEY);
 
-    const dateStr = formatJst(eventRaw.start_at, "M/d(E)");
-    const teamName = team?.abbreviation || team?.name || "チーム";
+            const dateStr = formatJst(eventRaw.start_at, "M/d(E)");
+            const teamName = team?.abbreviation || team?.name || "チーム";
 
-    const payload = {
-        title: `【回答のお願い】${teamName}`,
-        body: `${dateStr} の出欠回答がまだです。`,
-        url: `/events/${eventId}`
-    };
+            const payload = {
+                title: `【回答のお願い】${teamName}`,
+                body: `${dateStr} の出欠回答がまだです。`,
+                url: `/events/${eventId}`
+            };
 
-    await Promise.all(subs.map(s => webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth_key } }, JSON.stringify(payload)).catch(() => null)));
+            const results = await Promise.allSettled(subs.map(s => webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth_key } }, JSON.stringify(payload))));
+            pushCount = results.filter(r => r.status === 'fulfilled').length;
+        } catch (e) {
+            console.error("Push Error:", e);
+        }
+    }
+
+    // 2. メール通知 (GAS経由) でリマインドを送る
+    if (await isGasEmailEnabled(eventRaw.team_id)) {
+        const supabaseAdmin = createAdminClient();
+        const baseUrl = env.NEXT_PUBLIC_BASE_URL;
+        const messages: MailMessage[] = [];
+        const dateStr = formatJst(eventRaw.start_at, "M/d(E) HH:mm");
+        const subjectPrefix = team?.abbreviation ? `【${team.abbreviation}】` : `【${team?.name || 'チーム'}】`;
+        const senderNameStr = team?.abbreviation ? `[${team.abbreviation}] 出欠アプリ` : `[${team?.name || 'チーム'}] 出欠アプリ`;
+
+        for (const member of targetMembers) {
+            let targetEmail: string | null = member.email || null;
+            
+            if (!targetEmail && member.family_id) {
+                const { data: familyUsers } = await supabaseAdmin.from("family_users").select("user_id").eq("family_id", member.family_id);
+                if (familyUsers && familyUsers.length > 0) {
+                    const { data: profiles } = await supabaseAdmin.from("profiles").select("email").in("id", familyUsers.map(u => u.user_id)).not("email", "is", null).limit(1);
+                    
+                    // ★修正部分: 配列のインデックスアクセスをオプショナルチェイニングで安全に行う
+                    const firstProfile = profiles?.[0];
+                    if (firstProfile?.email) {
+                        targetEmail = firstProfile.email;
+                    }
+                }
+                
+                if (!targetEmail) {
+                    const { data: family } = await supabaseAdmin.from("families").select("additional_emails").eq("id", member.family_id).single();
+                    const additionalEmails = family?.additional_emails;
+                    
+                    // ★修正部分: 配列のインデックスアクセスを安全に行う
+                    if (Array.isArray(additionalEmails)) {
+                        const firstEmail = additionalEmails[0];
+                        if (firstEmail && typeof firstEmail === 'string' && firstEmail.length > 0) {
+                            targetEmail = firstEmail;
+                        }
+                    }
+                }
+            }
+
+            if (!targetEmail) continue;
+
+            const rawToken = crypto.randomBytes(32).toString('hex');
+            const tokenHash = crypto.createHmac('sha256', env.TOKEN_SECRET).update(rawToken).digest('hex');
+            
+            const expiresAt = new Date();
+            expiresAt.setFullYear(expiresAt.getFullYear() + 1);
+
+            await supabaseAdmin.from("attendance_tokens").insert({
+                token_hash: tokenHash,
+                event_id: eventRaw.id,
+                member_id: member.id,
+                team_id: eventRaw.team_id,
+                expires_at: expiresAt.toISOString()
+            });
+
+            const magicLink = `${baseUrl}/public/events/auth?t=${rawToken}`;
+            const mailBody = 
+                `${member.name} 様の出欠回答が確認できておりません。\n` +
+                `お手数ですが、以下のリンクより回答をお願いいたします。\n\n` +
+                `■ ${eventRaw.title}\n` +
+                `日時: ${dateStr}\n\n` +
+                `▼ 出欠の回答はこちら (ログイン不要)\n` +
+                `${magicLink}\n\n` +
+                `--------------------------------\n` +
+                `Attendance App System`;
+
+            messages.push({
+                recipient: targetEmail,
+                subject: `${subjectPrefix} 出欠回答のお願い: ${eventRaw.title}`,
+                body: mailBody,
+                senderName: senderNameStr,
+            });
+        }
+
+        if (messages.length > 0) {
+            await sendToGas(messages);
+            mailCount = messages.length;
+        }
+    }
+
+    if (pushCount === 0 && mailCount === 0) {
+        return { error: "通知可能な未回答メンバーがいません（メールアドレス未登録・Push未設定）" };
+    }
+
     return { success: true };
 }

@@ -119,27 +119,36 @@ export type Database = {
           },
         ]
       }
-      attendance_tokens: {
+       attendance_tokens: {
         Row: {
           created_at: string | null
-          email: string
           event_id: string
+          expires_at: string       // ★追加
           id: string
-          token: string
+          member_id: string        // ★追加
+          team_id: string          // ★追加
+          token_hash: string       // ★追加 (token, email は削除)
+          used_at: string | null   // ★追加
         }
         Insert: {
           created_at?: string | null
-          email: string
           event_id: string
+          expires_at: string       // ★追加
           id?: string
-          token: string
+          member_id: string        // ★追加
+          team_id: string          // ★追加
+          token_hash: string       // ★追加
+          used_at?: string | null  // ★追加
         }
         Update: {
           created_at?: string | null
-          email?: string
           event_id?: string
+          expires_at?: string      // ★追加
           id?: string
-          token?: string
+          member_id?: string       // ★追加
+          team_id?: string         // ★追加
+          token_hash?: string      // ★追加
+          used_at?: string | null  // ★追加
         }
         Relationships: [
           {
@@ -147,6 +156,21 @@ export type Database = {
             columns: ["event_id"]
             isOneToOne: false
             referencedRelation: "events"
+            referencedColumns: ["id"]
+          },
+          // ★以下のリレーション定義も追加しておくと完璧です
+          {
+            foreignKeyName: "attendance_tokens_member_id_fkey"
+            columns: ["member_id"]
+            isOneToOne: false
+            referencedRelation: "members"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "attendance_tokens_team_id_fkey"
+            columns: ["team_id"]
+            isOneToOne: false
+            referencedRelation: "teams"
             referencedColumns: ["id"]
           },
         ]

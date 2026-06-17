@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { bulkManageMembers } from "@/actions/member-invite-actions";
 import { toast } from "sonner";
+import { useConfirm } from "@/components/confirm-dialog";
 import { Member, Group } from "@/types/app";
 import { cn } from "@/lib/utils";
 import { GradeConfig, getGradeLabel } from "@/lib/grade-logic";
@@ -158,6 +159,7 @@ const normalizeDate = (dateStr: string): string => {
 };
 
 export function CsvManager({ teamId, members, groups, fMonth, fDay, gradeConfig, teamCategory, baseGraduationAge: _baseGraduationAge }: Props) {
+    const confirm = useConfirm();
     const fileInputRef = useRef<HTMLInputElement>(null);
     const [isOpen, setIsOpen] = useState(false);
     const [activeTab, setActiveTab] = useState<"export" | "import">("export");
@@ -420,7 +422,11 @@ export function CsvManager({ teamId, members, groups, fMonth, fDay, gradeConfig,
             delete: validData.filter(d => d.command === 'delete').length,
         };
 
-        if (!confirm(`以下の処理を実行します。よろしいですか？\n・追加: ${counts.add}件\n・更新: ${counts.edit}件\n・削除: ${counts.delete}件`)) return;
+        if (!(await confirm({
+            title: "CSV取り込みの実行",
+            description: `以下の処理を実行します。よろしいですか？\n・追加: ${counts.add}件\n・更新: ${counts.edit}件\n・削除: ${counts.delete}件`,
+            confirmText: "実行する",
+        }))) return;
 
         setIsProcessing(true);
         setProcessingProgress(0);

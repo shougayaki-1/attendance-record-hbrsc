@@ -18,4 +18,11 @@ function Input({ className, type, ...props }: React.ComponentProps<"input">) {
   )
 }
 
+/**
+ * アプリ内フォームで多用される「やわらかい」入力スタイルの共通ベース。
+ * 個別の差分（border 色やレイアウト）は cn() で追記する。
+ * 例: cn(SOFT_INPUT_CLASS, "border-slate-200", error && "border-red-300")
+ */
+export const SOFT_INPUT_CLASS = "rounded-xl h-11 bg-white"
+
 export { Input }

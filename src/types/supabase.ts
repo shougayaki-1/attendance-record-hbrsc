@@ -930,6 +930,18 @@ export type Database = {
         Args: { p_birth_month: number; p_claim_code: string }
         Returns: boolean
       }
+      get_attendance_summary: {
+        Args: { p_event_id: string }
+        Returns: {
+          present: number
+          absent: number
+          late: number
+          early_leave: number
+          undecided: number
+          responded: number
+          total: number
+        }[]
+      }
       get_my_family_ids: {
         Args: never
         Returns: {

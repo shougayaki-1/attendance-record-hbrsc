@@ -6,6 +6,7 @@ import { joinFamily } from "@/actions/family-actions";
 import { Button } from "@/components/ui/button";
 import { CheckCircle2, Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { TOAST } from "@/lib/messages";
 
 export function JoinFamilyButton({ token }: { token: string }) {
     const [isLoading, setIsLoading] = useState(false);
@@ -32,7 +33,7 @@ export function JoinFamilyButton({ token }: { token: string }) {
             }
         } catch (e) {
             console.error(e);
-            toast.error("通信エラーが発生しました", { id: toastId });
+            toast.error(TOAST.NETWORK_ERROR, { id: toastId });
             setIsLoading(false);
         }
     };

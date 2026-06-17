@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Inter, Poppins, Noto_Sans_JP } from "next/font/google";
 import "./globals.css";
 import { AppLayout } from "@/components/app-layout";
+import { ConfirmProvider } from "@/components/confirm-dialog";
 import { Toaster } from "@/components/ui/sonner";
 import { OfflineIndicator } from "@/components/offline-indicator";
 import { GoogleAnalytics } from '@next/third-parties/google';
@@ -52,9 +53,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="ja" suppressHydrationWarning>
       <body className={`${inter.variable} ${poppins.variable} ${notoSansJP.variable} font-sans bg-background text-foreground antialiased`}>
-        <AppLayout>
-          {children}
-        </AppLayout>
+        <ConfirmProvider>
+          <AppLayout>
+            {children}
+          </AppLayout>
+        </ConfirmProvider>
 
         <Toaster />
         <OfflineIndicator />

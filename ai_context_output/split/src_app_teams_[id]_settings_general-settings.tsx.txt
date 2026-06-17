@@ -14,6 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { ImageUpload } from "@/components/ui/image-upload";
 import { CalendarClock, FileText, GraduationCap, Loader2, UserCheck, Trash2, Library, Settings2 } from "lucide-react";
 import { toast } from "sonner";
+import { useConfirm } from "@/components/confirm-dialog";
 import { ROLES, TEAM_CATEGORY } from "@/lib/constants";
 import { FormError } from "@/components/ui/form-error";
 import { cn } from "@/lib/utils";
@@ -30,6 +31,7 @@ type Props = {
 
 export function GeneralSettings({ team, userRole, staffCandidates }: Props) {
     const router = useRouter();
+    const confirm = useConfirm();
     const [logoUrl, setLogoUrl] = useState(team.logo_url || "");
     const [isTransferring, setIsTransferring] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
@@ -61,7 +63,11 @@ export function GeneralSettings({ team, userRole, staffCandidates }: Props) {
     const handleTransfer = async () => {
         if (!selectedNewOwner) return;
         const candidate = staffCandidates.find(c => c.id === selectedNewOwner);
-        if (!confirm(`本当に「${candidate?.name}」さんにオーナー権限を譲渡しますか？`)) return;
+        if (!(await confirm({
+            title: "オーナー権限の譲渡",
+            description: `本当に「${candidate?.name}」さんにオーナー権限を譲渡しますか？`,
+            confirmText: "譲渡する",
+        }))) return;
         setIsTransferring(true);
         const res = await transferTeamOwnership(team.id, selectedNewOwner);
         setIsTransferring(false);
@@ -70,7 +76,12 @@ export function GeneralSettings({ team, userRole, staffCandidates }: Props) {
     };
 
     const handleDeleteTeam = async () => {
-        if (!confirm("チームを完全に削除しますか？\nすべてのデータが消去され、復元できません。")) return;
+        if (!(await confirm({
+            title: "チームの削除",
+            description: "チームを完全に削除しますか？\nすべてのデータが消去され、復元できません。",
+            confirmText: "完全に削除する",
+            variant: "destructive",
+        }))) return;
         setIsDeleting(true);
         const res = await deleteTeam(team.id);
         if (res?.error) { toast.error(res.error); setIsDeleting(false); }

@@ -5,6 +5,7 @@ import { updateUserRole } from "./actions";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useConfirm } from "@/components/confirm-dialog";
 import { ROLES } from "@/lib/constants";
 import { toast } from "sonner";
 import { Database } from "@/types/supabase";
@@ -19,6 +20,7 @@ type Props = {
 };
 
 export function RoleDialog({ open, onOpenChange, user, teamId }: Props) {
+    const confirm = useConfirm();
     if (!user) return null;
 
     const handleUpdate = async (newRole: AdminRole) => {
@@ -32,7 +34,12 @@ export function RoleDialog({ open, onOpenChange, user, teamId }: Props) {
     };
 
     const handleDelete = async () => {
-        if (!confirm("本当にスタッフから削除しますか？")) return;
+        if (!(await confirm({
+            title: "スタッフから削除",
+            description: "本当にスタッフから削除しますか？",
+            confirmText: "削除する",
+            variant: "destructive",
+        }))) return;
         await updateUserRole(teamId, user.id, ROLES.GENERAL);
         onOpenChange(false);
     };

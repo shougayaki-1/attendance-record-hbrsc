@@ -5,6 +5,7 @@ import { createClient } from "@/utils/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Bell, Loader2, RefreshCw, Send, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
+import { useConfirm } from "@/components/confirm-dialog";
 import { cn } from "@/lib/utils";
 import { sendTestNotification, resetMySubscriptions } from "@/actions/debug-actions";
 import { env } from "@/env";
@@ -15,6 +16,7 @@ type Props = {
 };
 
 export function PushNotificationManager({ hideIfSubscribed = false, className }: Props) {
+    const confirm = useConfirm();
     const [isSubscribed, setIsSubscribed] = useState(false);
     const [loading, setLoading] = useState(true);
     const [isSupported, setIsSupported] = useState(false);
@@ -124,7 +126,11 @@ export function PushNotificationManager({ hideIfSubscribed = false, className }:
     }
 
     async function handleReset() {
-        if (!confirm("通知設定をリセットして再登録しますか？")) return;
+        if (!(await confirm({
+            title: "通知設定のリセット",
+            description: "通知設定をリセットして再登録しますか？",
+            confirmText: "リセットする",
+        }))) return;
         setLoading(true);
         try {
             await resetMySubscriptions();

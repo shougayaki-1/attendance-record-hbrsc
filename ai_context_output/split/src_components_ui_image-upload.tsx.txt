@@ -6,6 +6,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Loader2, Upload, X } from "lucide-react";
 import { toast } from "sonner";
+import { useConfirm } from "@/components/confirm-dialog";
 
 type Props = {
     currentUrl?: string | null;
@@ -14,6 +15,7 @@ type Props = {
 };
 
 export function ImageUpload({ currentUrl, onUploadComplete, folder = "teams" }: Props) {
+    const confirm = useConfirm();
     const [uploading, setUploading] = useState(false);
     // previewUrlは「現在表示すべき画像（元画像 or 新規アップロード画像）」
     const [previewUrl, setPreviewUrl] = useState<string | null>(currentUrl || null);
@@ -67,7 +69,12 @@ export function ImageUpload({ currentUrl, onUploadComplete, folder = "teams" }: 
         if (!previewUrl) return;
 
         // ★修正: 物理削除を行わず、プレビューと値をクリアするのみにする。
-        if (!confirm("画像を削除しますか？（保存するまで反映されません）")) return;
+        if (!(await confirm({
+            title: "画像の削除",
+            description: "画像を削除しますか？（保存するまで反映されません）",
+            confirmText: "削除する",
+            variant: "destructive",
+        }))) return;
         
         setPreviewUrl(null);
         onUploadComplete(""); // 空文字送信＝削除指示

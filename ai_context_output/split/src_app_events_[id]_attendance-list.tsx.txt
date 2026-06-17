@@ -6,15 +6,17 @@ import { TableHead, TableRow } from "@/components/ui/table";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
-import { ATTENDANCE_STATUS, ROLES, TEAM_CATEGORY } from "@/lib/constants";
+import { ATTENDANCE_STATUS, ROLES, DATE_FORMAT } from "@/lib/constants";
 import { Role, hasRole } from "@/lib/permissions";
 import { toast } from "sonner";
+import { TOAST } from "@/lib/messages";
 import { AttendanceSummary } from "./attendance-summary";
 import { AttendanceRow } from "./attendance-row";
 import { AttendanceStats } from "./attendance-stats";
 import { Attendance, MemberForList } from "@/types/app";
 import { Database } from "@/types/supabase";
-import { getGradeLabel, GradeConfig } from "@/lib/grade-logic";
+import { GradeConfig } from "@/lib/grade-logic";
+import { buildAttendanceCsvRows, filterMembersByStatus, sortMembersByGradeOrName, sanitizeFileName, triggerCsvDownload } from "@/lib/attendance-utils";
 import { List, PieChart, Download, Loader2 } from "lucide-react";
 import { TableVirtuoso } from "react-virtuoso";
 import { format } from "date-fns";
@@ -34,14 +36,6 @@ type Props = {
     responseDeadline?: string | null;
     eventTitle?: string;
     eventDate?: string;
-};
-
-const STATUS_LABELS: Record<string, string> = {
-    [ATTENDANCE_STATUS.PRESENT]: "出席",
-    [ATTENDANCE_STATUS.ABSENT]: "欠席",
-    [ATTENDANCE_STATUS.LATE]: "遅刻",
-    [ATTENDANCE_STATUS.EARLY_LEAVE]: "早退",
-    [ATTENDANCE_STATUS.UNDECIDED]: "未回答",
 };
 
 export function AttendanceList({ eventId, members, attendances: initialAttendances, userRole, fMonth, fDay, gradeConfig, teamCategory, readMemberIds, responseDeadline, eventTitle, eventDate }: Props) {
@@ -85,7 +79,7 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
 
         try {
             await updateAttendance(eventId, memberId, status);
-            toast.success("更新しました");
+            toast.success(TOAST.UPDATE_SUCCESS);
         } catch (_error) { // eslint-disable-line @typescript-eslint/no-unused-vars
             toast.error("更新に失敗しました");
         }
@@ -96,35 +90,16 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
         try {
             const Papa = (await import("papaparse")).default;
 
-            const csvData = members.map(m => {
-                const att = optimisticAttendances.find(a => a.member_id === m.id);
-                const statusLabel = STATUS_LABELS[att?.status || ATTENDANCE_STATUS.UNDECIDED];
-                const attribute = teamCategory === TEAM_CATEGORY.SCHOOL
-                    ? (m.role && m.role !== 'general' ? "スタッフ" : getGradeLabel(m.graduation_year, gradeConfig, fMonth, fDay))
-                    : "一般";
-                const groupNames = m.groups ? m.groups.map(g => g.name).join(", ") : "";
-                const updated = att?.updated_at ? format(new Date(att.updated_at), "yyyy/MM/dd HH:mm") : "";
-
-                return {
-                    "名前": m.name,
-                    "属性": attribute,
-                    "グループ": groupNames,
-                    "出欠": statusLabel,
-                    "備考": att?.note || "",
-                    "更新日時": updated
-                };
-            });
+            const csvData = buildAttendanceCsvRows(
+                members,
+                (m) => optimisticAttendances.find(a => a.member_id === m.id),
+                { teamCategory, gradeConfig, fMonth, fDay }
+            );
 
             const csv = Papa.unparse(csvData);
-            const blob = new Blob([new Uint8Array([0xEF, 0xBB, 0xBF]), csv], { type: "text/csv;charset=utf-8;" });
-            const link = document.createElement("a");
-            link.href = URL.createObjectURL(blob);
-            const datePrefix = eventDate ? format(new Date(eventDate), "yyyyMMdd") : "event";
-            const safeTitle = (eventTitle || "出欠一覧").replace(/[\\/:*?"<>|]/g, "_");
-            link.setAttribute("download", `${datePrefix}_${safeTitle}_出欠一覧.csv`);
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
+            const datePrefix = eventDate ? format(new Date(eventDate), DATE_FORMAT.CSV_FILENAME) : "event";
+            const safeTitle = sanitizeFileName(eventTitle || "出欠一覧");
+            triggerCsvDownload(csv, `${datePrefix}_${safeTitle}_出欠一覧.csv`);
             toast.success("ダウンロードしました");
         } catch (e) {
             console.error(e);
@@ -134,19 +109,14 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
         }
     };
 
-    const processedMembers = members
-        .filter(m => {
-            const att = optimisticAttendances.find(a => a.member_id === m.id);
-            const status = att?.status || ATTENDANCE_STATUS.UNDECIDED;
-            if (filterStatus === "all") return true;
-            return status === filterStatus;
-        })
-        .sort((a, b) => {
-            if (sortOrder === "name") return a.name.localeCompare(b.name, "ja");
-            const gradeA = a.graduation_year || 9999;
-            const gradeB = b.graduation_year || 9999;
-            return gradeA - gradeB;
-        });
+    const processedMembers = sortMembersByGradeOrName(
+        filterMembersByStatus(
+            members,
+            (m) => optimisticAttendances.find(a => a.member_id === m.id)?.status || ATTENDANCE_STATUS.UNDECIDED,
+            filterStatus
+        ),
+        sortOrder
+    );
 
     // displayNameを追加するために外に出す
     const VirtuosoTable = (props: React.TableHTMLAttributes<HTMLTableElement>) => <table {...props} className="w-full caption-bottom text-sm" style={{ minWidth: "800px" }} />;

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useOptimistic, startTransition } from "react";
-import { updateAttendanceByToken } from "@/actions/public-actions";
+import { submitPublicAttendance } from "@/actions/public-actions";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Textarea } from "@/components/ui/textarea";
 import { CheckCircle2, XCircle, Clock, LogOut, Lock } from "lucide-react";
@@ -10,17 +10,17 @@ import { toast } from "sonner";
 import { ATTENDANCE_STATUS } from "@/lib/constants";
 
 type Props = {
-    token: string;
-    memberId: string;
     initialStatus: string;
     initialNote: string;
     disabled?: boolean;
     disabledMessage?: string;
 };
 
-export function PublicAttendanceToggle({ token, memberId, initialStatus, initialNote, disabled = false, disabledMessage }: Props) {
+export function PublicAttendanceToggle({ initialStatus, initialNote, disabled = false, disabledMessage }: Props) {
     const [note, setNote] = useState(initialNote || "");
     const [currentStatus, setCurrentStatus] = useState(initialStatus);
+
+    // 押した瞬間にUIを切り替えるための Optimistic State
     const [optimisticStatus, setOptimisticStatus] = useOptimistic(
         currentStatus,
         (state, newStatus: string) => newStatus
@@ -32,27 +32,33 @@ export function PublicAttendanceToggle({ token, memberId, initialStatus, initial
         const nextStatus = value || ATTENDANCE_STATUS.UNDECIDED;
         if (nextStatus === optimisticStatus) return;
 
+        // UIを即座に更新
         startTransition(() => {
             setOptimisticStatus(nextStatus);
         });
 
         try {
-            await updateAttendanceByToken(token, memberId, nextStatus, note);
+            // 裏側でサーバーへ送信
+            await submitPublicAttendance(nextStatus, note);
             setCurrentStatus(nextStatus);
             toast.success("回答を保存しました");
-        } catch (error: any) {
-            console.error("Update failed:", error);
-            toast.error("更新に失敗しました。有効期限切れ等の可能性があります。");
+        } catch (error) {
+            console.error("Attendance update failed:", error);
+            const msg = error instanceof Error ? error.message : "更新に失敗しました";
+            toast.error(msg);
+            // 失敗時は元の状態に戻す
+            setCurrentStatus(currentStatus);
         }
     }
 
     async function handleNoteBlur() {
         if (disabled || note === initialNote) return;
         try {
-            await updateAttendanceByToken(token, memberId, optimisticStatus, note);
+            await submitPublicAttendance(optimisticStatus, note);
             toast.success("備考を保存しました");
-        } catch (error: any) {
-            toast.error("保存に失敗しました");
+        } catch (error) {
+            const msg = error instanceof Error ? error.message : "保存に失敗しました";
+            toast.error(msg);
         }
     }
 
@@ -72,7 +78,6 @@ export function PublicAttendanceToggle({ token, memberId, initialStatus, initial
                 disabled={disabled}
                 className={cn("w-full grid grid-cols-4 gap-2", disabled && "opacity-60 grayscale")}
             >
-                {/* 出席: Blue 700 */}
                 <ToggleGroupItem
                     value={ATTENDANCE_STATUS.PRESENT}
                     className={cn(
@@ -81,11 +86,10 @@ export function PublicAttendanceToggle({ token, memberId, initialStatus, initial
                         "hover:bg-blue-50 hover:text-[#1565C0] border-slate-100"
                     )}
                 >
-                    <CheckCircle2 className="h-4 w-4" />
-                    <span className="font-bold text-xs sm:text-sm">出席</span>
+                    <CheckCircle2 className="h-4 w-4 sm:h-5 sm:w-5" />
+                    <span className="font-bold text-[10px] sm:text-sm">出席</span>
                 </ToggleGroupItem>
 
-                {/* 遅刻: Amber 700 */}
                 <ToggleGroupItem
                     value={ATTENDANCE_STATUS.LATE}
                     className={cn(
@@ -94,11 +98,10 @@ export function PublicAttendanceToggle({ token, memberId, initialStatus, initial
                         "hover:bg-amber-50 hover:text-[#F9A825] border-slate-100"
                     )}
                 >
-                    <Clock className="h-4 w-4" />
-                    <span className="font-bold text-xs sm:text-sm">遅刻</span>
+                    <Clock className="h-4 w-4 sm:h-5 sm:w-5" />
+                    <span className="font-bold text-[10px] sm:text-sm">遅刻</span>
                 </ToggleGroupItem>
 
-                {/* 早退: Amber 700 */}
                 <ToggleGroupItem
                     value={ATTENDANCE_STATUS.EARLY_LEAVE}
                     className={cn(
@@ -107,11 +110,10 @@ export function PublicAttendanceToggle({ token, memberId, initialStatus, initial
                         "hover:bg-amber-50 hover:text-[#F9A825] border-slate-100"
                     )}
                 >
-                    <LogOut className="h-4 w-4" />
-                    <span className="font-bold text-xs sm:text-sm">早退</span>
+                    <LogOut className="h-4 w-4 sm:h-5 sm:w-5" />
+                    <span className="font-bold text-[10px] sm:text-sm">早退</span>
                 </ToggleGroupItem>
 
-                {/* 欠席: Red 700 */}
                 <ToggleGroupItem
                     value={ATTENDANCE_STATUS.ABSENT}
                     className={cn(
@@ -120,8 +122,8 @@ export function PublicAttendanceToggle({ token, memberId, initialStatus, initial
                         "hover:bg-red-50 hover:text-[#C62828] border-slate-100"
                     )}
                 >
-                    <XCircle className="h-4 w-4" />
-                    <span className="font-bold text-xs sm:text-sm">欠席</span>
+                    <XCircle className="h-4 w-4 sm:h-5 sm:w-5" />
+                    <span className="font-bold text-[10px] sm:text-sm">欠席</span>
                 </ToggleGroupItem>
             </ToggleGroup>
 

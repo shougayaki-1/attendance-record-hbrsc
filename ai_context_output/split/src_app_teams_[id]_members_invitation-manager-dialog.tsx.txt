@@ -24,6 +24,7 @@ import { Label } from "@/components/ui/label";
 import { Mail, Trash2, Copy, Loader2, Link as LinkIcon, Check, Printer, Infinity as InfinityIcon, Send, Share2, ClipboardList, RefreshCw, Search, AlertTriangle } from "lucide-react";
 import { format } from "date-fns";
 import { toast } from "sonner";
+import { useConfirm } from "@/components/confirm-dialog";
 import { generateInvitationPdf } from "@/lib/pdf-generator";
 import { useRouter } from "next/navigation";
 
@@ -39,6 +40,7 @@ type InviteOptimisticAction =
 
 export function InvitationManagerDialog({ teamId, teamName, invitations }: Props) {
     const router = useRouter();
+    const confirm = useConfirm();
     const [open, setOpen] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
     const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -218,7 +220,11 @@ export function InvitationManagerDialog({ teamId, teamName, invitations }: Props
             toast.error("選択された招待の中にメールアドレス設定済みのものがありません");
             return;
         }
-        if (!confirm(`【自分用機能】\n選択された ${targetList.length} 件のメールを一括送信しますか？\n(あなたのGmail送信済みトレイに残ります)`)) return;
+        if (!(await confirm({
+            title: "メールの一括送信",
+            description: `【自分用機能】\n選択された ${targetList.length} 件のメールを一括送信しますか？\n(あなたのGmail送信済みトレイに残ります)`,
+            confirmText: "送信する",
+        }))) return;
 
         setIsSendingGas(true);
         try {
