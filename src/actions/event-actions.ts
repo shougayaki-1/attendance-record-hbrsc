@@ -4,8 +4,6 @@ import { createClient } from "@/utils/supabase/server";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { revalidatePath } from "next/cache";
 import { calculateGraduationYear } from "@/lib/grade-logic";
-import { eventSchema } from "@/lib/schemas";
-import { sendNotificationToTeam } from "@/lib/push-notification";
 import { format } from "date-fns";
 import { ja } from "date-fns/locale";
 import { z } from "zod";
@@ -17,6 +15,8 @@ import { AttachmentFile } from "@/types/app";
 import { safeParseTeam } from "@/lib/type-guards";
 import { env } from "@/env";
 import crypto from "crypto";
+import { ApiError } from "@/server/api-errors";
+import { createEventForUser, deleteEventForUser, updateEventForUser } from "@/server/event-service";
 
 export type ActionResponse = {
     success?: boolean;
@@ -50,194 +50,45 @@ export async function createEvent(formData: FormData): Promise<ActionResponse> {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { error: "Unauthorized" };
 
-    const teamId = formData.get("teamId") as string;
-
-    if (!(await requireManagerRole(supabase, teamId, user.id))) return { error: "権限がありません" };
-
+    const teamId = String(formData.get("teamId"));
     const { data: teamRaw } = await supabase.from("teams").select("*").eq("id", teamId).single();
-    
     const team = safeParseTeam(teamRaw);
     if (!team) return { error: "チーム情報の取得に失敗しました" };
 
-    const fMonth = team.fiscal_year_start_month || 4;
-    const fDay = team.fiscal_year_start_day || 1;
-
-    const rawData = {
-        teamId: teamId,
-        title: formData.get("title"),
-        eventType: formData.get("eventType"),
-        location: formData.get("location"),
-        locationUrl: formData.get("locationUrl"),
-        description: formData.get("description"),
-        startAt: formData.get("startAt"),
-        endAt: formData.get("endAt"),
-        scheduledAt: formData.get("scheduledAt"),
-        targetGroupIds: formData.getAll("targetGroupIds"),
-        responseDeadline: formData.get("responseDeadline"),
-        allowLateAnswer: formData.get("allowLateAnswer") === "true",
-        attachments: formData.get("attachments"),
-    };
-
-    const gradeOffsets = formData.getAll("gradeOffsets").map(v => parseInt(v as string));
-    let targetGradYears: number[] | undefined = undefined;
-    if (gradeOffsets.length > 0) {
-        targetGradYears = gradeOffsets.map(offset => calculateGraduationYear(offset, fMonth, fDay));
-    }
-
-    const validatedFields = eventSchema.safeParse({
-        ...rawData,
-        targetGradYears,
-        targetGroupIds: rawData.targetGroupIds
-    });
-
-    if (!validatedFields.success) {
-        return {
-            error: "入力内容に誤りがあります。",
-            fieldErrors: validatedFields.error.flatten().fieldErrors as Record<string, string[]>
-        };
-    }
-
-    const data = validatedFields.data;
-
-    let attachmentsJson: AttachmentFile[] = [];
-    if (data.attachments) {
-        try {
-            attachmentsJson = JSON.parse(data.attachments);
-        } catch (e) {
-            console.error("JSON Parse Error", e);
-        }
-    }
-
-    const { data: insertedEvent, error } = await supabase.from("events").insert({
-        team_id: data.teamId,
-        title: data.title,
-        event_type: data.eventType,
-        start_at: data.startAt,
-        end_at: data.endAt || null,
-        location: data.location || null,
-        location_url: data.locationUrl || null,
-        description: data.description || null,
-        scheduled_at: data.scheduledAt || null,
-        target_grad_years: data.targetGradYears || null,
-        target_group_ids: data.targetGroupIds || null,
-        response_deadline: data.responseDeadline || null,
-        allow_late_answer: data.allowLateAnswer || false,
-        // ★修正: any排除。DBの型(Json[])に合わせる
-        attachments: attachmentsJson as unknown as Json[],
-    }).select().single();
-
-    if (error) return { error: "作成に失敗しました: " + error.message };
+    const gradeOffsets = formData.getAll("gradeOffsets").map(Number);
+    const targetGradYears = gradeOffsets.length
+        ? gradeOffsets.map(offset => calculateGraduationYear(
+            offset,
+            team.fiscal_year_start_month || 4,
+            team.fiscal_year_start_day || 1
+        ))
+        : undefined;
 
     try {
-        if (!data.scheduledAt || new Date(data.scheduledAt) <= new Date()) {
-            const dateStr = formatJst(data.startAt, "M/d(E) HH:mm");
-
-            // 1. Push通知
-            await sendNotificationToTeam(teamId, {
-                title: `【${team.abbreviation || team.name}】新しい予定`,
-                body: `${dateStr} ${data.title}`,
-                url: `/events/${insertedEvent.id}`,
-                targetGradYears: insertedEvent.target_grad_years,
-                targetGroupIds: insertedEvent.target_group_ids,
-            });
-
-            // 2. メール送信 (GAS)
-            if (await isGasEmailEnabled(teamId)) {
-                const supabaseAdmin = createAdminClient();
-                
-                const { data: members } = await supabaseAdmin
-                    .from("members")
-                    .select("id, email, family_id, graduation_year, group_members(group_id)")
-                    .eq("team_id", teamId)
-                    .eq("status", "active")
-                    .not("email", "is", null);
-
-                const messages: MailMessage[] = [];
-                const baseUrl = env.NEXT_PUBLIC_BASE_URL;
-
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                const targetMembers = (members || []).filter((m: any) => {
-                    let isTarget = true;
-                    if ((insertedEvent.target_grad_years?.length || 0) > 0 || (insertedEvent.target_group_ids?.length || 0) > 0) {
-                        isTarget = false;
-                        if (insertedEvent.target_grad_years?.length && m.graduation_year) {
-                            if (insertedEvent.target_grad_years.includes(m.graduation_year)) isTarget = true;
-                        }
-                        if (!isTarget && insertedEvent.target_group_ids?.length && m.group_members) {
-                            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                            const myGroups = m.group_members.map((gm: any) => gm.group_id);
-                            if (myGroups.some((gid: string) => insertedEvent.target_group_ids!.includes(gid))) {
-                                isTarget = true;
-                            }
-                        }
-                    }
-                    return isTarget;
-                });
-
-                for (const member of targetMembers) {
-                    if (!member.email) continue;
-
-                    const rawToken = crypto.randomBytes(32).toString('hex');
-                    const tokenHash = crypto.createHmac('sha256', env.TOKEN_SECRET)
-                        .update(rawToken)
-                        .digest('hex');
-                    
-                    const expiresAt = new Date();
-                    expiresAt.setFullYear(expiresAt.getFullYear() + 1);
-
-                    await supabaseAdmin.from("attendance_tokens").insert({
-                        token_hash: tokenHash,
-                        event_id: insertedEvent.id,
-                        member_id: member.id,
-                        team_id: teamId,
-                        expires_at: expiresAt.toISOString()
-                    });
-
-                    const magicLink = `${baseUrl}/public/events/auth?t=${rawToken}`;
-                    let mailBody = 
-                        `${team.name} からのお知らせ\n\n` +
-                        `■ ${data.title}\n` +
-                        `日時: ${dateStr}\n` +
-                        `場所: ${data.location || "未定"}\n\n`;
-
-                    if (attachmentsJson.length > 0) {
-                         mailBody += `【添付ファイル】\n`;
-                         attachmentsJson.forEach((f) => {
-                             mailBody += `・${f.name}: ${f.webViewLink}\n`;
-                         });
-                         mailBody += `\n`;
-                    }
-
-                    mailBody +=
-                        `▼ 出欠の回答・確認はこちら (ログイン不要)\n` +
-                        `${magicLink}\n\n` +
-                        `--------------------------------\n` +
-                        `Attendance App System`;
-
-                    const subjectPrefix = team.abbreviation ? `【${team.abbreviation}】` : `【${team.name}】`;
-                    const senderNameStr = team.abbreviation ? `[${team.abbreviation}] 出欠アプリ` : `[${team.name}] 出欠アプリ`;
-
-                    messages.push({
-                        recipient: member.email,
-                        subject: `${subjectPrefix} ${data.title}`,
-                        body: mailBody,
-                        senderName: senderNameStr,
-                    });
-                }
-
-                if (messages.length > 0) {
-                    await sendToGas(messages);
-                }
-            }
-        }
-    } catch (e) {
-        console.error("Notification Error:", e);
+        const result = await createEventForUser(user.id, {
+            teamId,
+            title: formData.get("title"),
+            eventType: formData.get("eventType"),
+            location: formData.get("location"),
+            locationUrl: formData.get("locationUrl"),
+            description: formData.get("description"),
+            startAt: formData.get("startAt"),
+            endAt: formData.get("endAt"),
+            scheduledAt: formData.get("scheduledAt"),
+            targetGradYears,
+            targetGroupIds: formData.getAll("targetGroupIds"),
+            responseDeadline: formData.get("responseDeadline"),
+            allowLateAnswer: formData.get("allowLateAnswer") === "true",
+            attachments: formData.get("attachments"),
+        });
+        revalidatePath(`/teams/${teamId}`);
+        revalidatePath("/events");
+        revalidatePath("/");
+        return { success: true, id: result.id };
+    } catch (error) {
+        if (error instanceof ApiError) return { error: error.message, fieldErrors: error.fieldErrors };
+        return { error: "イベントの作成に失敗しました" };
     }
-
-    revalidatePath(`/teams/${teamId}`);
-    revalidatePath(`/events`);
-    revalidatePath(`/`);
-    return { success: true, id: insertedEvent.id };
 }
 
 export async function createRecurringEvents(formData: FormData): Promise<ActionResponse> {
@@ -376,105 +227,58 @@ export async function updateEvent(formData: FormData): Promise<ActionResponse> {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { error: "Unauthorized" };
 
-    const eventId = formData.get("id") as string;
-    const { data: currentEvent, error: fetchError } = await supabase.from("events").select("*, teams(*)").eq("id", eventId).single();
-    if (fetchError || !currentEvent) return { error: "イベントが見つかりません" };
-
-    if (!(await requireManagerRole(supabase, currentEvent.team_id, user.id))) return { error: "権限がありません" };
-
-    const teamRaw = Array.isArray(currentEvent.teams) ? currentEvent.teams[0] : currentEvent.teams;
+    const eventId = String(formData.get("id"));
+    const { data: current } = await supabase.from("events").select("team_id, teams(*)").eq("id", eventId).single();
+    if (!current) return { error: "イベントが見つかりません" };
+    const teamRaw = Array.isArray(current.teams) ? current.teams[0] : current.teams;
     const team = safeParseTeam(teamRaw);
-    const fMonth = team?.fiscal_year_start_month || 4;
-    const fDay = team?.fiscal_year_start_day || 1;
+    const gradeOffsets = formData.getAll("gradeOffsets").map(Number);
+    const targetGradYears = gradeOffsets.length
+        ? gradeOffsets.map(offset => calculateGraduationYear(
+            offset,
+            team?.fiscal_year_start_month || 4,
+            team?.fiscal_year_start_day || 1
+        ))
+        : undefined;
 
-    const rawData = {
-        teamId: currentEvent.team_id,
-        title: formData.get("title"),
-        eventType: formData.get("eventType"),
-        location: formData.get("location"),
-        locationUrl: formData.get("locationUrl"),
-        description: formData.get("description"),
-        startAt: formData.get("startAt"),
-        endAt: formData.get("endAt"),
-        scheduledAt: formData.get("scheduledAt"),
-        targetGroupIds: formData.getAll("targetGroupIds"),
-        responseDeadline: formData.get("responseDeadline"),
-        allowLateAnswer: formData.get("allowLateAnswer") === "true",
-        attachments: formData.get("attachments"),
-    };
-
-    const gradeOffsets = formData.getAll("gradeOffsets").map(v => parseInt(v as string));
-    let targetGradYears: number[] | undefined = undefined;
-    if (gradeOffsets.length > 0) {
-        targetGradYears = gradeOffsets.map(offset => calculateGraduationYear(offset, fMonth, fDay));
-    } else {
-        targetGradYears = undefined;
+    try {
+        await updateEventForUser(user.id, eventId, {
+            title: formData.get("title"),
+            eventType: formData.get("eventType"),
+            location: formData.get("location"),
+            locationUrl: formData.get("locationUrl"),
+            description: formData.get("description"),
+            startAt: formData.get("startAt"),
+            endAt: formData.get("endAt"),
+            scheduledAt: formData.get("scheduledAt"),
+            targetGradYears,
+            targetGroupIds: formData.getAll("targetGroupIds"),
+            responseDeadline: formData.get("responseDeadline"),
+            allowLateAnswer: formData.get("allowLateAnswer") === "true",
+            attachments: formData.get("attachments"),
+        });
+        revalidatePath(`/events/${eventId}`);
+        revalidatePath("/events");
+        return { success: true };
+    } catch (error) {
+        if (error instanceof ApiError) return { error: error.message, fieldErrors: error.fieldErrors };
+        return { error: "イベントの更新に失敗しました" };
     }
-
-    const validatedFields = eventSchema.safeParse({
-        ...rawData,
-        targetGradYears,
-        targetGroupIds: rawData.targetGroupIds
-    });
-
-    if (!validatedFields.success) {
-        return {
-            error: "入力内容に誤りがあります",
-            fieldErrors: validatedFields.error.flatten().fieldErrors as Record<string, string[]>
-        };
-    }
-
-    const data = validatedFields.data;
-    let attachmentsJson: AttachmentFile[] = [];
-    if (data.attachments) {
-        try { attachmentsJson = JSON.parse(data.attachments); } catch { /* ignore */ }
-    }
-
-    const updates = {
-        title: data.title,
-        event_type: data.eventType,
-        location: data.location || null,
-        location_url: data.locationUrl || null,
-        description: data.description || null,
-        start_at: data.startAt,
-        end_at: data.endAt || null,
-        scheduled_at: data.scheduledAt || null,
-        target_grad_years: targetGradYears === undefined ? null : targetGradYears,
-        target_group_ids: data.targetGroupIds || null,
-        response_deadline: data.responseDeadline || null,
-        allow_late_answer: data.allowLateAnswer || false,
-        // ★修正: any排除
-        attachments: attachmentsJson as unknown as Json[],
-    };
-
-    const { error } = await supabase.from("events").update(updates).eq("id", eventId);
-    if (error) return { error: "更新に失敗しました" };
-
-    revalidatePath(`/events/${eventId}`);
-    revalidatePath("/events");
-    return { success: true };
 }
 
 export async function deleteEvent(eventId: string): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { error: "Unauthorized" };
-
-    const { data: event } = await supabase.from("events").select("team_id").eq("id", eventId).single();
-    if (!event) return { error: "イベントが見つかりません" };
-
-    if (!(await requireManagerRole(supabase, event.team_id, user.id))) return { error: "権限がありません" };
-
-    await supabase.from("attendances").delete().eq("event_id", eventId);
-    const supabaseAdmin = createAdminClient();
-    await supabaseAdmin.from("attendance_tokens").delete().eq("event_id", eventId);
-
-    const { error } = await supabase.from("events").delete().eq("id", eventId);
-    if (error) return { error: "削除に失敗しました" };
-
-    revalidatePath("/events");
-    revalidatePath("/");
-    return { success: true };
+    try {
+        await deleteEventForUser(user.id, eventId);
+        revalidatePath("/events");
+        revalidatePath("/");
+        return { success: true };
+    } catch (error) {
+        if (error instanceof ApiError) return { error: error.message };
+        return { error: "イベントの削除に失敗しました" };
+    }
 }
 
 export async function toggleVerification(attendanceId: string, currentStatus: boolean) {

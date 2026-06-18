@@ -78,45 +78,44 @@ final class EventFormViewModel: ObservableObject {
         defer { isSaving = false }
         let iso = ISO8601DateFormatter()
         struct Payload: Encodable {
-            let team_id: UUID
+            let teamId: UUID
             let title: String
-            let event_type: String
-            let start_at: String
-            let end_at: String?
+            let eventType: String
+            let startAt: String
+            let endAt: String?
             let location: String?
-            let location_url: String?
+            let locationUrl: String?
             let description: String?
-            let scheduled_at: String
-            let response_deadline: String?
-            let allow_late_answer: Bool
-            let target_grad_years: [Int]?
-            let target_group_ids: [UUID]?
+            let scheduledAt: String
+            let responseDeadline: String?
+            let allowLateAnswer: Bool
+            let targetGradYears: [Int]?
+            let targetGroupIds: [UUID]?
         }
         func clean(_ s: String) -> String? {
             let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
             return t.isEmpty ? nil : t
         }
         let payload = Payload(
-            team_id: team.id,
+            teamId: team.id,
             title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-            event_type: eventType,
-            start_at: iso.string(from: startAt),
-            end_at: hasEnd ? iso.string(from: endAt) : nil,
+            eventType: eventType,
+            startAt: iso.string(from: startAt),
+            endAt: hasEnd ? iso.string(from: endAt) : nil,
             location: clean(location),
-            location_url: clean(locationUrl),
+            locationUrl: clean(locationUrl),
             description: clean(detail),
-            scheduled_at: iso.string(from: isScheduled ? scheduledAt : Date()),
-            response_deadline: hasDeadline ? iso.string(from: responseDeadline) : nil,
-            allow_late_answer: allowLateAnswer,
-            target_grad_years: selectedGradYears.isEmpty ? nil : Array(selectedGradYears).sorted(),
-            target_group_ids: selectedGroupIds.isEmpty ? nil : Array(selectedGroupIds)
+            scheduledAt: iso.string(from: isScheduled ? scheduledAt : Date()),
+            responseDeadline: hasDeadline ? iso.string(from: responseDeadline) : nil,
+            allowLateAnswer: allowLateAnswer,
+            targetGradYears: selectedGradYears.isEmpty ? nil : Array(selectedGradYears).sorted(),
+            targetGroupIds: selectedGroupIds.isEmpty ? nil : Array(selectedGroupIds)
         )
         do {
-            if let e = editingEvent {
-                try await supabase.from("events").update(payload).eq("id", value: e.id).execute()
-            } else {
-                try await supabase.from("events").insert(payload).execute()
-            }
+            let path = editingEvent.map { "/api/events/\($0.id.uuidString.lowercased())" } ?? "/api/events"
+            let method = editingEvent == nil ? "POST" : "PATCH"
+            let response: MutationAPIResponse = try await APIClient.send(path, method: method, body: payload)
+            if let warning = response.warnings?.first { errorMessage = warning }
             return true
         } catch {
             errorMessage = error.localizedDescription

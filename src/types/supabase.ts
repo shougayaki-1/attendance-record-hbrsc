@@ -988,6 +988,14 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      create_team_with_defaults: {
+        Args: {
+          p_owner_id: string
+          p_name: string
+          p_category: Database["public"]["Enums"]["team_category"]
+        }
+        Returns: string
+      }
       claim_member: {
         Args: { p_birth_month: number; p_claim_code: string }
         Returns: boolean

@@ -121,7 +121,11 @@ final class AnnouncementDetailViewModel: ObservableObject {
 
     func delete() async -> Bool {
         do {
-            try await supabase.from("announcements").delete().eq("id", value: announcement.id).execute()
+            let _: MutationAPIResponse = try await APIClient.send(
+                "/api/announcements/\(announcement.id.uuidString.lowercased())",
+                method: "DELETE",
+                body: Optional<EmptyAPIRequest>.none
+            )
             return true
         } catch {
             errorMessage = error.localizedDescription

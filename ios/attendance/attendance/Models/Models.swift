@@ -250,3 +250,72 @@ struct AttendanceSummary: Codable, Hashable {
         present: 0, absent: 0, late: 0, earlyLeave: 0, undecided: 0, responded: 0, total: 0
     )
 }
+
+// MARK: - RPC 戻り値（get_team_stats）
+
+struct TeamStatsResponse: Codable, Hashable {
+    let memberCount: Int
+    let eventCount: Int
+    let overallPresent: Int
+    let overallTotal: Int
+    let events: [TeamStatsEvent]
+    let ranking: [TeamStatsRanking]
+    let eventTypes: [TeamStatsEventType]
+
+    enum CodingKeys: String, CodingKey {
+        case events, ranking
+        case memberCount = "member_count"
+        case eventCount = "event_count"
+        case overallPresent = "overall_present"
+        case overallTotal = "overall_total"
+        case eventTypes = "event_types"
+    }
+
+    var overallRate: Int {
+        overallTotal > 0 ? Int((Double(overallPresent) / Double(overallTotal) * 100).rounded()) : 0
+    }
+
+    static let empty = TeamStatsResponse(
+        memberCount: 0, eventCount: 0, overallPresent: 0, overallTotal: 0,
+        events: [], ranking: [], eventTypes: []
+    )
+}
+
+struct TeamStatsEvent: Codable, Identifiable, Hashable {
+    let id: UUID
+    let title: String
+    let startAt: Date
+    let eventType: String?
+    let present: Int
+    let total: Int
+    let rate: Int
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, present, total, rate
+        case startAt = "start_at"
+        case eventType = "event_type"
+    }
+}
+
+struct TeamStatsRanking: Codable, Identifiable, Hashable {
+    let memberId: UUID
+    let name: String
+    let presentCount: Int
+    let totalEvents: Int
+    let rate: Int
+
+    var id: UUID { memberId }
+
+    enum CodingKeys: String, CodingKey {
+        case name, rate
+        case memberId = "member_id"
+        case presentCount = "present_count"
+        case totalEvents = "total_events"
+    }
+}
+
+struct TeamStatsEventType: Codable, Identifiable, Hashable {
+    let name: String
+    let count: Int
+    var id: String { name }
+}

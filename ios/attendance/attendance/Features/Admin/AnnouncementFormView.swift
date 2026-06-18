@@ -58,29 +58,28 @@ final class AnnouncementFormViewModel: ObservableObject {
         defer { isSaving = false }
         let iso = ISO8601DateFormatter()
         struct Payload: Encodable {
-            let team_id: UUID
+            let teamId: UUID
             let title: String
             let content: String
             let importance: String
-            let scheduled_at: String
-            let target_grad_years: [Int]?
-            let target_group_ids: [UUID]?
+            let scheduledAt: String
+            let targetGradYears: [Int]?
+            let targetGroupIds: [UUID]?
         }
         let payload = Payload(
-            team_id: team.id,
+            teamId: team.id,
             title: title.trimmingCharacters(in: .whitespacesAndNewlines),
             content: content.trimmingCharacters(in: .whitespacesAndNewlines),
             importance: isImportant ? "high" : "normal",
-            scheduled_at: iso.string(from: isScheduled ? scheduledAt : Date()),
-            target_grad_years: selectedGradYears.isEmpty ? nil : Array(selectedGradYears).sorted(),
-            target_group_ids: selectedGroupIds.isEmpty ? nil : Array(selectedGroupIds)
+            scheduledAt: iso.string(from: isScheduled ? scheduledAt : Date()),
+            targetGradYears: selectedGradYears.isEmpty ? nil : Array(selectedGradYears).sorted(),
+            targetGroupIds: selectedGroupIds.isEmpty ? nil : Array(selectedGroupIds)
         )
         do {
-            if let a = editing {
-                try await supabase.from("announcements").update(payload).eq("id", value: a.id).execute()
-            } else {
-                try await supabase.from("announcements").insert(payload).execute()
-            }
+            let path = editing.map { "/api/announcements/\($0.id.uuidString.lowercased())" } ?? "/api/announcements"
+            let method = editing == nil ? "POST" : "PATCH"
+            let response: MutationAPIResponse = try await APIClient.send(path, method: method, body: payload)
+            if let warning = response.warnings?.first { errorMessage = warning }
             return true
         } catch {
             errorMessage = error.localizedDescription

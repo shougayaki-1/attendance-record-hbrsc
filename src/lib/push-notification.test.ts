@@ -52,7 +52,7 @@ describe('push-notification', () => {
         vi.setSystemTime(new Date('2024-04-01'));
         
         const members = [
-            // 学年一致 (2024年度卒 = 小6, offset=0)
+            // 卒業年度一致
             { id: 'm1', graduation_year: 2024, group_members: [], family_users: [{ user_id: 'u1' }] },
             // グループ一致
             { id: 'm2', graduation_year: 2030, group_members: [{ group_id: 'g1' }], family_users: [{ user_id: 'u2' }] },
@@ -72,7 +72,7 @@ describe('push-notification', () => {
 
         await sendNotificationToTeam('team1', { 
             title: 'T', body: 'B', url: 'U',
-            targetGradYears: [0], 
+            targetGradYears: [2024], 
             targetGroupIds: ['g1'] 
         });
 

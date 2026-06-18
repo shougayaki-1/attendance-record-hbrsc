@@ -46,10 +46,6 @@ export async function resolveTargetUserIds(
     const userIds = new Set<string>();
     admins?.forEach(a => userIds.add(a.user_id));
 
-    // 現在の年度を計算（簡易的に4月始まり）
-    const now = new Date();
-    const currentFY = now.getMonth() + 1 < 4 ? now.getFullYear() - 1 : now.getFullYear();
-
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     members?.forEach((m: any) => {
         const familyUsers = Array.isArray(m.family_users) ? m.family_users : [m.family_users];
@@ -59,8 +55,7 @@ export async function resolveTargetUserIds(
             isTarget = false;
 
             if (targetGradYears?.length && m.graduation_year) {
-                const offset = m.graduation_year - currentFY;
-                if (targetGradYears.includes(offset)) isTarget = true;
+                if (targetGradYears.includes(m.graduation_year)) isTarget = true;
             }
 
             if (!isTarget && targetGroupIds?.length && m.group_members) {

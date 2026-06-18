@@ -47,6 +47,7 @@ struct SettingsView: View {
     @EnvironmentObject private var auth: AuthViewModel
     @StateObject private var vm = SettingsViewModel()
     @Environment(\.openURL) private var openURL
+    @State private var showingCreateTeam = false
 
     var body: some View {
         List {
@@ -72,6 +73,12 @@ struct SettingsView: View {
                     FamilyView()
                 } label: {
                     Label("家族・お子様の連携", systemImage: "person.2")
+                }
+            }
+
+            Section("組織") {
+                Button { showingCreateTeam = true } label: {
+                    Label("新しい組織を作成", systemImage: "building.2.crop.circle.badge.plus")
                 }
             }
 
@@ -112,6 +119,7 @@ struct SettingsView: View {
         .navigationTitle("設定")
         .overlay { if vm.isLoading && vm.profile == nil { ProgressView() } }
         .task { await vm.load() }
+        .sheet(isPresented: $showingCreateTeam) { CreateTeamView() }
         .alert("エラー", isPresented: .constant(vm.errorMessage != nil)) {
             Button("OK") { vm.errorMessage = nil }
         } message: { Text(vm.errorMessage ?? "") }

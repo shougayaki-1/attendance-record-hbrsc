@@ -6,6 +6,7 @@ struct ManageableTeam: Identifiable, Hashable {
     let id: UUID
     let name: String
     let role: String
+    let category: String?
 }
 
 /// 作成/編集が許可されるロール（RLS の manage_events / manage_announcements と一致）。
@@ -37,7 +38,7 @@ enum AdminAccess {
                 .execute()
                 .value
             if manageRoles.contains(role) {
-                result.append(ManageableTeam(id: team.id, name: team.name, role: role))
+                result.append(ManageableTeam(id: team.id, name: team.name, role: role, category: team.category))
             }
         }
         return result

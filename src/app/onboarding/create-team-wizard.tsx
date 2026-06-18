@@ -6,7 +6,6 @@ import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/componen
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Loader2, School, Users } from "lucide-react";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
@@ -15,7 +14,6 @@ import { cn } from "@/lib/utils"; // クラス結合ユーティリティを使�
 type TeamFormData = {
     name: string;
     category: "school" | "general";
-    sportType: string;
 };
 
 export function CreateTeamWizard() {
@@ -23,8 +21,7 @@ export function CreateTeamWizard() {
     const [step, setStep] = useState(1);
     const [formData, setFormData] = useState<TeamFormData>({
         name: "",
-        category: "school",
-        sportType: "other"
+        category: "school"
     });
     const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -33,7 +30,6 @@ export function CreateTeamWizard() {
         const fd = new FormData();
         fd.set("name", formData.name);
         fd.set("category", formData.category);
-        fd.set("sportType", formData.sportType);
 
         const res = await createTeam(fd);
 
@@ -124,7 +120,7 @@ export function CreateTeamWizard() {
                 )}
 
                 {step === 2 && (
-                    <div className="space-y-6">
+                        <div className="space-y-6">
                         <div className="space-y-2">
                             <Label className="font-bold">チーム名</Label>
                             <Input
@@ -135,23 +131,7 @@ export function CreateTeamWizard() {
                                 autoFocus
                             />
                         </div>
-                        <div className="space-y-2">
-                            <Label className="font-bold">競技・種目（グループの自動作成用）</Label>
-                            <Select
-                                value={formData.sportType}
-                                onValueChange={(v) => setFormData({ ...formData, sportType: v })}
-                            >
-                                <SelectTrigger className="h-12 rounded-xl"><SelectValue /></SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="baseball">野球 (投手/捕手...)</SelectItem>
-                                    <SelectItem value="soccer">サッカー (FW/MF...)</SelectItem>
-                                    <SelectItem value="basketball">バスケットボール (PG/SG...)</SelectItem>
-                                    <SelectItem value="music">吹奏楽 (木管/金管...)</SelectItem>
-                                    <SelectItem value="other">その他 (自動作成なし)</SelectItem>
-                                </SelectContent>
-                            </Select>
-                            <p className="text-xs text-slate-400">※選んだ競技に合わせて、よく使うグループを自動作成します。</p>
-                        </div>
+                        <p className="text-xs text-slate-400">作成時に「選手」「スタッフ」のグループを用意します。</p>
                     </div>
                 )}
 
@@ -167,7 +147,7 @@ export function CreateTeamWizard() {
                         </div>
                         <div className="flex justify-between">
                             <span className="text-slate-500 text-sm font-bold">初期グループ</span>
-                            <span className="font-bold text-slate-800">{formData.sportType === 'other' ? '基本のみ' : '競技に合わせて作成'}</span>
+                            <span className="font-bold text-slate-800">選手・スタッフ</span>
                         </div>
                     </div>
                 )}

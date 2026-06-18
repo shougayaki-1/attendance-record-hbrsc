@@ -24,6 +24,7 @@ struct AdminHomeView: View {
     @StateObject private var vm = AdminHomeViewModel()
     @State private var showingEvent = false
     @State private var showingAnnouncement = false
+    @State private var showingCreateTeam = false
 
     var body: some View {
         List {
@@ -54,6 +55,14 @@ struct AdminHomeView: View {
                     }
                 }
 
+                Section("分析") {
+                    NavigationLink {
+                        DashboardView(team: team)
+                    } label: {
+                        Label("統計ダッシュボード", systemImage: "chart.xyaxis.line")
+                    }
+                }
+
                 // メンバー/招待の管理は owner/admin のみ（RLS manage_members と一致）。
                 if team.canManageMembers {
                     Section("管理") {
@@ -70,12 +79,28 @@ struct AdminHomeView: View {
                     }
                 }
             } else if !vm.isLoading {
-                ContentUnavailableView("管理権限のある組織がありません", systemImage: "lock")
+                ContentUnavailableView {
+                    Label("管理する組織がありません", systemImage: "building.2")
+                } description: {
+                    Text("新しい組織を作成すると、イベントやメンバーを管理できます。")
+                } actions: {
+                    Button("組織を作成") { showingCreateTeam = true }
+                        .buttonStyle(.borderedProminent)
+                }
             }
         }
         .navigationTitle("管理")
         .overlay { if vm.isLoading && vm.teams.isEmpty { ProgressView() } }
         .task { await vm.load() }
+        .onReceive(NotificationCenter.default.publisher(for: .teamsDidChange)) { _ in
+            Task { await vm.load() }
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { showingCreateTeam = true } label: { Label("組織を作成", systemImage: "plus") }
+            }
+        }
+        .sheet(isPresented: $showingCreateTeam) { CreateTeamView() }
         .sheet(isPresented: $showingEvent) {
             if let team = vm.selectedTeam {
                 EventFormView(team: team) {}

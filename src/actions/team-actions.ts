@@ -1,10 +1,12 @@
 "use server";
 
-import { createClient, TypedSupabaseClient } from "@/utils/supabase/server";
+import { createClient } from "@/utils/supabase/server";
 import { revalidatePath } from "next/cache";
-import { teamConfigSchema, createTeamSchema } from "@/lib/schemas";
+import { teamConfigSchema } from "@/lib/schemas";
 import { ROLES } from "@/lib/constants";
 import { Database } from "@/types/supabase";
+import { ApiError } from "@/server/api-errors";
+import { createTeamForUser } from "@/server/team-service";
 
 export type ActionResponse = {
     success?: boolean;
@@ -13,111 +15,24 @@ export type ActionResponse = {
     teamId?: string;
 };
 
-// 家族グループ取得・作成ヘルパー
-async function ensureFamilyExists(supabase: TypedSupabaseClient, userId: string) {
-    // 既に家族に所属しているか確認
-    const { data: familyUser } = await supabase
-        .from("family_users")
-        .select("family_id")
-        .eq("user_id", userId)
-        .maybeSingle();
-
-    if (familyUser) return familyUser.family_id;
-
-    // なければ新規作成
-    const { data: family, error } = await supabase
-        .from("families")
-        .insert({ name: "My Family", owner_id: userId })
-        .select()
-        .single();
-
-    if (error) throw new Error("家族グループの作成に失敗しました");
-
-    // ユーザーを家族に追加
-    await supabase.from("family_users").insert({ family_id: family.id, user_id: userId });
-    return family.id;
-}
-
 // チーム作成
 export async function createTeam(formData: FormData): Promise<ActionResponse> {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { error: "ログインしてください" };
 
-    const rawData = {
-        name: formData.get("name"),
-        category: formData.get("category"),
-    };
-
-    const validated = createTeamSchema.safeParse(rawData);
-
-    if (!validated.success) {
-        return {
-            error: "入力内容に誤りがあります",
-            fieldErrors: validated.error.flatten().fieldErrors as Record<string, string[]>
-        };
-    }
-
-    const { name, category } = validated.data;
-
     try {
-        // 1. チーム作成
-        const { data: team, error } = await supabase
-            .from("teams")
-            .insert({
-                name,
-                category,
-                owner_id: user.id,
-                fiscal_year_start_month: 4,
-                fiscal_year_start_day: 1
-            })
-            .select()
-            .single();
-
-        if (error) {
-            console.error("Create Team Error:", error);
-            return { error: "チーム作成に失敗しました" };
-        }
-
-        // 2. デフォルトグループ作成
-        const { data: staffGroup } = await supabase.from("groups").insert([
-            { team_id: team.id, name: "選手" },
-            { team_id: team.id, name: "スタッフ" }
-        ]).select().eq('name', 'スタッフ').single();
-
-        // 3. オーナーを「メンバー」として名簿に追加
-        // 3-1. 家族IDの確保
-        const familyId = await ensureFamilyExists(supabase, user.id);
-        
-        // 3-2. プロフィール名を取得（なければメールアドレス等）
-        const { data: profile } = await supabase.from("profiles").select("name, avatar_url").eq("id", user.id).single();
-        const memberName = profile?.name || user.email?.split('@')[0] || "オーナー";
-
-        // 3-3. メンバー登録
-        const { data: member } = await supabase.from("members").insert({
-            team_id: team.id,
-            family_id: familyId,
-            name: memberName,
-            birth_month: 4, // ダミー値
-            role: 'owner', // 特別なロール
-            status: 'active',
-            avatar_url: profile?.avatar_url
-        }).select().single();
-
-        // 3-4. スタッフグループに追加
-        if (member && staffGroup) {
-            await supabase.from("group_members").insert({
-                group_id: staffGroup.id,
-                member_id: member.id
-            });
-        }
-
+        const teamId = await createTeamForUser(user.id, {
+            name: formData.get("name"),
+            category: formData.get("category"),
+        });
         revalidatePath("/");
-        return { success: true, teamId: team.id };
-        
-    } catch (e: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
-        console.error("Team Creation Sequence Error:", e);
-        return { error: "チーム作成中にエラーが発生しました: " + e.message };
+        return { success: true, teamId };
+    } catch (error) {
+        if (error instanceof ApiError) {
+            return { error: error.message, fieldErrors: error.fieldErrors };
+        }
+        return { error: "チーム作成に失敗しました" };
     }
 }
 
