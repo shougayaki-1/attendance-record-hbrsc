@@ -1,7 +1,8 @@
 import webpush from 'web-push';
-import { createClient } from "@supabase/supabase-js";
+import { createClient, SupabaseClient } from "@supabase/supabase-js";
 import { Database } from "@/types/supabase";
 import { env } from "@/env";
+import { sendApnsToUsers } from "@/lib/apns";
 
 type PushPayload = {
     title: string;
@@ -23,6 +24,61 @@ function createAdminClient() {
             }
         }
     );
+}
+
+/**
+ * 通知対象ユーザーIDを解決する。Web-Push / APNs の両方で共用。
+ * 管理者は常に対象。メンバー(家族)は targetGradYears / targetGroupIds で絞り込む
+ * (どちらも未指定なら全員)。
+ */
+export async function resolveTargetUserIds(
+    supabase: SupabaseClient<Database>,
+    teamId: string,
+    targetGradYears?: number[] | null,
+    targetGroupIds?: string[] | null
+): Promise<string[]> {
+    const { data: admins } = await supabase.from("team_admins").select("user_id").eq("team_id", teamId);
+
+    const { data: members } = await supabase.from("members")
+        .select("id, graduation_year, family_users(user_id), group_members(group_id)")
+        .eq("team_id", teamId);
+
+    const userIds = new Set<string>();
+    admins?.forEach(a => userIds.add(a.user_id));
+
+    // 現在の年度を計算（簡易的に4月始まり）
+    const now = new Date();
+    const currentFY = now.getMonth() + 1 < 4 ? now.getFullYear() - 1 : now.getFullYear();
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    members?.forEach((m: any) => {
+        const familyUsers = Array.isArray(m.family_users) ? m.family_users : [m.family_users];
+
+        let isTarget = true;
+        if ((targetGradYears?.length || 0) > 0 || (targetGroupIds?.length || 0) > 0) {
+            isTarget = false;
+
+            if (targetGradYears?.length && m.graduation_year) {
+                const offset = m.graduation_year - currentFY;
+                if (targetGradYears.includes(offset)) isTarget = true;
+            }
+
+            if (!isTarget && targetGroupIds?.length && m.group_members) {
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                const myGroups = m.group_members.map((gm: any) => gm.group_id);
+                if (myGroups.some((gid: string) => targetGroupIds!.includes(gid))) {
+                    isTarget = true;
+                }
+            }
+        }
+
+        if (isTarget) {
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            familyUsers.forEach((fu: any) => fu && userIds.add(fu.user_id));
+        }
+    });
+
+    return Array.from(userIds);
 }
 
 // VAPID設定を行う関数
@@ -47,77 +103,38 @@ function setupVapid() {
 }
 
 export async function sendNotificationToTeam(teamId: string, payload: PushPayload) {
-    // VAPID設定のチェック
-    if (!setupVapid()) {
-        console.warn("VAPID keys are missing. Push notification skipped.");
-        return;
-    }
-
     // 全員の購読情報を取得する必要があるため、Admin権限を使用する
     const supabase = createAdminClient();
 
-    // 1. 対象となるメンバーIDを特定する
-    // 管理者は常に通知対象とする
-    const { data: admins } = await supabase.from("team_admins").select("user_id").eq("team_id", teamId);
+    // 1. 対象となるユーザーIDを特定する（Web-Push / APNs 共通）
+    const targetUserIds = await resolveTargetUserIds(
+        supabase, teamId, payload.targetGradYears, payload.targetGroupIds
+    );
 
-    // メンバー（家族）のフィルタリング
-    // グループ情報も含めて取得
-    const memberQuery = supabase.from("members")
-        .select("id, graduation_year, family_users(user_id), group_members(group_id)")
-        .eq("team_id", teamId);
+    if (targetUserIds.length === 0) return;
 
-    const { data: members } = await memberQuery;
-
-    const userIds = new Set<string>();
-    admins?.forEach(a => userIds.add(a.user_id));
-
-    // 現在の年度を計算（サーバーサイドで計算）
-    const now = new Date();
-    // 簡易的に4月始まりとして計算 (本来はチーム設定を見るべきだが、ここでは汎用的に)
-    const currentFY = now.getMonth() + 1 < 4 ? now.getFullYear() - 1 : now.getFullYear();
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    members?.forEach((m: any) => {
-        const familyUsers = Array.isArray(m.family_users) ? m.family_users : [m.family_users];
-
-        let isTarget = true;
-        // ターゲット指定がある場合のみチェック
-        if ((payload.targetGradYears?.length || 0) > 0 || (payload.targetGroupIds?.length || 0) > 0) {
-            isTarget = false;
-
-            // 学年チェック
-            if (payload.targetGradYears?.length && m.graduation_year) {
-                const offset = m.graduation_year - currentFY;
-                if (payload.targetGradYears.includes(offset)) isTarget = true;
-            }
-
-            // グループチェック
-            if (!isTarget && payload.targetGroupIds?.length && m.group_members) {
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                const myGroups = m.group_members.map((gm: any) => gm.group_id);
-                if (myGroups.some((gid: string) => payload.targetGroupIds!.includes(gid))) {
-                    isTarget = true;
-                }
-            }
-        }
-
-        if (isTarget) {
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            familyUsers.forEach((fu: any) => fu && userIds.add(fu.user_id));
-        }
+    // 2. APNs (iOS ネイティブ) へ送信（未設定時は内部で no-op、VAPID とは独立）
+    await sendApnsToUsers(supabase, targetUserIds, {
+        title: payload.title,
+        body: payload.body,
+        url: payload.url,
     });
 
-    if (userIds.size === 0) return;
+    // 3. Web-Push: VAPID 設定が無ければここで終了（APNs は上で送信済み）
+    if (!setupVapid()) {
+        console.warn("VAPID keys are missing. Web push skipped.");
+        return;
+    }
 
-    // 2. 購読情報を取得
+    // 4. Web-Push の購読情報を取得
     const { data: subs } = await supabase
         .from("push_subscriptions")
         .select("*")
-        .in("user_id", Array.from(userIds));
+        .in("user_id", targetUserIds);
 
     if (!subs || subs.length === 0) return;
 
-    // 3. 全購読先に送信
+    // 5. 全購読先に Web-Push 送信
     const notifications = subs.map(async (sub) => {
         const pushSubscription = {
             endpoint: sub.endpoint,

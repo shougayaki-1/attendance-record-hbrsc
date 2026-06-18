@@ -17,6 +17,12 @@ export const env = createEnv({
     // ★追加
     TOKEN_SECRET: z.string().min(32),
     SESSION_SECRET: z.string().min(32),
+    // APNs (iOS ネイティブアプリ用、未発行のため optional)
+    APNS_KEY: z.string().optional(),          // .p8 鍵の中身 (-----BEGIN PRIVATE KEY-----...)
+    APNS_KEY_ID: z.string().optional(),       // 10桁の Key ID
+    APNS_TEAM_ID: z.string().optional(),      // 10桁の Team ID
+    APNS_BUNDLE_ID: z.string().optional(),    // アプリの Bundle ID (apns-topic)
+    APNS_ENV: z.enum(["sandbox", "production"]).optional(),
   },
   client: {
     NEXT_PUBLIC_SUPABASE_URL: z.string().url(),
@@ -40,6 +46,11 @@ export const env = createEnv({
     CLOUDFLARE_LOGGER_KEY: process.env.CLOUDFLARE_LOGGER_KEY,
     TOKEN_SECRET: process.env.TOKEN_SECRET,
     SESSION_SECRET: process.env.SESSION_SECRET,
+    APNS_KEY: process.env.APNS_KEY,
+    APNS_KEY_ID: process.env.APNS_KEY_ID,
+    APNS_TEAM_ID: process.env.APNS_TEAM_ID,
+    APNS_BUNDLE_ID: process.env.APNS_BUNDLE_ID,
+    APNS_ENV: process.env.APNS_ENV,
 
     NEXT_PUBLIC_SUPABASE_URL: process.env.NEXT_PUBLIC_SUPABASE_URL,
     NEXT_PUBLIC_SUPABASE_ANON_KEY: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,

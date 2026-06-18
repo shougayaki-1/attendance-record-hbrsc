@@ -1,0 +1,10 @@
+# Xcode user-specific & build artifacts（プロジェクトファイル本体は追跡する）
+xcuserdata/
+*.xcuserstate
+*.xcuserdatad/
+DerivedData/
+build/
+.build/
+
+# Secrets（接続情報を xcconfig で注入する場合のみ。SupabaseConfig の anon key は公開可）
+Secrets.xcconfig
