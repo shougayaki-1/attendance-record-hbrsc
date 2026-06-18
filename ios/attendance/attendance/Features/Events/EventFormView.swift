@@ -9,7 +9,7 @@ final class EventFormViewModel: ObservableObject {
     let editingEvent: Event?
 
     @Published var title = ""
-    @Published var eventType = "練習"
+    @Published var eventType = ""
     @Published var startAt = Date()
     @Published var hasEnd = false
     @Published var endAt = Date().addingTimeInterval(60 * 60)
@@ -23,23 +23,35 @@ final class EventFormViewModel: ObservableObject {
     @Published var responseDeadline = Date()
     @Published var allowLateAnswer = false
 
+    // 繰り返し（一括）作成
+    @Published var isRecurring = false
+    @Published var repeatStartDate = Date()
+    @Published var repeatEndDate = Date().addingTimeInterval(60 * 60 * 24 * 30)
+    @Published var selectedWeekdays: Set<Int> = []   // 0=日 ... 6=土
+
     @Published var groups: [TeamGroup] = []
     @Published var gradYears: [Int] = []
     @Published var selectedGroupIds: Set<UUID> = []
     @Published var selectedGradYears: Set<Int> = []
 
+    // 設定で管理しているテンプレート
+    @Published var eventTemplates: [EventTemplate] = []
+    @Published var locationTemplates: [LocationTemplate] = []
+    @Published var descriptionTemplates: [DescriptionTemplate] = []
+
     @Published var isSaving = false
     @Published var errorMessage: String?
 
-    let eventTypes = ["練習", "試合", "イベント", "その他"]
+    var eventTypes: [String] { team.eventTypes }
     var isEditing: Bool { editingEvent != nil }
 
     init(team: ManageableTeam, editingEvent: Event?) {
         self.team = team
         self.editingEvent = editingEvent
+        self.eventType = team.eventTypes.first ?? "練習"
         if let e = editingEvent {
             title = e.title
-            eventType = e.eventType ?? "練習"
+            eventType = e.eventType ?? team.eventTypes.first ?? "練習"
             startAt = e.startAt
             if let end = e.endAt { hasEnd = true; endAt = end }
             location = e.location ?? ""
@@ -50,30 +62,132 @@ final class EventFormViewModel: ObservableObject {
         }
     }
 
-    var canSave: Bool { !title.trimmingCharacters(in: .whitespaces).isEmpty }
+    var canSave: Bool {
+        guard !title.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
+        if isRecurring {
+            return !selectedWeekdays.isEmpty && repeatEndDate >= repeatStartDate
+        }
+        return true
+    }
 
-    /// 対象候補（グループ・学年）を読み込む。
+    /// 対象候補（グループ・学年）とテンプレートを読み込む。
     func loadTargets() async {
         do {
-            groups = try await supabase
+            async let groupsTask: [TeamGroup] = supabase
                 .from("groups").select("id,team_id,name")
                 .eq("team_id", value: team.id)
                 .order("name", ascending: true)
                 .execute().value
 
             struct GradRow: Decodable { let graduation_year: Int? }
-            let rows: [GradRow] = try await supabase
+            async let gradRowsTask: [GradRow] = supabase
                 .from("members").select("graduation_year")
                 .eq("team_id", value: team.id)
                 .eq("status", value: "active")
                 .execute().value
-            gradYears = Set(rows.compactMap(\.graduation_year)).sorted()
+
+            async let eventTplTask: [EventTemplate] = supabase
+                .from("event_templates")
+                .select("id,team_id,name,title,event_type,start_time,end_time,location,description,target_weekday")
+                .eq("team_id", value: team.id)
+                .order("name", ascending: true)
+                .execute().value
+
+            async let locTplTask: [LocationTemplate] = supabase
+                .from("location_templates")
+                .select("id,team_id,name,url")
+                .eq("team_id", value: team.id)
+                .order("name", ascending: true)
+                .execute().value
+
+            async let descTplTask: [DescriptionTemplate] = supabase
+                .from("description_templates")
+                .select("id,team_id,title,content")
+                .eq("team_id", value: team.id)
+                .order("title", ascending: true)
+                .execute().value
+
+            let (groups, gradRows, eventTpl, locTpl, descTpl) =
+                try await (groupsTask, gradRowsTask, eventTplTask, locTplTask, descTplTask)
+            self.groups = groups
+            self.gradYears = Set(gradRows.compactMap(\.graduation_year)).sorted()
+            self.eventTemplates = eventTpl
+            self.locationTemplates = locTpl
+            self.descriptionTemplates = descTpl
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
+    // MARK: - テンプレート適用
+
+    /// "HH:mm" / "HH:mm:ss" を startAt/endAt の時刻として反映する。
+    private func applyTime(_ string: String?, to date: Date) -> Date? {
+        guard let string else { return nil }
+        let parts = string.split(separator: ":").compactMap { Int($0) }
+        guard parts.count >= 2 else { return nil }
+        var c = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        c.hour = parts[0]; c.minute = parts[1]
+        return Calendar.current.date(from: c)
+    }
+
+    /// イベント雛形を適用（Web の applyEventTemplate 相当）。
+    func applyEventTemplate(_ tpl: EventTemplate) {
+        title = tpl.title
+        if let type = tpl.eventType, eventTypes.contains(type) { eventType = type }
+        if let s = applyTime(tpl.startTime, to: startAt) { startAt = s }
+        if let e = applyTime(tpl.endTime, to: hasEnd ? endAt : startAt) {
+            hasEnd = true; endAt = e
+        }
+        if let loc = tpl.location, !loc.isEmpty { location = loc }
+        if let desc = tpl.description, !desc.isEmpty { detail = desc }
+
+        // デフォルト曜日: 繰り返しなら対象曜日に追加、単発なら次の該当日へ。
+        if let weekday = tpl.targetWeekday {
+            if isRecurring {
+                selectedWeekdays.insert(weekday)
+            } else {
+                startAt = nextDate(weekday: weekday, timeFrom: startAt)
+            }
+        }
+    }
+
+    /// 場所テンプレートを適用（名前＋地図URL）。
+    func applyLocationTemplate(_ loc: LocationTemplate) {
+        location = loc.name
+        locationUrl = loc.url ?? ""
+    }
+
+    /// 定型文を説明欄へ追記する。
+    func insertDescription(_ content: String) {
+        detail = detail.isEmpty ? content : "\(detail)\n\(content)"
+    }
+
+    /// 指定曜日(0=日..6=土)の直近の日付に、現在の時刻を載せて返す。
+    private func nextDate(weekday: Int, timeFrom: Date) -> Date {
+        let cal = Calendar.current
+        for offset in 0..<7 {
+            guard let day = cal.date(byAdding: .day, value: offset, to: Date()) else { continue }
+            if (cal.component(.weekday, from: day) - 1) == weekday {
+                return applyTime(timeString(from: timeFrom), to: day) ?? day
+            }
+        }
+        return timeFrom
+    }
+
+    private func timeString(from date: Date) -> String {
+        let c = Calendar.current.dateComponents([.hour, .minute], from: date)
+        return String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
+    }
+
+    // MARK: - 保存
+
     func save() async -> Bool {
+        if isRecurring { return await saveRecurring() }
+        return await saveSingle()
+    }
+
+    private func saveSingle() async -> Bool {
         isSaving = true
         defer { isSaving = false }
         let iso = ISO8601DateFormatter()
@@ -91,10 +205,6 @@ final class EventFormViewModel: ObservableObject {
             let allowLateAnswer: Bool
             let targetGradYears: [Int]?
             let targetGroupIds: [UUID]?
-        }
-        func clean(_ s: String) -> String? {
-            let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-            return t.isEmpty ? nil : t
         }
         let payload = Payload(
             teamId: team.id,
@@ -122,6 +232,82 @@ final class EventFormViewModel: ObservableObject {
             return false
         }
     }
+
+    /// 繰り返し作成。曜日条件に合う各日のイベントを RLS 経由で一括 insert する。
+    /// Web の createRecurringEvents と同様に通知は送らない（静かに作成）。
+    private func saveRecurring() async -> Bool {
+        isSaving = true
+        defer { isSaving = false }
+
+        let cal = Calendar.current
+        let iso = ISO8601DateFormatter()
+        let duration = hasEnd ? endAt.timeIntervalSince(startAt) : nil
+        let deadlineOffset = hasDeadline ? responseDeadline.timeIntervalSince(startAt) : nil
+
+        struct Row: Encodable {
+            let team_id: UUID
+            let title: String
+            let event_type: String
+            let start_at: String
+            let end_at: String?
+            let location: String?
+            let location_url: String?
+            let description: String?
+            let response_deadline: String?
+            let allow_late_answer: Bool
+            let target_grad_years: [Int]?
+            let target_group_ids: [UUID]?
+        }
+
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let grad = selectedGradYears.isEmpty ? nil : Array(selectedGradYears).sorted()
+        let groupIds = selectedGroupIds.isEmpty ? nil : Array(selectedGroupIds)
+
+        var rows: [Row] = []
+        var day = cal.startOfDay(for: repeatStartDate)
+        let endDay = cal.startOfDay(for: repeatEndDate)
+        var guardCount = 0
+        while day <= endDay && rows.count < 60 && guardCount < 366 {
+            guardCount += 1
+            defer { day = cal.date(byAdding: .day, value: 1, to: day) ?? endDay.addingTimeInterval(1) }
+            let weekday0 = cal.component(.weekday, from: day) - 1
+            guard selectedWeekdays.contains(weekday0) else { continue }
+            guard let start = applyTime(timeString(from: startAt), to: day) else { continue }
+            let end = duration.map { start.addingTimeInterval($0) }
+            let deadline = deadlineOffset.map { start.addingTimeInterval($0) }
+            rows.append(Row(
+                team_id: team.id,
+                title: cleanTitle,
+                event_type: eventType,
+                start_at: iso.string(from: start),
+                end_at: end.map { iso.string(from: $0) },
+                location: clean(location),
+                location_url: clean(locationUrl),
+                description: clean(detail),
+                response_deadline: deadline.map { iso.string(from: $0) },
+                allow_late_answer: allowLateAnswer,
+                target_grad_years: grad,
+                target_group_ids: groupIds
+            ))
+        }
+
+        guard !rows.isEmpty else {
+            errorMessage = "指定された期間と曜日に該当する日がありません"
+            return false
+        }
+        do {
+            try await supabase.from("events").insert(rows).execute()
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    private func clean(_ s: String) -> String? {
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? nil : t
+    }
 }
 
 struct EventFormView: View {
@@ -129,6 +315,8 @@ struct EventFormView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var confirming = false
     var onSaved: () -> Void
+
+    private let weekdaySymbols = ["日", "月", "火", "水", "木", "金", "土"]
 
     init(team: ManageableTeam, editingEvent: Event? = nil, onSaved: @escaping () -> Void) {
         _vm = StateObject(wrappedValue: EventFormViewModel(team: team, editingEvent: editingEvent))
@@ -145,6 +333,15 @@ struct EventFormView: View {
                         Spacer()
                         TeamContextChip(id: vm.team.id, name: vm.team.name)
                     }
+                    if !vm.eventTemplates.isEmpty {
+                        Menu {
+                            ForEach(vm.eventTemplates) { tpl in
+                                Button(tpl.name) { vm.applyEventTemplate(tpl) }
+                            }
+                        } label: {
+                            Label("雛形から入力", systemImage: "doc.on.doc")
+                        }
+                    }
                 }
 
                 Section("基本情報") {
@@ -152,16 +349,78 @@ struct EventFormView: View {
                     Picker("種別", selection: $vm.eventType) {
                         ForEach(vm.eventTypes, id: \.self) { Text($0).tag($0) }
                     }
-                    DatePicker("開始", selection: $vm.startAt)
+                    if vm.isRecurring {
+                        DatePicker("開始時刻", selection: $vm.startAt, displayedComponents: .hourAndMinute)
+                    } else {
+                        DatePicker("開始", selection: $vm.startAt)
+                    }
                     Toggle("終了時刻を設定", isOn: $vm.hasEnd)
-                    if vm.hasEnd { DatePicker("終了", selection: $vm.endAt) }
+                    if vm.hasEnd {
+                        DatePicker(
+                            "終了", selection: $vm.endAt,
+                            displayedComponents: vm.isRecurring ? .hourAndMinute : [.date, .hourAndMinute]
+                        )
+                    }
+                }
+
+                // 繰り返し（新規作成時のみ）
+                if !vm.isEditing {
+                    Section {
+                        Toggle("繰り返し作成", isOn: $vm.isRecurring.animation())
+                        if vm.isRecurring {
+                            DatePicker("開始日", selection: $vm.repeatStartDate, displayedComponents: .date)
+                            DatePicker("終了日", selection: $vm.repeatEndDate, displayedComponents: .date)
+                            HStack(spacing: 6) {
+                                ForEach(0..<7, id: \.self) { day in
+                                    let on = vm.selectedWeekdays.contains(day)
+                                    Button {
+                                        if on { vm.selectedWeekdays.remove(day) }
+                                        else { vm.selectedWeekdays.insert(day) }
+                                    } label: {
+                                        Text(weekdaySymbols[day])
+                                            .font(.subheadline.bold())
+                                            .frame(maxWidth: .infinity, minHeight: 36)
+                                            .background(on ? Color.accentColor : Color.gray.opacity(0.15),
+                                                        in: RoundedRectangle(cornerRadius: 8))
+                                            .foregroundStyle(on ? .white : .primary)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    } header: {
+                        Text("繰り返し")
+                    } footer: {
+                        if vm.isRecurring {
+                            Text("選択した曜日・期間に合わせて最大60件をまとめて作成します（通知は送信されません）。各回の時刻は上の「開始時刻」を使います。")
+                        }
+                    }
                 }
 
                 Section("場所・詳細") {
                     TextField("場所", text: $vm.location)
+                    if !vm.locationTemplates.isEmpty {
+                        Menu {
+                            ForEach(vm.locationTemplates) { loc in
+                                Button(loc.name) { vm.applyLocationTemplate(loc) }
+                            }
+                        } label: {
+                            Label("場所の履歴から選択", systemImage: "mappin.and.ellipse")
+                        }
+                    }
                     TextField("地図URL", text: $vm.locationUrl)
                         .keyboardType(.URL).textInputAutocapitalization(.never)
                     TextField("説明", text: $vm.detail, axis: .vertical).lineLimit(3...6)
+                    if !vm.descriptionTemplates.isEmpty {
+                        Menu {
+                            ForEach(vm.descriptionTemplates) { tpl in
+                                Button(tpl.title) { vm.insertDescription(tpl.content) }
+                            }
+                        } label: {
+                            Label("定型文を挿入", systemImage: "text.badge.plus")
+                        }
+                    }
                 }
 
                 Section("対象（未選択なら全員）") {
@@ -182,14 +441,22 @@ struct EventFormView: View {
                 }
 
                 Section("回答・公開") {
-                    Toggle("予約投稿", isOn: $vm.isScheduled)
-                    if vm.isScheduled { DatePicker("公開日時", selection: $vm.scheduledAt) }
+                    // 予約投稿は単発のみ（繰り返しは即時公開）
+                    if !vm.isRecurring {
+                        Toggle("予約投稿", isOn: $vm.isScheduled)
+                        if vm.isScheduled { DatePicker("公開日時", selection: $vm.scheduledAt) }
+                    }
                     Toggle("回答期限を設定", isOn: $vm.hasDeadline)
-                    if vm.hasDeadline { DatePicker("回答期限", selection: $vm.responseDeadline) }
+                    if vm.hasDeadline {
+                        DatePicker(
+                            "回答期限", selection: $vm.responseDeadline,
+                            displayedComponents: vm.isRecurring ? .hourAndMinute : [.date, .hourAndMinute]
+                        )
+                    }
                     Toggle("期限後も回答を許可", isOn: $vm.allowLateAnswer)
                 }
             }
-            .navigationTitle(vm.isEditing ? "イベント編集" : "イベント作成")
+            .navigationTitle(vm.isEditing ? "イベント編集" : (vm.isRecurring ? "繰り返し作成" : "イベント作成"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -203,7 +470,7 @@ struct EventFormView: View {
                 }
             }
             .confirmationDialog(
-                "「\(vm.team.name)」にこのイベントを作成しますか？",
+                confirmTitle,
                 isPresented: $confirming, titleVisibility: .visible
             ) {
                 Button("作成する") { Task { await commit() } }
@@ -214,6 +481,12 @@ struct EventFormView: View {
             } message: { Text(vm.errorMessage ?? "") }
             .task { await vm.loadTargets() }
         }
+    }
+
+    private var confirmTitle: String {
+        vm.isRecurring
+            ? "「\(vm.team.name)」に繰り返しイベントをまとめて作成しますか？"
+            : "「\(vm.team.name)」にこのイベントを作成しますか？"
     }
 
     private func commit() async {

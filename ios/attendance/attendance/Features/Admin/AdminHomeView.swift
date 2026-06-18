@@ -76,6 +76,16 @@ struct AdminHomeView: View {
                         } label: {
                             Label("招待コード", systemImage: "qrcode")
                         }
+                        NavigationLink {
+                            TemplateManagerView(team: team)
+                        } label: {
+                            Label("雛形管理", systemImage: "doc.on.doc")
+                        }
+                        NavigationLink {
+                            TeamSettingsView(team: team)
+                        } label: {
+                            Label("チーム設定", systemImage: "gearshape.2")
+                        }
                     }
                 }
             } else if !vm.isLoading {

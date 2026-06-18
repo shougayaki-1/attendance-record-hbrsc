@@ -18,6 +18,8 @@ final class AnnouncementFormViewModel: ObservableObject {
     @Published var selectedGroupIds: Set<UUID> = []
     @Published var selectedGradYears: Set<Int> = []
 
+    @Published var templates: [AnnouncementTemplate] = []
+
     @Published var isSaving = false
     @Published var errorMessage: String?
 
@@ -50,7 +52,20 @@ final class AnnouncementFormViewModel: ObservableObject {
                 .eq("team_id", value: team.id).eq("status", value: "active")
                 .execute().value
             gradYears = Set(rows.compactMap(\.graduation_year)).sorted()
+
+            templates = try await supabase
+                .from("announcement_templates")
+                .select("id,team_id,title,content")
+                .eq("team_id", value: team.id)
+                .order("title", ascending: true)
+                .execute().value
         } catch { errorMessage = error.localizedDescription }
+    }
+
+    /// お知らせ雛形を適用（タイトル・本文を流し込む）。
+    func applyTemplate(_ tpl: AnnouncementTemplate) {
+        title = tpl.title
+        content = tpl.content
     }
 
     func save() async -> Bool {
@@ -107,6 +122,15 @@ struct AnnouncementFormView: View {
                         Text("対象組織")
                         Spacer()
                         TeamContextChip(id: vm.team.id, name: vm.team.name)
+                    }
+                    if !vm.templates.isEmpty {
+                        Menu {
+                            ForEach(vm.templates) { tpl in
+                                Button(tpl.title) { vm.applyTemplate(tpl) }
+                            }
+                        } label: {
+                            Label("雛形から入力", systemImage: "doc.on.doc")
+                        }
                     }
                 }
                 Section {

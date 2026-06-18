@@ -29,10 +29,13 @@ struct Team: Codable, Identifiable, Hashable {
     let name: String
     let category: String?
     let logoUrl: String?
+    /// イベント種別の選択肢（teams.event_type_config）。限定 SELECT を壊さないよう Optional。
+    let eventTypeConfig: [String]?
 
     enum CodingKeys: String, CodingKey {
         case id, name, category
         case logoUrl = "logo_url"
+        case eventTypeConfig = "event_type_config"
     }
 }
 
@@ -58,6 +61,15 @@ struct Member: Codable, Identifiable, Hashable {
     }
 }
 
+/// イベントの添付ファイル（events.attachments jsonb。Web の AttachmentFile と一致）。
+struct Attachment: Codable, Identifiable, Hashable {
+    let id: String
+    let name: String
+    let webViewLink: String?
+    let webContentLink: String?
+    let mimeType: String?
+}
+
 struct Event: Codable, Identifiable, Hashable {
     let id: UUID
     let teamId: UUID
@@ -70,9 +82,10 @@ struct Event: Codable, Identifiable, Hashable {
     let eventType: String?
     let targetGradYears: [Int]?
     let targetGroupIds: [UUID]?
+    let attachments: [Attachment]?
 
     enum CodingKeys: String, CodingKey {
-        case id, title, location, description
+        case id, title, location, description, attachments
         case teamId = "team_id"
         case startAt = "start_at"
         case endAt = "end_at"
@@ -198,6 +211,70 @@ struct MemberInvitation: Codable, Identifiable, Hashable {
         case targetMemberIds = "target_member_ids"
         case expiresAt = "expires_at"
         case usedAt = "used_at"
+    }
+}
+
+// MARK: - テンプレート（設定で管理。イベント作成時に適用）
+
+/// イベント雛形（event_templates）。適用するとフォームへ各値を流し込む。
+struct EventTemplate: Codable, Identifiable, Hashable {
+    let id: UUID
+    let teamId: UUID
+    let name: String
+    let title: String
+    let eventType: String?
+    let startTime: String?       // "HH:mm:ss" or "HH:mm"
+    let endTime: String?
+    let location: String?
+    let description: String?
+    let targetWeekday: Int?      // 0=日 ... 6=土
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, title, location, description
+        case teamId = "team_id"
+        case eventType = "event_type"
+        case startTime = "start_time"
+        case endTime = "end_time"
+        case targetWeekday = "target_weekday"
+    }
+}
+
+/// 場所テンプレート（location_templates）。名前と地図URLをまとめて入力できる。
+struct LocationTemplate: Codable, Identifiable, Hashable {
+    let id: UUID
+    let teamId: UUID
+    let name: String
+    let url: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, url
+        case teamId = "team_id"
+    }
+}
+
+/// 詳細定型文（description_templates）。説明欄へ追記する。
+struct DescriptionTemplate: Codable, Identifiable, Hashable {
+    let id: UUID
+    let teamId: UUID
+    let title: String
+    let content: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, content
+        case teamId = "team_id"
+    }
+}
+
+/// お知らせ雛形（announcement_templates）。お知らせ作成時に適用する。
+struct AnnouncementTemplate: Codable, Identifiable, Hashable {
+    let id: UUID
+    let teamId: UUID
+    let title: String
+    let content: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, content
+        case teamId = "team_id"
     }
 }
 

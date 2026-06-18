@@ -177,7 +177,7 @@ struct EventDetailView: View {
                 Label(event.startAt.formatted(.dateTime.month().day().weekday().hour().minute()),
                       systemImage: "clock")
                 if let desc = event.description, !desc.isEmpty {
-                    Text(desc).font(.callout).foregroundStyle(.secondary)
+                    MarkdownText(text: desc, font: .callout, color: .secondary)
                 }
                 Button {
                     Task {
@@ -190,6 +190,21 @@ struct EventDetailView: View {
                     }
                 } label: {
                     Label("カレンダーに追加", systemImage: "calendar.badge.plus")
+                }
+            }
+
+            if let attachments = event.attachments, !attachments.isEmpty {
+                Section("添付ファイル") {
+                    ForEach(attachments) { file in
+                        if let link = file.webViewLink, let url = URL(string: link) {
+                            Link(destination: url) {
+                                Label(file.name, systemImage: "doc")
+                            }
+                        } else {
+                            Label(file.name, systemImage: "doc")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
             }
 

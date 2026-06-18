@@ -154,7 +154,7 @@ struct AnnouncementDetailView: View {
                         .font(.caption.bold()).foregroundStyle(.red)
                 }
                 Text(vm.announcement.title).font(.title2.bold())
-                Text(vm.announcement.content).font(.body)
+                MarkdownText(text: vm.announcement.content)
 
                 if vm.manageTeam != nil {
                     Divider()

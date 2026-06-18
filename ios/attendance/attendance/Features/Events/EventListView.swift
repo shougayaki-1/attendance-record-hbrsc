@@ -35,7 +35,7 @@ final class EventListViewModel: ObservableObject {
             let nowISO = ISO8601DateFormatter().string(from: .now)
             var query = supabase
                 .from("events")
-                .select("id,team_id,title,start_at,end_at,location,location_url,description,event_type,target_grad_years,target_group_ids")
+                .select("id,team_id,title,start_at,end_at,location,location_url,description,event_type,target_grad_years,target_group_ids,attachments")
 
             if let teamId = selectedTeamId {
                 query = query.eq("team_id", value: teamId)

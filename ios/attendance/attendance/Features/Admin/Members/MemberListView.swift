@@ -10,6 +10,7 @@ struct MemberListView: View {
     @State private var confirm: ConfirmAction?
     @State private var selectedMemberIds: Set<UUID> = []
     @State private var exportedFile: ExportedFile?
+    @State private var showImport = false
 
     init(team: ManageableTeam) {
         _vm = StateObject(wrappedValue: MemberAdminViewModel(team: team))
@@ -95,6 +96,9 @@ struct MemberListView: View {
                     Button { Task { await vm.syncAllGroups() } } label: {
                         Label("グループを再同期", systemImage: "arrow.triangle.2.circlepath")
                     }
+                    Button { showImport = true } label: {
+                        Label("CSVから取り込む", systemImage: "square.and.arrow.down")
+                    }
                     Button { Task { exportedFile = await vm.exportCSV().map(ExportedFile.init) } } label: {
                         Label("CSVを書き出す", systemImage: "square.and.arrow.up")
                     }
@@ -122,6 +126,9 @@ struct MemberListView: View {
         .confirmDialog($confirm)
         .sheet(item: $exportedFile) { file in
             ActivityShareSheet(items: [file.url])
+        }
+        .sheet(isPresented: $showImport) {
+            MemberImportView(vm: vm)
         }
         .alert("エラー", isPresented: .constant(vm.errorMessage != nil)) {
             Button("OK") { vm.errorMessage = nil }

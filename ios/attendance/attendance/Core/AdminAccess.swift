@@ -7,6 +7,14 @@ struct ManageableTeam: Identifiable, Hashable {
     let name: String
     let role: String
     let category: String?
+    /// イベント種別の選択肢（teams.event_type_config）。未設定なら既定値を使う。
+    var eventTypeConfig: [String]?
+
+    /// イベント作成フォームで使う種別の選択肢（設定が空なら既定）。
+    var eventTypes: [String] {
+        let configured = (eventTypeConfig ?? []).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        return configured.isEmpty ? ["練習", "試合", "イベント", "その他"] : configured
+    }
 }
 
 /// 作成/編集が許可されるロール（RLS の manage_events / manage_announcements と一致）。
@@ -26,7 +34,7 @@ enum AdminAccess {
     static func loadManageableTeams() async throws -> [ManageableTeam] {
         let teams: [Team] = try await supabase
             .from("teams")
-            .select("id,name,category,logo_url")
+            .select("id,name,category,logo_url,event_type_config")
             .order("name", ascending: true)
             .execute()
             .value
@@ -38,7 +46,10 @@ enum AdminAccess {
                 .execute()
                 .value
             if manageRoles.contains(role) {
-                result.append(ManageableTeam(id: team.id, name: team.name, role: role, category: team.category))
+                result.append(ManageableTeam(
+                    id: team.id, name: team.name, role: role,
+                    category: team.category, eventTypeConfig: team.eventTypeConfig
+                ))
             }
         }
         return result
