@@ -10,10 +10,11 @@ final class WebAuthCoordinator: NSObject, ASWebAuthenticationPresentationContext
     private var session: ASWebAuthenticationSession?
 
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-        let scene = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .first { $0.activationState == .foregroundActive }
-        return scene?.keyWindow ?? ASPresentationAnchor()
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+        if let keyWindow = scene?.keyWindow { return keyWindow }
+        // iOS 26 で UIWindow()/ASPresentationAnchor() は非推奨のため scene から生成する
+        return UIWindow(windowScene: scene ?? scenes.first!)
     }
 
     /// 認証 URL を開き、コールバック URL を返す。

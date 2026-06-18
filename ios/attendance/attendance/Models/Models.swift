@@ -112,6 +112,38 @@ struct Announcement: Codable, Identifiable, Hashable {
     }
 }
 
+struct Family: Codable, Identifiable, Hashable {
+    let id: UUID
+    let name: String?
+    let ownerId: UUID?
+    let additionalEmails: [String]?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name
+        case ownerId = "owner_id"
+        case additionalEmails = "additional_emails"
+    }
+}
+
+/// チーム内のグループ（SwiftUI の Group と衝突しないよう TeamGroup と命名）。
+struct TeamGroup: Codable, Identifiable, Hashable {
+    let id: UUID
+    let teamId: UUID
+    let name: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, name
+        case teamId = "team_id"
+    }
+}
+
+/// jsonb を返す RPC (claim_member_by_code / unlink_member) の共通デコード型。
+struct RPCResult: Decodable {
+    let success: Bool
+    let message: String?
+    let count: Int?
+}
+
 struct Profile: Codable, Identifiable, Hashable {
     let id: UUID
     let name: String?

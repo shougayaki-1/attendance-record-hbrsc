@@ -1,0 +1,170 @@
+import SwiftUI
+import Combine
+import Supabase
+
+@MainActor
+final class AnnouncementFormViewModel: ObservableObject {
+    let team: ManageableTeam
+    let editing: Announcement?
+
+    @Published var title = ""
+    @Published var content = ""
+    @Published var isImportant = false
+    @Published var isScheduled = false
+    @Published var scheduledAt = Date()
+
+    @Published var groups: [TeamGroup] = []
+    @Published var gradYears: [Int] = []
+    @Published var selectedGroupIds: Set<UUID> = []
+    @Published var selectedGradYears: Set<Int> = []
+
+    @Published var isSaving = false
+    @Published var errorMessage: String?
+
+    var isEditing: Bool { editing != nil }
+
+    init(team: ManageableTeam, editing: Announcement?) {
+        self.team = team
+        self.editing = editing
+        if let a = editing {
+            title = a.title
+            content = a.content
+            isImportant = (a.importance == "high")
+        }
+    }
+
+    var canSave: Bool {
+        !title.trimmingCharacters(in: .whitespaces).isEmpty
+            && !content.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    func loadTargets() async {
+        do {
+            groups = try await supabase
+                .from("groups").select("id,team_id,name")
+                .eq("team_id", value: team.id).order("name", ascending: true)
+                .execute().value
+            struct GradRow: Decodable { let graduation_year: Int? }
+            let rows: [GradRow] = try await supabase
+                .from("members").select("graduation_year")
+                .eq("team_id", value: team.id).eq("status", value: "active")
+                .execute().value
+            gradYears = Set(rows.compactMap(\.graduation_year)).sorted()
+        } catch { errorMessage = error.localizedDescription }
+    }
+
+    func save() async -> Bool {
+        isSaving = true
+        defer { isSaving = false }
+        let iso = ISO8601DateFormatter()
+        struct Payload: Encodable {
+            let team_id: UUID
+            let title: String
+            let content: String
+            let importance: String
+            let scheduled_at: String
+            let target_grad_years: [Int]?
+            let target_group_ids: [UUID]?
+        }
+        let payload = Payload(
+            team_id: team.id,
+            title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+            content: content.trimmingCharacters(in: .whitespacesAndNewlines),
+            importance: isImportant ? "high" : "normal",
+            scheduled_at: iso.string(from: isScheduled ? scheduledAt : Date()),
+            target_grad_years: selectedGradYears.isEmpty ? nil : Array(selectedGradYears).sorted(),
+            target_group_ids: selectedGroupIds.isEmpty ? nil : Array(selectedGroupIds)
+        )
+        do {
+            if let a = editing {
+                try await supabase.from("announcements").update(payload).eq("id", value: a.id).execute()
+            } else {
+                try await supabase.from("announcements").insert(payload).execute()
+            }
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+}
+
+struct AnnouncementFormView: View {
+    @StateObject private var vm: AnnouncementFormViewModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirming = false
+    var onSaved: () -> Void
+
+    init(team: ManageableTeam, editing: Announcement? = nil, onSaved: @escaping () -> Void) {
+        _vm = StateObject(wrappedValue: AnnouncementFormViewModel(team: team, editing: editing))
+        self.onSaved = onSaved
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    HStack {
+                        Text("対象組織")
+                        Spacer()
+                        TeamContextChip(id: vm.team.id, name: vm.team.name)
+                    }
+                }
+                Section {
+                    TextField("タイトル", text: $vm.title)
+                    TextField("本文", text: $vm.content, axis: .vertical).lineLimit(4...10)
+                    Toggle("重要", isOn: $vm.isImportant)
+                }
+                Section("対象（未選択なら全員）") {
+                    ForEach(vm.gradYears, id: \.self) { year in
+                        Toggle("卒業 \(year) 年", isOn: Binding(
+                            get: { vm.selectedGradYears.contains(year) },
+                            set: { on in if on { vm.selectedGradYears.insert(year) } else { vm.selectedGradYears.remove(year) } }
+                        ))
+                    }
+                    ForEach(vm.groups) { group in
+                        Toggle(group.name, isOn: Binding(
+                            get: { vm.selectedGroupIds.contains(group.id) },
+                            set: { on in if on { vm.selectedGroupIds.insert(group.id) } else { vm.selectedGroupIds.remove(group.id) } }
+                        ))
+                    }
+                }
+                Section("公開") {
+                    Toggle("予約投稿", isOn: $vm.isScheduled)
+                    if vm.isScheduled { DatePicker("公開日時", selection: $vm.scheduledAt) }
+                }
+            }
+            .navigationTitle(vm.isEditing ? "お知らせ編集" : "お知らせ作成")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("キャンセル") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(vm.isEditing ? "保存" : "作成") {
+                        if vm.isEditing { Task { await commit() } } else { confirming = true }
+                    }
+                    .disabled(!vm.canSave || vm.isSaving)
+                }
+            }
+            .confirmationDialog(
+                "「\(vm.team.name)」にこのお知らせを作成しますか？",
+                isPresented: $confirming, titleVisibility: .visible
+            ) {
+                Button("作成する") { Task { await commit() } }
+                Button("キャンセル", role: .cancel) {}
+            }
+            .alert("エラー", isPresented: .constant(vm.errorMessage != nil)) {
+                Button("OK") { vm.errorMessage = nil }
+            } message: { Text(vm.errorMessage ?? "") }
+            .task { await vm.loadTargets() }
+        }
+    }
+
+    private func commit() async {
+        if await vm.save() {
+            onSaved()
+            dismiss()
+        }
+    }
+}

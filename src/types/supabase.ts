@@ -992,6 +992,14 @@ export type Database = {
         Args: { p_birth_month: number; p_claim_code: string }
         Returns: boolean
       }
+      claim_member_by_code: {
+        Args: { p_code: string; p_pin: string }
+        Returns: Json
+      }
+      unlink_member: {
+        Args: { p_member_id: string }
+        Returns: Json
+      }
       get_attendance_summary: {
         Args: { p_event_id: string }
         Returns: {

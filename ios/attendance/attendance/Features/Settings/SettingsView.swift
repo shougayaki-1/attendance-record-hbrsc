@@ -55,6 +55,14 @@ struct SettingsView: View {
                 LabeledContent("メール", value: vm.profile?.email ?? "—")
             }
 
+            Section("家族・連携") {
+                NavigationLink {
+                    FamilyView()
+                } label: {
+                    Label("家族・お子様の連携", systemImage: "person.2")
+                }
+            }
+
             Section {
                 if let webcal = vm.calendarSubscriptionURL(webcal: true) {
                     Button {

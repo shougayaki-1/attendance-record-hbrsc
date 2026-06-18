@@ -6,12 +6,12 @@ import Supabase
 final class AnnouncementListViewModel: ObservableObject {
     @Published var announcements: [Announcement] = []
     @Published var readIds: Set<UUID> = []
-    @Published var manageableTeams: [ManageableTeam] = []
+    @Published var teamsById: [UUID: String] = [:]
     @Published var isLoading = false
     @Published var errorMessage: String?
 
     var unreadCount: Int { announcements.filter { !readIds.contains($0.id) }.count }
-    var canCreate: Bool { !manageableTeams.isEmpty }
+    func teamName(_ id: UUID) -> String { teamsById[id] ?? "" }
 
     func load() async {
         isLoading = true
@@ -30,17 +30,17 @@ final class AnnouncementListViewModel: ObservableObject {
                 .select("announcement_id")
                 .execute().value
 
-            let (list, reads) = try await (listTask, readsTask)
+            async let teamsTask: [Team] = supabase
+                .from("teams").select("id,name,category,logo_url").execute().value
+
+            let (list, reads, teams) = try await (listTask, readsTask, teamsTask)
             self.announcements = list
             self.readIds = Set(reads.map(\.announcement_id))
+            self.teamsById = Dictionary(uniqueKeysWithValues: teams.map { ($0.id, $0.name) })
             await PushManager.shared.setBadgeCount(unreadCount)
         } catch {
             errorMessage = error.localizedDescription
         }
-    }
-
-    func loadManageableTeams() async {
-        manageableTeams = (try? await AdminAccess.loadManageableTeams()) ?? []
     }
 
     /// 既読化（Web の markAnnouncementAsRead 相当）。
@@ -64,12 +64,11 @@ final class AnnouncementListViewModel: ObservableObject {
 
 struct AnnouncementListView: View {
     @StateObject private var vm = AnnouncementListViewModel()
-    @State private var showingCreate = false
 
     var body: some View {
         List(vm.announcements) { item in
             NavigationLink {
-                AnnouncementDetailView(announcement: item)
+                AnnouncementDetailView(announcement: item, onChanged: { Task { await vm.load() } })
                     .task { await vm.markRead(item) }
             } label: {
                 HStack(spacing: 8) {
@@ -77,51 +76,113 @@ struct AnnouncementListView: View {
                         Circle().fill(.blue).frame(width: 8, height: 8)
                     }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(item.title).font(.headline)
+                        HStack(spacing: 6) {
+                            if item.importance == "high" {
+                                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red)
+                            }
+                            Text(item.title).font(.headline)
+                        }
                         if let created = item.createdAt {
                             Text(created.formatted(.dateTime.month().day().hour().minute()))
                                 .font(.caption).foregroundStyle(.secondary)
                         }
+                        TeamBadge(id: item.teamId, name: vm.teamName(item.teamId))
                     }
                 }
             }
         }
         .navigationTitle("お知らせ")
-        .toolbar {
-            if vm.canCreate {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { showingCreate = true } label: {
-                        Label("作成", systemImage: "plus")
-                    }
-                }
-            }
-        }
-        .sheet(isPresented: $showingCreate) {
-            CreateAnnouncementView(teams: vm.manageableTeams) {
-                Task { await vm.load() }
-            }
-        }
         .overlay { if vm.isLoading { ProgressView() } }
         .refreshable { await vm.load() }
-        .task {
-            await vm.load()
-            await vm.loadManageableTeams()
+        .task { await vm.load() }
+    }
+}
+
+@MainActor
+final class AnnouncementDetailViewModel: ObservableObject {
+    @Published var manageTeam: ManageableTeam?   // 管理可能なら対象組織が入る
+    @Published var errorMessage: String?
+    let announcement: Announcement
+
+    init(announcement: Announcement) { self.announcement = announcement }
+
+    func loadPermission() async {
+        let teams = (try? await AdminAccess.loadManageableTeams()) ?? []
+        manageTeam = teams.first { $0.id == announcement.teamId }
+    }
+
+    func delete() async -> Bool {
+        do {
+            try await supabase.from("announcements").delete().eq("id", value: announcement.id).execute()
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
         }
     }
 }
 
 struct AnnouncementDetailView: View {
-    let announcement: Announcement
+    @StateObject private var vm: AnnouncementDetailViewModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var editing = false
+    @State private var confirmingDelete = false
+    var onChanged: () -> Void
+
+    init(announcement: Announcement, onChanged: @escaping () -> Void) {
+        _vm = StateObject(wrappedValue: AnnouncementDetailViewModel(announcement: announcement))
+        self.onChanged = onChanged
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text(announcement.title).font(.title2.bold())
-                Text(announcement.content).font(.body)
+                if vm.announcement.importance == "high" {
+                    Label("重要", systemImage: "exclamationmark.circle.fill")
+                        .font(.caption.bold()).foregroundStyle(.red)
+                }
+                Text(vm.announcement.title).font(.title2.bold())
+                Text(vm.announcement.content).font(.body)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding()
         }
         .navigationTitle("お知らせ")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if let team = vm.manageTeam {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button { editing = true } label: { Label("編集", systemImage: "pencil") }
+                        Button(role: .destructive) { confirmingDelete = true } label: {
+                            Label("削除", systemImage: "trash")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .accessibilityLabel("管理（\(team.name)）")
+                }
+            }
+        }
+        .sheet(isPresented: $editing) {
+            if let team = vm.manageTeam {
+                AnnouncementFormView(team: team, editing: vm.announcement) {
+                    onChanged(); dismiss()
+                }
+            }
+        }
+        .confirmationDialog(
+            "「\(vm.manageTeam?.name ?? "")」のこのお知らせを削除しますか？",
+            isPresented: $confirmingDelete, titleVisibility: .visible
+        ) {
+            Button("削除する", role: .destructive) {
+                Task { if await vm.delete() { onChanged(); dismiss() } }
+            }
+            Button("キャンセル", role: .cancel) {}
+        }
+        .alert("エラー", isPresented: .constant(vm.errorMessage != nil)) {
+            Button("OK") { vm.errorMessage = nil }
+        } message: { Text(vm.errorMessage ?? "") }
+        .task { await vm.loadPermission() }
     }
 }

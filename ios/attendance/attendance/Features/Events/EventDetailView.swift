@@ -8,11 +8,27 @@ final class EventDetailViewModel: ObservableObject {
     @Published var members: [Member] = []
     @Published var attendances: [UUID: Attendance] = [:] // member_id -> Attendance
     @Published var notes: [UUID: String] = [:]            // member_id -> 編集中メモ
+    @Published var manageTeam: ManageableTeam?            // 管理可能なら対象組織が入る
     @Published var isLoading = false
     @Published var errorMessage: String?
 
-    private let event: Event
+    let event: Event
     init(event: Event) { self.event = event }
+
+    func loadPermission() async {
+        let teams = (try? await AdminAccess.loadManageableTeams()) ?? []
+        manageTeam = teams.first { $0.id == event.teamId }
+    }
+
+    func deleteEvent() async -> Bool {
+        do {
+            try await supabase.from("events").delete().eq("id", value: event.id).execute()
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
 
     func load() async {
         isLoading = true
@@ -46,13 +62,28 @@ final class EventDetailViewModel: ObservableObject {
         }
     }
 
+    // 検索・絞り込み
+    @Published var searchText = ""
+    @Published var statusFilter: AttendanceStatus?   // nil = すべて
+
+    var filteredMembers: [Member] {
+        members.filter { m in
+            (searchText.isEmpty || m.name.localizedCaseInsensitiveContains(searchText))
+                && (statusFilter == nil || status(for: m.id) == statusFilter)
+        }
+    }
+
     func status(for memberId: UUID) -> AttendanceStatus {
         attendances[memberId]?.status ?? .undecided
     }
 
-    /// 出欠とメモを upsert（unique 制約 event_id,member_id を利用）。
-    /// status を省略すると現在の回答を維持する。
-    func save(memberId: UUID, status: AttendanceStatus? = nil) async {
+    func isVerified(_ memberId: UUID) -> Bool {
+        attendances[memberId]?.isVerified ?? false
+    }
+
+    /// 出欠・メモ・検証フラグを upsert（unique 制約 event_id,member_id を利用）。
+    /// status を省略すると現在の回答を維持する。verified を省略すると現状維持。
+    func save(memberId: UUID, status: AttendanceStatus? = nil, verified: Bool? = nil) async {
         let newStatus = status ?? self.status(for: memberId)
         let note = notes[memberId]?.trimmingCharacters(in: .whitespacesAndNewlines)
         struct Payload: Encodable {
@@ -60,6 +91,7 @@ final class EventDetailViewModel: ObservableObject {
             let member_id: UUID
             let status: String
             let note: String?
+            let is_verified: Bool
             let updated_at: String
         }
         let payload = Payload(
@@ -67,6 +99,7 @@ final class EventDetailViewModel: ObservableObject {
             member_id: memberId,
             status: newStatus.rawValue,
             note: (note?.isEmpty == true) ? nil : note,
+            is_verified: verified ?? isVerified(memberId),
             updated_at: ISO8601DateFormatter().string(from: .now)
         )
         do {
@@ -84,7 +117,10 @@ final class EventDetailViewModel: ObservableObject {
 struct EventDetailView: View {
     let event: Event
     @StateObject private var vm: EventDetailViewModel
+    @Environment(\.dismiss) private var dismiss
     @State private var calendarMessage: String?
+    @State private var editing = false
+    @State private var confirmingDelete = false
 
     init(event: Event) {
         self.event = event
@@ -135,10 +171,31 @@ struct EventDetailView: View {
                 .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
             }
 
-            Section("回答") {
-                ForEach(vm.members) { member in
+            Section {
+                HStack {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("名前で検索", text: $vm.searchText)
+                    Menu {
+                        Button("すべて") { vm.statusFilter = nil }
+                        ForEach(AttendanceStatus.allCases) { s in
+                            Button(s.label) { vm.statusFilter = s }
+                        }
+                    } label: {
+                        Label(vm.statusFilter?.label ?? "絞り込み", systemImage: "line.3.horizontal.decrease.circle")
+                            .labelStyle(.iconOnly)
+                    }
+                }
+            }
+
+            Section("回答（\(vm.filteredMembers.count)名）") {
+                ForEach(vm.filteredMembers) { member in
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(member.name).font(.subheadline.bold())
+                        HStack {
+                            Text(member.name).font(.subheadline.bold())
+                            if vm.isVerified(member.id) {
+                                Image(systemName: "checkmark.seal.fill").foregroundStyle(.green).font(.caption)
+                            }
+                        }
                         Picker("", selection: Binding(
                             get: { vm.status(for: member.id) },
                             set: { newValue in Task { await vm.save(memberId: member.id, status: newValue) } }
@@ -157,6 +214,15 @@ struct EventDetailView: View {
                         .font(.caption)
                         .submitLabel(.done)
                         .onSubmit { Task { await vm.save(memberId: member.id) } }
+
+                        // 管理者のみ：出席の検証フラグ
+                        if vm.manageTeam != nil {
+                            Toggle("検証済み", isOn: Binding(
+                                get: { vm.isVerified(member.id) },
+                                set: { on in Task { await vm.save(memberId: member.id, verified: on) } }
+                            ))
+                            .font(.caption)
+                        }
                     }
                     .padding(.vertical, 2)
                 }
@@ -164,8 +230,39 @@ struct EventDetailView: View {
         }
         .navigationTitle(event.title)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if let team = vm.manageTeam {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button { editing = true } label: { Label("編集", systemImage: "pencil") }
+                        Button(role: .destructive) { confirmingDelete = true } label: {
+                            Label("削除", systemImage: "trash")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .accessibilityLabel("管理（\(team.name)）")
+                }
+            }
+        }
+        .sheet(isPresented: $editing) {
+            if let team = vm.manageTeam {
+                EventFormView(team: team, editingEvent: event) {
+                    Task { await vm.load() }
+                }
+            }
+        }
+        .confirmationDialog(
+            "「\(vm.manageTeam?.name ?? "")」のこのイベントを削除しますか？",
+            isPresented: $confirmingDelete, titleVisibility: .visible
+        ) {
+            Button("削除する", role: .destructive) {
+                Task { if await vm.deleteEvent() { dismiss() } }
+            }
+            Button("キャンセル", role: .cancel) {}
+        }
         .overlay { if vm.isLoading && vm.members.isEmpty { ProgressView() } }
-        .task { await vm.load() }
+        .task { await vm.load(); await vm.loadPermission() }
         .alert("エラー", isPresented: .constant(vm.errorMessage != nil)) {
             Button("OK") { vm.errorMessage = nil }
         } message: { Text(vm.errorMessage ?? "") }
