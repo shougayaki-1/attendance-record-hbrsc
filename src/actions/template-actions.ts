@@ -29,6 +29,9 @@ async function validateTemplateRequest(formData: FormData) {
         endTime: formData.get("end_time"),
         location: formData.get("location"),
         targetWeekday: formData.get("target_weekday"),
+        address: formData.get("address"),
+        latitude: formData.get("latitude"),
+        longitude: formData.get("longitude"),
     };
 
     const validated = templateSchema.safeParse(rawData);
@@ -70,6 +73,9 @@ export async function upsertEventTemplate(formData: FormData): Promise<ActionRes
         start_time: data.startTime || null,
         end_time: data.endTime || null,
         location: data.location || null,
+        location_address: data.address || null,
+        location_latitude: data.latitude ?? null,
+        location_longitude: data.longitude ?? null,
         description: data.description || null,
         target_weekday: targetWeekday,
     };
@@ -95,6 +101,9 @@ export async function upsertLocationTemplate(formData: FormData): Promise<Action
         team_id: data.teamId!,
         name: data.name!,
         url: data.url || null,
+        address: data.address || null,
+        latitude: data.latitude ?? null,
+        longitude: data.longitude ?? null,
     };
 
     const query = supabase.from("location_templates");

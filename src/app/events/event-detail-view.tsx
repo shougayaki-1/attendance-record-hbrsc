@@ -27,6 +27,7 @@ import {
 } from "@/components/ui/sheet";
 import { Clock, MapPin, AlignLeft, Shield } from "lucide-react";
 import { AddToCalendarButton } from "@/components/add-to-calendar";
+import { LocationMapPreview } from "@/components/location-picker";
 import { shouldHideTime } from "@/lib/date-utils"; // ★追加
 
 type EventType = {
@@ -35,6 +36,9 @@ type EventType = {
     start_at: string;
     end_at: string | null;
     location: string | null;
+    location_url?: string | null;
+    location_latitude?: number | null;
+    location_longitude?: number | null;
     description: string | null;
     team_id: string;
     teams: { name: string };
@@ -82,9 +86,18 @@ export function EventDetailView({ event, open, onOpenChange }: Props) {
                     <div className="bg-orange-50 p-3 rounded-full">
                         <MapPin className="h-5 w-5 text-orange-600" />
                     </div>
-                    <div>
+                    <div className="min-w-0 flex-1">
                         <h4 className="font-bold text-sm text-gray-400 mb-1.5 uppercase tracking-wide">場所</h4>
                         <p className="text-lg font-medium text-gray-900 leading-snug">{event.location}</p>
+                        <LocationMapPreview
+                            value={{
+                                name: event.location ?? "",
+                                latitude: event.location_latitude ?? null,
+                                longitude: event.location_longitude ?? null,
+                                url: event.location_url ?? "",
+                            }}
+                            className="mt-3"
+                        />
                     </div>
                 </div>
             )}

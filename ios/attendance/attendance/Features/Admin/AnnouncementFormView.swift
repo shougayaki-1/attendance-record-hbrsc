@@ -18,6 +18,8 @@ final class AnnouncementFormViewModel: ObservableObject {
     @Published var selectedGroupIds: Set<UUID> = []
     @Published var selectedGradYears: Set<Int> = []
 
+    @Published var templates: [AnnouncementTemplate] = []
+
     @Published var isSaving = false
     @Published var errorMessage: String?
 
@@ -50,7 +52,20 @@ final class AnnouncementFormViewModel: ObservableObject {
                 .eq("team_id", value: team.id).eq("status", value: "active")
                 .execute().value
             gradYears = Set(rows.compactMap(\.graduation_year)).sorted()
+
+            templates = try await supabase
+                .from("announcement_templates")
+                .select("id,team_id,title,content")
+                .eq("team_id", value: team.id)
+                .order("title", ascending: true)
+                .execute().value
         } catch { errorMessage = error.localizedDescription }
+    }
+
+    /// お知らせ雛形を適用（タイトル・本文を流し込む）。
+    func applyTemplate(_ tpl: AnnouncementTemplate) {
+        title = tpl.title
+        content = tpl.content
     }
 
     func save() async -> Bool {
@@ -108,24 +123,38 @@ struct AnnouncementFormView: View {
                         Spacer()
                         TeamContextChip(id: vm.team.id, name: vm.team.name)
                     }
+                    if !vm.templates.isEmpty {
+                        Menu {
+                            ForEach(vm.templates) { tpl in
+                                Button(tpl.title) { vm.applyTemplate(tpl) }
+                            }
+                        } label: {
+                            Label("雛形から入力", systemImage: "doc.on.doc")
+                        }
+                    }
                 }
                 Section {
                     TextField("タイトル", text: $vm.title)
                     TextField("本文", text: $vm.content, axis: .vertical).lineLimit(4...10)
                     Toggle("重要", isOn: $vm.isImportant)
                 }
-                Section("対象（未選択なら全員）") {
-                    ForEach(vm.gradYears, id: \.self) { year in
-                        Toggle("卒業 \(year) 年", isOn: Binding(
-                            get: { vm.selectedGradYears.contains(year) },
-                            set: { on in if on { vm.selectedGradYears.insert(year) } else { vm.selectedGradYears.remove(year) } }
-                        ))
+                Section("対象") {
+                    if !vm.gradYears.isEmpty {
+                        MultiSelectField(
+                            title: "学年",
+                            items: vm.gradYears.map { MultiSelectOption(id: $0, title: "卒業 \($0) 年") },
+                            label: \.title,
+                            selection: $vm.selectedGradYears,
+                            emptyMeansAll: true,
+                            countLabel: { "\($0)学年" }
+                        )
                     }
-                    ForEach(vm.groups) { group in
-                        Toggle(group.name, isOn: Binding(
-                            get: { vm.selectedGroupIds.contains(group.id) },
-                            set: { on in if on { vm.selectedGroupIds.insert(group.id) } else { vm.selectedGroupIds.remove(group.id) } }
-                        ))
+                    if !vm.groups.isEmpty {
+                        MultiSelectField(
+                            title: "グループ", items: vm.groups, label: \.name,
+                            selection: $vm.selectedGroupIds, emptyMeansAll: true,
+                            countLabel: { "\($0)グループ" }
+                        )
                     }
                 }
                 Section("公開") {

@@ -88,8 +88,14 @@ export function SettingsClient({
                                 {
                                     name: "location",
                                     label: "場所",
-                                    assistType: "location",
-                                    assistData: locationTemplates.map(l => ({ label: l.name, value: l.name }))
+                                    type: "location-map",
+                                    placeholder: "場所名",
+                                    mapKeys: {
+                                        name: "location",
+                                        address: "address",
+                                        latitude: "latitude",
+                                        longitude: "longitude",
+                                    },
                                 },
                                 {
                                     name: "description",
@@ -114,7 +120,20 @@ export function SettingsClient({
                             onSave={upsertLocationTemplate}
                             onDelete={deleteLocationTemplate}
                             fields={[
-                                { name: "name", label: "場所名", required: true },
+                                {
+                                    name: "name",
+                                    label: "場所名",
+                                    required: true,
+                                    type: "location-map",
+                                    placeholder: "場所名",
+                                    mapKeys: {
+                                        name: "name",
+                                        address: "address",
+                                        latitude: "latitude",
+                                        longitude: "longitude",
+                                        url: "url",
+                                    },
+                                },
                                 { name: "url", label: "地図URL (Google Mapsなど)" }
                             ]}
                         />

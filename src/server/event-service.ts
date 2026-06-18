@@ -116,6 +116,8 @@ export async function createEventForUser(userId: string, input: unknown): Promis
         team_id: data.teamId, title: data.title, event_type: data.eventType,
         start_at: data.startAt, end_at: data.endAt || null, location: data.location || null,
         location_url: data.locationUrl || null, description: data.description || null,
+        location_address: data.locationAddress || null, location_latitude: data.locationLatitude ?? null,
+        location_longitude: data.locationLongitude ?? null,
         scheduled_at: data.scheduledAt || null, target_grad_years: data.targetGradYears || null,
         target_group_ids: data.targetGroupIds || null, response_deadline: data.responseDeadline || null,
         allow_late_answer: data.allowLateAnswer || false, attachments: attachments as unknown as Json[],
@@ -134,6 +136,8 @@ export async function updateEventForUser(userId: string, eventId: string, input:
     const { error } = await admin.from("events").update({
         title: data.title, event_type: data.eventType, start_at: data.startAt,
         end_at: data.endAt || null, location: data.location || null, location_url: data.locationUrl || null,
+        location_address: data.locationAddress || null, location_latitude: data.locationLatitude ?? null,
+        location_longitude: data.locationLongitude ?? null,
         description: data.description || null, scheduled_at: data.scheduledAt || null,
         target_grad_years: data.targetGradYears || null, target_group_ids: data.targetGroupIds || null,
         response_deadline: data.responseDeadline || null, allow_late_answer: data.allowLateAnswer || false,

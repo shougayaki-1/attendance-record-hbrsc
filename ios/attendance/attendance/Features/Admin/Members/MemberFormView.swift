@@ -143,23 +143,23 @@ struct MemberFormView: View {
                     }
                     TextField("メール（任意・連携通知用）", text: $vm.email)
                         .keyboardType(.emailAddress).textInputAutocapitalization(.never)
-                    Toggle("生年月日を設定", isOn: $vm.hasBirthday)
+                    Toggle("生年月日を追加", isOn: $vm.hasBirthday)
                     if vm.hasBirthday {
                         DatePicker("生年月日", selection: $vm.birthday, displayedComponents: .date)
                     }
                 }
 
                 if !vm.groups.isEmpty {
-                    Section("グループ（自動グループは保存時に再計算されます）") {
-                        ForEach(vm.groups) { group in
-                            Toggle(group.name, isOn: Binding(
-                                get: { vm.selectedGroupIds.contains(group.id) },
-                                set: { on in
-                                    if on { vm.selectedGroupIds.insert(group.id) }
-                                    else { vm.selectedGroupIds.remove(group.id) }
-                                }
-                            ))
-                        }
+                    Section {
+                        MultiSelectField(
+                            title: "グループ", items: vm.groups, label: \.name,
+                            selection: $vm.selectedGroupIds,
+                            countLabel: { "\($0)グループ" }
+                        )
+                    } header: {
+                        Text("グループ")
+                    } footer: {
+                        Text("自動グループは保存時に再計算されます。")
                     }
                 }
 

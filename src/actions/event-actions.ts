@@ -39,6 +39,12 @@ function createAdminClient() {
     );
 }
 
+function parseCoord(value: FormDataEntryValue | null): number | null {
+    if (value === null || value === "") return null;
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+}
+
 function formatJst(isoString: string, formatStr: string) {
     const date = new Date(isoString);
     const jstDate = new Date(date.getTime() + 9 * 60 * 60 * 1000);
@@ -71,6 +77,9 @@ export async function createEvent(formData: FormData): Promise<ActionResponse> {
             eventType: formData.get("eventType"),
             location: formData.get("location"),
             locationUrl: formData.get("locationUrl"),
+            locationAddress: formData.get("locationAddress"),
+            locationLatitude: parseCoord(formData.get("locationLatitude")),
+            locationLongitude: parseCoord(formData.get("locationLongitude")),
             description: formData.get("description"),
             startAt: formData.get("startAt"),
             endAt: formData.get("endAt"),
@@ -120,6 +129,9 @@ export async function createRecurringEvents(formData: FormData): Promise<ActionR
     const fDay = team.fiscal_year_start_day || 1;
 
     const locationUrl = formData.get("locationUrl") as string;
+    const locationAddress = formData.get("locationAddress") as string;
+    const locationLatitude = parseCoord(formData.get("locationLatitude"));
+    const locationLongitude = parseCoord(formData.get("locationLongitude"));
     const description = formData.get("description") as string;
     const anchorDateStr = formData.get("anchorDate") as string;
     const anchorEndDateStr = formData.get("anchorEndDate") as string;
@@ -196,6 +208,9 @@ export async function createRecurringEvents(formData: FormData): Promise<ActionR
                 event_type: eventType,
                 location: location || null,
                 location_url: locationUrl || null,
+                location_address: locationAddress || null,
+                location_latitude: locationLatitude,
+                location_longitude: locationLongitude,
                 description: description || null,
                 start_at: newStart.toISOString(),
                 end_at: newEnd ? newEnd.toISOString() : null,
@@ -247,6 +262,9 @@ export async function updateEvent(formData: FormData): Promise<ActionResponse> {
             eventType: formData.get("eventType"),
             location: formData.get("location"),
             locationUrl: formData.get("locationUrl"),
+            locationAddress: formData.get("locationAddress"),
+            locationLatitude: parseCoord(formData.get("locationLatitude")),
+            locationLongitude: parseCoord(formData.get("locationLongitude")),
             description: formData.get("description"),
             startAt: formData.get("startAt"),
             endAt: formData.get("endAt"),

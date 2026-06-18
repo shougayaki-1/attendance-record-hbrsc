@@ -11,6 +11,26 @@ final class AccountViewModel: ObservableObject {
     @Published var message: String?
     @Published var errorMessage: String?
     @Published var notificationStatus = "確認中"
+    @Published var providers: [String] = []
+    @Published var newPassword = ""
+
+    func loadAccount() async {
+        if let user = try? await supabase.auth.session.user {
+            providers = Array(Set((user.identities ?? []).map(\.provider))).sorted()
+        }
+        await loadNotificationStatus()
+    }
+
+    func changePassword() async {
+        guard newPassword.count >= 6 else { errorMessage = "パスワードは6文字以上で入力してください"; return }
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            try await supabase.auth.update(user: UserAttributes(password: newPassword))
+            newPassword = ""
+            message = "パスワードを変更しました"
+        } catch { errorMessage = error.localizedDescription }
+    }
 
     func loadNotificationStatus() async {
         let settings = await UNUserNotificationCenter.current().notificationSettings()
@@ -98,11 +118,23 @@ struct AccountView: View {
 
     var body: some View {
         List {
+            Section("ログイン方法") {
+                LabeledContent("連携中", value: vm.providers.isEmpty ? "確認できません" : vm.providers.joined(separator: ", "))
+            }
             Section("メールアドレスの変更") {
                 TextField("新しいメールアドレス", text: $vm.newEmail)
                     .keyboardType(.emailAddress).textInputAutocapitalization(.never)
                 Button("変更する") { Task { await vm.changeEmail() } }
                     .disabled(vm.isWorking || vm.newEmail.isEmpty)
+            }
+
+            if vm.providers.contains("email") {
+                Section("パスワードの変更") {
+                    SecureField("新しいパスワード（6文字以上）", text: $vm.newPassword)
+                        .textContentType(.newPassword)
+                    Button("パスワードを変更") { Task { await vm.changePassword() } }
+                        .disabled(vm.isWorking || vm.newPassword.count < 6)
+                }
             }
 
             Section {
@@ -152,7 +184,7 @@ struct AccountView: View {
             }
         }
         .navigationTitle("アカウント")
-        .task { await vm.loadNotificationStatus() }
+        .task { await vm.loadAccount() }
         .confirmDialog($confirm)
         .alert("完了", isPresented: .constant(vm.message != nil)) {
             Button("OK") { vm.message = nil }

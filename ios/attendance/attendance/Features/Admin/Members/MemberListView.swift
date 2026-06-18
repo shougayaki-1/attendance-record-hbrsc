@@ -10,6 +10,7 @@ struct MemberListView: View {
     @State private var confirm: ConfirmAction?
     @State private var selectedMemberIds: Set<UUID> = []
     @State private var exportedFile: ExportedFile?
+    @State private var showImport = false
 
     init(team: ManageableTeam) {
         _vm = StateObject(wrappedValue: MemberAdminViewModel(team: team))
@@ -36,6 +37,14 @@ struct MemberListView: View {
                     Text("卒業/退会 (\(vm.archivedMembers.count))").tag(true)
                 }
                 .pickerStyle(.segmented)
+            }
+
+            Section {
+                NavigationLink {
+                    InvitationListView(team: vm.team)
+                } label: {
+                    Label("招待の管理", systemImage: "qrcode")
+                }
             }
 
             if members.isEmpty, !vm.isLoading {
@@ -89,11 +98,11 @@ struct MemberListView: View {
                     Button { formTarget = FormTarget(member: nil, currentGroupIds: []) } label: {
                         Label("メンバーを追加", systemImage: "person.badge.plus")
                     }
-                    NavigationLink { GroupListView(vm: vm) } label: {
-                        Label("グループ管理", systemImage: "person.3")
-                    }
                     Button { Task { await vm.syncAllGroups() } } label: {
                         Label("グループを再同期", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                    Button { showImport = true } label: {
+                        Label("CSVから取り込む", systemImage: "square.and.arrow.down")
                     }
                     Button { Task { exportedFile = await vm.exportCSV().map(ExportedFile.init) } } label: {
                         Label("CSVを書き出す", systemImage: "square.and.arrow.up")
@@ -123,6 +132,9 @@ struct MemberListView: View {
         .sheet(item: $exportedFile) { file in
             ActivityShareSheet(items: [file.url])
         }
+        .sheet(isPresented: $showImport) {
+            MemberImportView(vm: vm)
+        }
         .alert("エラー", isPresented: .constant(vm.errorMessage != nil)) {
             Button("OK") { vm.errorMessage = nil }
         } message: { Text(vm.errorMessage ?? "") }
@@ -141,7 +153,7 @@ private struct ExportedFile: Identifiable {
     let url: URL
 }
 
-private struct ActivityShareSheet: UIViewControllerRepresentable {
+struct ActivityShareSheet: UIViewControllerRepresentable {
     let items: [Any]
     func makeUIViewController(context: Context) -> UIActivityViewController {
         UIActivityViewController(activityItems: items, applicationActivities: nil)

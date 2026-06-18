@@ -10,6 +10,8 @@ final class AuthViewModel: ObservableObject {
     @Published var session: Session?
     @Published var isLoading = true
     @Published var errorMessage: String?
+    @Published var message: String?
+    @Published var isPasswordRecovery = false
 
     /// Sign in with Apple の nonce（リプレイ攻撃対策）。リクエスト発行時に生成し検証時に渡す。
     private var currentNonce: String?
@@ -44,6 +46,41 @@ final class AuthViewModel: ObservableObject {
     func signUp(email: String, password: String) async {
         await run {
             _ = try await supabase.auth.signUp(email: email, password: password)
+            self.message = "確認メールを送信しました。メール内のリンクから登録を完了してください。"
+        }
+    }
+
+    func sendPasswordReset(email: String) async {
+        await run {
+            try await supabase.auth.resetPasswordForEmail(
+                email,
+                redirectTo: URL(string: "\(self.callbackScheme)://password-recovery")
+            )
+            self.message = "パスワード再設定メールを送信しました。"
+        }
+    }
+
+    func updatePassword(_ password: String) async -> Bool {
+        errorMessage = nil
+        do {
+            try await supabase.auth.update(user: UserAttributes(password: password))
+            isPasswordRecovery = false
+            message = "パスワードを更新しました。"
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    func handleOpenURL(_ url: URL) async {
+        do {
+            try await supabase.auth.handle(url)
+            if url.host == "password-recovery" || url.absoluteString.contains("type=recovery") {
+                isPasswordRecovery = true
+            }
+        } catch {
+            errorMessage = "リンクを処理できませんでした。もう一度お試しください。"
         }
     }
 
@@ -103,6 +140,7 @@ final class AuthViewModel: ObservableObject {
 
     private func run(_ operation: @escaping () async throws -> Void) async {
         errorMessage = nil
+        message = nil
         do {
             try await operation()
         } catch {
