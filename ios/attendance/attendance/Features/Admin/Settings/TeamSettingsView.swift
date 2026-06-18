@@ -26,22 +26,21 @@ private struct TeamSettingsRow: Decodable {
     }
 }
 
-/// オーナー譲渡先の候補（team_admins ＋ profiles 名）。
-private struct StaffCandidate: Decodable, Identifiable {
+/// オーナー譲渡先の候補。
+private struct StaffCandidate: Identifiable {
     let userId: UUID
     let role: String
-    let profile: ProfileName?
+    let name: String
 
     var id: UUID { userId }
-    var name: String { profile?.name ?? "(名前未設定)" }
+}
 
-    struct ProfileName: Decodable { let name: String? }
-
-    enum CodingKeys: String, CodingKey {
-        case userId = "user_id"
-        case role
-        case profile = "profiles"
-    }
+private struct TeamUserRole: Decodable, Identifiable {
+    let userId: UUID
+    let name: String?
+    let email: String?
+    let role: String
+    var id: UUID { userId }
 }
 
 /// 卒業/進級アーカイブ候補。
@@ -62,7 +61,7 @@ fileprivate final class TeamSettingsViewModel: ObservableObject {
 
     @Published var name = ""
     @Published var abbreviation = ""
-    @Published var eventTypesText = ""
+    @Published var eventTypes: [String] = []
     @Published var fiscalMonth = 4
     @Published var fiscalDay = 1
     @Published var fileRetentionDays = 30
@@ -71,10 +70,12 @@ fileprivate final class TeamSettingsViewModel: ObservableObject {
     @Published var isOwner = false
     @Published var staff: [StaffCandidate] = []
     @Published var selectedNewOwnerId: UUID?
+    @Published var teamUsers: [TeamUserRole] = []
 
     @Published var isLoading = false
     @Published var isSaving = false
     @Published var errorMessage: String?
+    @Published var usersErrorMessage: String?
     @Published var toast: String?
 
     var isSchool: Bool { team.category == "school" }
@@ -94,7 +95,7 @@ fileprivate final class TeamSettingsViewModel: ObservableObject {
                 .execute().value
             name = row.name
             abbreviation = row.abbreviation ?? ""
-            eventTypesText = (row.eventTypeConfig ?? []).joined(separator: "\n")
+            eventTypes = row.eventTypeConfig ?? []
             fiscalMonth = row.fiscalYearStartMonth ?? 4
             fiscalDay = row.fiscalYearStartDay ?? 1
             fileRetentionDays = row.fileRetentionDays ?? 30
@@ -103,19 +104,40 @@ fileprivate final class TeamSettingsViewModel: ObservableObject {
             if let uid = try? await supabase.auth.session.user.id {
                 isOwner = (row.ownerId == uid)
             }
-            if isOwner {
-                staff = try await supabase
-                    .from("team_admins")
-                    .select("user_id,role,profiles(name)")
-                    .eq("team_id", value: team.id)
-                    .execute().value
-            }
         } catch {
             errorMessage = error.localizedDescription
         }
+        if team.canManageMembers { await loadUsers() }
     }
 
-    var canSave: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty && !isSaving }
+    func loadUsers() async {
+        usersErrorMessage = nil
+        do {
+            struct Response: Decodable { let users: [TeamUserRole] }
+            let response: Response = try await APIClient.send("\(teamPath)/users", method: "GET", body: Optional<EmptyAPIRequest>.none)
+            teamUsers = response.users
+            if isOwner {
+                staff = response.users.filter { $0.role != "owner" }.map {
+                    StaffCandidate(userId: $0.userId, role: $0.role, name: $0.name ?? $0.email ?? "(名前未設定)")
+                }
+            }
+        } catch {
+            usersErrorMessage = error.localizedDescription
+        }
+    }
+
+    var normalizedEventTypes: [String] {
+        eventTypes.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
+
+    var eventTypesAreValid: Bool {
+        !normalizedEventTypes.isEmpty && Set(normalizedEventTypes).count == normalizedEventTypes.count
+    }
+
+    var canSave: Bool {
+        !name.trimmingCharacters(in: .whitespaces).isEmpty
+            && abbreviation.count <= 10 && eventTypesAreValid && !isSaving
+    }
 
     func save() async -> Bool {
         isSaving = true
@@ -129,10 +151,7 @@ fileprivate final class TeamSettingsViewModel: ObservableObject {
             let fileRetentionDays: Int
             let deadlineMessage: String?
         }
-        let types = eventTypesText
-            .split(separator: "\n")
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
+        let types = normalizedEventTypes
         let payload = Payload(
             name: name.trimmingCharacters(in: .whitespacesAndNewlines),
             abbreviation: trimmedOrNil(abbreviation),
@@ -183,6 +202,15 @@ fileprivate final class TeamSettingsViewModel: ObservableObject {
         }
     }
 
+    func updateRole(userId: UUID, role: String) async {
+        struct Payload: Encodable { let userId: UUID; let role: String }
+        do {
+            let _: MutationAPIResponse = try await APIClient.send("\(teamPath)/users", method: "PATCH", body: Payload(userId: userId, role: role))
+            toast = "権限を更新しました"
+            await load()
+        } catch { errorMessage = error.localizedDescription }
+    }
+
     private func trimmedOrNil(_ s: String) -> String? {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
         return t.isEmpty ? nil : t
@@ -194,6 +222,7 @@ struct TeamSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var confirm: ConfirmAction?
     @State private var showingArchive = false
+    @State private var showingFiscalDate = false
 
     private let months = Array(1...12)
     private let days = Array(1...31)
@@ -204,28 +233,45 @@ struct TeamSettingsView: View {
 
     var body: some View {
         Form {
-            Section("基本") {
-                TextField("チーム名", text: $vm.name)
-                TextField("略称（メール件名用・10文字以内）", text: $vm.abbreviation)
+            Section {
+                TextField("正式名称", text: $vm.name)
+                TextField("短縮名称", text: $vm.abbreviation)
+                    .onChange(of: vm.abbreviation) { _, value in
+                        if value.count > 10 { vm.abbreviation = String(value.prefix(10)) }
+                    }
+            } header: {
+                Text("基本情報")
+            } footer: {
+                Text("正式名称はチームの表示名です。短縮名称はメール件名や狭い表示領域で使用します（10文字以内）。")
             }
 
             Section {
-                TextField("1行に1つ", text: $vm.eventTypesText, axis: .vertical)
-                    .lineLimit(3...8)
+                ForEach(Array(vm.eventTypes.indices), id: \.self) { index in
+                    TextField("種別名", text: $vm.eventTypes[index])
+                }
+                .onDelete { vm.eventTypes.remove(atOffsets: $0) }
+                .onMove { vm.eventTypes.move(fromOffsets: $0, toOffset: $1) }
+                Button {
+                    vm.eventTypes.append("")
+                } label: {
+                    Label("種別を追加", systemImage: "plus")
+                }
             } header: {
                 Text("イベント種別")
             } footer: {
-                Text("イベント作成時の種別の選択肢です。改行で区切ります。")
+                if !vm.eventTypesAreValid {
+                    Text("1件以上必要です。空欄と重複は保存できません。").foregroundStyle(.red)
+                } else {
+                    Text("イベント作成時の選択肢です。編集モードで並べ替えられます。")
+                }
             }
 
             if vm.isSchool {
                 Section {
-                    Picker("月", selection: $vm.fiscalMonth) {
-                        ForEach(months, id: \.self) { Text("\($0)月").tag($0) }
+                    Button { showingFiscalDate = true } label: {
+                        LabeledContent("基準日", value: "\(vm.fiscalMonth)月\(vm.fiscalDay)日")
                     }
-                    Picker("日", selection: $vm.fiscalDay) {
-                        ForEach(days, id: \.self) { Text("\($0)日").tag($0) }
-                    }
+                    .foregroundStyle(.primary)
                 } header: {
                     Text("年度更新の基準日")
                 } footer: {
@@ -233,12 +279,49 @@ struct TeamSettingsView: View {
                 }
             }
 
+            if vm.team.canManageMembers {
+                Section {
+                    if let message = vm.usersErrorMessage {
+                        ContentUnavailableView {
+                            Label("利用者を取得できません", systemImage: "exclamationmark.triangle")
+                        } description: { Text(message) } actions: {
+                            Button("再試行") { Task { await vm.loadUsers() } }
+                        }
+                    }
+                    ForEach(vm.teamUsers) { user in
+                        HStack {
+                            VStack(alignment: .leading) { Text(user.name ?? user.email ?? "ユーザー"); Text(user.email ?? "").font(.caption).foregroundStyle(.secondary) }
+                            Spacer()
+                            if user.role == "owner" { Text("Owner").foregroundStyle(.secondary) }
+                            else {
+                                Menu(user.role.capitalized) {
+                                    ForEach(["admin", "manager", "coach", "general"], id: \.self) { role in
+                                        Button(role.capitalized) { Task { await vm.updateRole(userId: user.userId, role: role) } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } header: {
+                    Text("利用者と権限")
+                } footer: {
+                    Text("Owner はチーム全体を管理します。その他の利用者は役割に応じた操作のみ行えます。")
+                }
+            }
+
             Section {
                 Stepper("ファイル保存期間: \(vm.fileRetentionDays)日", value: $vm.fileRetentionDays, in: 1...365)
+            } header: {
+                Text("ファイル管理")
+            } footer: {
+                Text("添付ファイルを保持する期間です。")
+            }
+
+            Section {
                 TextField("期限切れメッセージ", text: $vm.deadlineMessage, axis: .vertical)
                     .lineLimit(1...3)
             } header: {
-                Text("詳細設定")
+                Text("回答設定")
             } footer: {
                 Text("回答期限を過ぎたイベントに表示されるメッセージです。")
             }
@@ -248,10 +331,10 @@ struct TeamSettingsView: View {
                     Button {
                         showingArchive = true
                     } label: {
-                        Label("卒業・進級の整理", systemImage: "graduationcap")
+                        Label("年度の切り替え（卒業者の整理）", systemImage: "graduationcap")
                     }
                 } footer: {
-                    Text("年度を過ぎたメンバーをまとめてアーカイブします。")
+                    Text("年度を過ぎた在籍メンバーをまとめてアーカイブします。学年は基準日に自動で上がります。")
                 }
             }
 
@@ -309,12 +392,49 @@ struct TeamSettingsView: View {
         .sheet(isPresented: $showingArchive) {
             ArchiveGraduatedView(team: vm.team)
         }
+        .sheet(isPresented: $showingFiscalDate) {
+            FiscalDatePicker(month: $vm.fiscalMonth, day: $vm.fiscalDay)
+        }
         .confirmDialog($confirm)
         .overlay(alignment: .bottom) { ToastView(message: $vm.toast) }
         .alert("エラー", isPresented: .constant(vm.errorMessage != nil)) {
             Button("OK") { vm.errorMessage = nil }
         } message: { Text(vm.errorMessage ?? "") }
         .task { await vm.load() }
+    }
+}
+
+private struct FiscalDatePicker: View {
+    @Binding var month: Int
+    @Binding var day: Int
+    @Environment(\.dismiss) private var dismiss
+
+    private var validDays: [Int] {
+        let date = Calendar(identifier: .gregorian).date(from: DateComponents(year: 2001, month: month, day: 1))!
+        return Array(Calendar(identifier: .gregorian).range(of: .day, in: .month, for: date)!)
+    }
+
+    var body: some View {
+        NavigationStack {
+            HStack(spacing: 0) {
+                Picker("月", selection: $month) {
+                    ForEach(1...12, id: \.self) { Text("\($0)月").tag($0) }
+                }
+                Picker("日", selection: $day) {
+                    ForEach(validDays, id: \.self) { Text("\($0)日").tag($0) }
+                }
+            }
+            .pickerStyle(.wheel)
+            .onChange(of: month) { _, _ in
+                day = min(day, validDays.last ?? 28)
+            }
+            .navigationTitle("年度更新の基準日")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("完了") { dismiss() } }
+            }
+        }
+        .presentationDetents([.medium])
     }
 }
 
@@ -401,7 +521,7 @@ private struct ArchiveGraduatedView: View {
                     }
                 }
             }
-            .navigationTitle("卒業・進級の整理")
+            .navigationTitle("年度の切り替え")
             .navigationBarTitleDisplayMode(.inline)
             .overlay { if vm.isLoading { ProgressView() } }
             .toolbar {

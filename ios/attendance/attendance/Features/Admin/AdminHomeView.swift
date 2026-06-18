@@ -69,17 +69,17 @@ struct AdminHomeView: View {
                         NavigationLink {
                             MemberListView(team: team)
                         } label: {
-                            Label("メンバー管理", systemImage: "person.2.badge.gearshape")
+                            Label("メンバー", systemImage: "person.2.badge.gearshape")
                         }
                         NavigationLink {
-                            InvitationListView(team: team)
+                            GroupListView(team: team)
                         } label: {
-                            Label("招待コード", systemImage: "qrcode")
+                            Label("グループ", systemImage: "person.3")
                         }
                         NavigationLink {
                             TemplateManagerView(team: team)
                         } label: {
-                            Label("雛形管理", systemImage: "doc.on.doc")
+                            Label("雛形", systemImage: "doc.on.doc")
                         }
                         NavigationLink {
                             TeamSettingsView(team: team)

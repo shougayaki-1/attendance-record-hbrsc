@@ -50,7 +50,7 @@ export async function POST(
         .from("teams").select("id").eq("id", event.team_id).eq("owner_id", user.id).maybeSingle();
     const { data: adminRow } = await supabaseAdmin
         .from("team_admins").select("role").eq("team_id", event.team_id).eq("user_id", user.id).maybeSingle();
-    const isManager = Boolean(ownerTeam) || (adminRow != null && MANAGER_ROLES.includes(adminRow.role));
+    const isManager = Boolean(ownerTeam) || (adminRow !== null && MANAGER_ROLES.includes(adminRow.role));
     if (!isManager) {
         return NextResponse.json({ error: "権限がありません" }, { status: 403 });
     }
@@ -74,7 +74,7 @@ export async function POST(
     const targetMembers = (members ?? []).filter((m) => {
         if (answered.has(m.id) || m.status === "archived") return false;
         if (!hasTarget) return true;
-        if (m.graduation_year != null && gradYears.includes(m.graduation_year)) return true;
+        if (m.graduation_year !== null && gradYears.includes(m.graduation_year)) return true;
         const gm = (m.group_members as { group_id: string }[] | null) ?? [];
         return gm.some(g => groupIds.includes(g.group_id));
     });
@@ -85,7 +85,7 @@ export async function POST(
 
     // 5. 通知先ユーザー(家族)を解決
     const familyIds = Array.from(
-        new Set(targetMembers.map(m => m.family_id).filter((x): x is string => x != null))
+        new Set(targetMembers.map(m => m.family_id).filter((x): x is string => x !== null))
     );
     if (familyIds.length === 0) {
         return NextResponse.json({ success: true, sent: 0 });

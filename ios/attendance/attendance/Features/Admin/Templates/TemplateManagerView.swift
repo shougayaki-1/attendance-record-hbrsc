@@ -22,11 +22,11 @@ final class TemplateManagerViewModel: ObservableObject {
         do {
             async let eventTpl: [EventTemplate] = supabase
                 .from("event_templates")
-                .select("id,team_id,name,title,event_type,start_time,end_time,location,description,target_weekday")
+                .select("id,team_id,name,title,event_type,start_time,end_time,location,location_address,location_latitude,location_longitude,description,target_weekday")
                 .eq("team_id", value: team.id).order("name", ascending: true).execute().value
             async let locTpl: [LocationTemplate] = supabase
                 .from("location_templates")
-                .select("id,team_id,name,url")
+                .select("id,team_id,name,url,address,latitude,longitude")
                 .eq("team_id", value: team.id).order("name", ascending: true).execute().value
             async let descTpl: [DescriptionTemplate] = supabase
                 .from("description_templates")
@@ -53,14 +53,17 @@ final class TemplateManagerViewModel: ObservableObject {
 
     func saveEvent(id: UUID?, name: String, title: String, eventType: String,
                    startTime: String?, endTime: String?, location: String?,
+                   locationAddress: String?, locationLatitude: Double?, locationLongitude: Double?,
                    description: String?, targetWeekday: Int?) async {
         struct P: Encodable {
             let team_id: UUID; let name: String; let title: String; let event_type: String
             let start_time: String?; let end_time: String?; let location: String?
+            let location_address: String?; let location_latitude: Double?; let location_longitude: Double?
             let description: String?; let target_weekday: Int?
         }
         let p = P(team_id: team.id, name: name, title: title, event_type: eventType,
                   start_time: startTime, end_time: endTime, location: location,
+                  location_address: locationAddress, location_latitude: locationLatitude, location_longitude: locationLongitude,
                   description: description, target_weekday: targetWeekday)
         await run(id: id, table: "event_templates", payload: p)
     }
@@ -69,9 +72,16 @@ final class TemplateManagerViewModel: ObservableObject {
 
     // MARK: - 場所
 
-    func saveLocation(id: UUID?, name: String, url: String?) async {
-        struct P: Encodable { let team_id: UUID; let name: String; let url: String? }
-        await run(id: id, table: "location_templates", payload: P(team_id: team.id, name: name, url: url))
+    func saveLocation(id: UUID?, value: LocationValue) async {
+        struct P: Encodable {
+            let team_id: UUID; let name: String; let url: String?; let address: String?
+            let latitude: Double?; let longitude: Double?
+        }
+        await run(id: id, table: "location_templates", payload: P(
+            team_id: team.id, name: value.name, url: value.externalURL.trimmed.isEmpty ? nil : value.externalURL,
+            address: value.address.trimmed.isEmpty ? nil : value.address,
+            latitude: value.latitude, longitude: value.longitude
+        ))
     }
 
     func deleteLocation(_ tpl: LocationTemplate) async { await delete(id: tpl.id, table: "location_templates") }
@@ -174,14 +184,16 @@ struct TemplateManagerView: View {
                     await vm.saveEvent(
                         id: box.value?.id, name: result.name, title: result.title,
                         eventType: result.eventType, startTime: result.startTime, endTime: result.endTime,
-                        location: result.location, description: result.description, targetWeekday: result.targetWeekday
+                        location: result.location, locationAddress: result.locationValue.address,
+                        locationLatitude: result.locationValue.latitude, locationLongitude: result.locationValue.longitude,
+                        description: result.description, targetWeekday: result.targetWeekday
                     )
                 }
             }
         }
         .sheet(item: $editingLocation) { box in
-            LocationTemplateForm(editing: box.value) { name, url in
-                Task { await vm.saveLocation(id: box.value?.id, name: name, url: url) }
+            LocationTemplateForm(editing: box.value) { value in
+                Task { await vm.saveLocation(id: box.value?.id, value: value) }
             }
         }
         .sheet(item: $editingDescription) { box in
@@ -300,10 +312,14 @@ struct TemplateManagerView: View {
 /// 場所テンプレート（名前＋地図URL）。
 private struct LocationTemplateForm: View {
     let editing: LocationTemplate?
-    let onSave: (_ name: String, _ url: String?) -> Void
+    let onSave: (LocationValue) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var url = ""
+    @State private var address = ""
+    @State private var latitude: Double?
+    @State private var longitude: Double?
+    @State private var showingMap = false
 
     var body: some View {
         NavigationStack {
@@ -311,14 +327,27 @@ private struct LocationTemplateForm: View {
                 TextField("場所名", text: $name)
                 TextField("地図URL（任意）", text: $url)
                     .keyboardType(.URL).textInputAutocapitalization(.never)
+                Button { showingMap = true } label: {
+                    LabeledContent("地図から選択", value: address.isEmpty ? "未設定" : address)
+                }
+                if latitude != nil { LocationPreview(value: locationBinding.wrappedValue) }
             }
             .navigationTitle(editing == nil ? "場所を追加" : "場所を編集")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { formToolbar(canSave: !name.trimmed.isEmpty, dismiss: dismiss) {
-                onSave(name.trimmed, url.trimmed.isEmpty ? nil : url.trimmed); dismiss()
+                onSave(locationBinding.wrappedValue); dismiss()
             } }
-            .onAppear { if let e = editing { name = e.name; url = e.url ?? "" } }
+            .onAppear {
+                if let e = editing { name = e.name; url = e.url ?? ""; address = e.address ?? ""; latitude = e.latitude; longitude = e.longitude }
+            }
+            .sheet(isPresented: $showingMap) { LocationPickerSheet(value: locationBinding) }
         }
+    }
+
+    private var locationBinding: Binding<LocationValue> {
+        Binding(get: { LocationValue(name: name, address: address, latitude: latitude, longitude: longitude, externalURL: url) }, set: {
+            name = $0.name; address = $0.address; latitude = $0.latitude; longitude = $0.longitude; url = $0.externalURL
+        })
     }
 }
 
@@ -351,7 +380,8 @@ private struct EventTemplateForm: View {
     struct Result {
         let name: String; let title: String; let eventType: String
         let startTime: String?; let endTime: String?
-        let location: String?; let description: String?; let targetWeekday: Int?
+        let location: String?; let locationValue: LocationValue
+        let description: String?; let targetWeekday: Int?
     }
     let team: ManageableTeam
     let editing: EventTemplate?
@@ -367,6 +397,10 @@ private struct EventTemplateForm: View {
     @State private var endTime = Date()
     @State private var location = ""
     @State private var detail = ""
+    @State private var locationAddress = ""
+    @State private var locationLatitude: Double?
+    @State private var locationLongitude: Double?
+    @State private var showingMap = false
     @State private var hasWeekday = false
     @State private var weekday = 1   // 0=日..6=土
 
@@ -383,13 +417,13 @@ private struct EventTemplateForm: View {
                     }
                 }
                 Section("時間（任意）") {
-                    Toggle("開始時間を設定", isOn: $hasStart)
+                    Toggle("開始時間を追加", isOn: $hasStart)
                     if hasStart { DatePicker("開始", selection: $startTime, displayedComponents: .hourAndMinute) }
-                    Toggle("終了時間を設定", isOn: $hasEnd)
+                    Toggle("終了時間を追加", isOn: $hasEnd)
                     if hasEnd { DatePicker("終了", selection: $endTime, displayedComponents: .hourAndMinute) }
                 }
                 Section("デフォルト曜日（任意）") {
-                    Toggle("曜日を設定", isOn: $hasWeekday)
+                    Toggle("曜日を追加", isOn: $hasWeekday)
                     if hasWeekday {
                         Picker("曜日", selection: $weekday) {
                             ForEach(0..<7, id: \.self) { Text(weekdaySymbols[$0]).tag($0) }
@@ -399,6 +433,10 @@ private struct EventTemplateForm: View {
                 }
                 Section("場所・詳細（任意）") {
                     TextField("場所", text: $location)
+                    Button { showingMap = true } label: {
+                        LabeledContent("地図から選択", value: locationAddress.isEmpty ? "未設定" : locationAddress)
+                    }
+                    if locationLatitude != nil { LocationPreview(value: locationBinding.wrappedValue) }
                     TextField("詳細・持ち物", text: $detail, axis: .vertical).lineLimit(3...8)
                 }
             }
@@ -411,6 +449,7 @@ private struct EventTemplateForm: View {
                         startTime: hasStart ? timeString(startTime) : nil,
                         endTime: hasEnd ? timeString(endTime) : nil,
                         location: location.trimmed.isEmpty ? nil : location.trimmed,
+                        locationValue: locationBinding.wrappedValue,
                         description: detail.trimmed.isEmpty ? nil : detail.trimmed,
                         targetWeekday: hasWeekday ? weekday : nil
                     ))
@@ -418,6 +457,7 @@ private struct EventTemplateForm: View {
                 }
             }
             .onAppear { populate() }
+            .sheet(isPresented: $showingMap) { LocationPickerSheet(value: locationBinding) }
         }
     }
 
@@ -428,8 +468,16 @@ private struct EventTemplateForm: View {
         if let t = e.eventType, team.eventTypes.contains(t) { eventType = t }
         if let s = parseTime(e.startTime) { hasStart = true; startTime = s }
         if let en = parseTime(e.endTime) { hasEnd = true; endTime = en }
-        location = e.location ?? ""; detail = e.description ?? ""
+        location = e.location ?? ""; locationAddress = e.locationAddress ?? ""
+        locationLatitude = e.locationLatitude; locationLongitude = e.locationLongitude
+        detail = e.description ?? ""
         if let w = e.targetWeekday { hasWeekday = true; weekday = w }
+    }
+
+    private var locationBinding: Binding<LocationValue> {
+        Binding(get: { LocationValue(name: location, address: locationAddress, latitude: locationLatitude, longitude: locationLongitude, externalURL: "") }, set: {
+            location = $0.name; locationAddress = $0.address; locationLatitude = $0.latitude; locationLongitude = $0.longitude
+        })
     }
 
     private func timeString(_ date: Date) -> String {

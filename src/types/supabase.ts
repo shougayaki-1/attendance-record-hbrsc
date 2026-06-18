@@ -379,6 +379,9 @@ export type Database = {
           event_type: string | null
           id: string
           location: string | null
+          location_address: string | null
+          location_latitude: number | null
+          location_longitude: number | null
           name: string
           start_time: string | null
           target_weekday: number | null
@@ -392,6 +395,9 @@ export type Database = {
           event_type?: string | null
           id?: string
           location?: string | null
+          location_address?: string | null
+          location_latitude?: number | null
+          location_longitude?: number | null
           name: string
           start_time?: string | null
           target_weekday?: number | null
@@ -405,6 +411,9 @@ export type Database = {
           event_type?: string | null
           id?: string
           location?: string | null
+          location_address?: string | null
+          location_latitude?: number | null
+          location_longitude?: number | null
           name?: string
           start_time?: string | null
           target_weekday?: number | null
@@ -431,6 +440,9 @@ export type Database = {
           event_type: string | null
           id: string
           location: string | null
+          location_address: string | null
+          location_latitude: number | null
+          location_longitude: number | null
           location_url: string | null
           response_deadline: string | null
           scheduled_at: string | null
@@ -449,6 +461,9 @@ export type Database = {
           event_type?: string | null
           id?: string
           location?: string | null
+          location_address?: string | null
+          location_latitude?: number | null
+          location_longitude?: number | null
           location_url?: string | null
           response_deadline?: string | null
           scheduled_at?: string | null
@@ -467,6 +482,9 @@ export type Database = {
           event_type?: string | null
           id?: string
           location?: string | null
+          location_address?: string | null
+          location_latitude?: number | null
+          location_longitude?: number | null
           location_url?: string | null
           response_deadline?: string | null
           scheduled_at?: string | null
@@ -651,22 +669,31 @@ export type Database = {
       }
       location_templates: {
         Row: {
+          address: string | null
           created_at: string | null
           id: string
+          latitude: number | null
+          longitude: number | null
           name: string
           team_id: string
           url: string | null
         }
         Insert: {
+          address?: string | null
           created_at?: string | null
           id?: string
+          latitude?: number | null
+          longitude?: number | null
           name: string
           team_id: string
           url?: string | null
         }
         Update: {
+          address?: string | null
           created_at?: string | null
           id?: string
+          latitude?: number | null
+          longitude?: number | null
           name?: string
           team_id?: string
           url?: string | null

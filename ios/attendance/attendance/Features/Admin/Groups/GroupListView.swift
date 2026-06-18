@@ -1,11 +1,15 @@
 import SwiftUI
 
-/// グループ管理。MemberListView から共有 VM を受け取り、CRUD を行う。
+/// グループの作成・編集・削除を行う管理画面。
 struct GroupListView: View {
-    @ObservedObject var vm: MemberAdminViewModel
+    @StateObject private var vm: MemberAdminViewModel
     @State private var editing: GroupFull?
     @State private var showingNew = false
     @State private var confirm: ConfirmAction?
+
+    init(team: ManageableTeam) {
+        _vm = StateObject(wrappedValue: MemberAdminViewModel(team: team))
+    }
 
     var body: some View {
         List {
@@ -51,6 +55,8 @@ struct GroupListView: View {
         }
         .confirmDialog($confirm)
         .overlay(alignment: .bottom) { ToastView(message: $vm.toast) }
+        .overlay { if vm.isLoading && vm.groups.isEmpty { ProgressView() } }
+        .task { await vm.load() }
     }
 }
 
@@ -78,13 +84,20 @@ struct GroupFormView: View {
                         }
                     }
                 }
-                Section("対象学年（選択するとメンバーを自動所属）") {
-                    ForEach(offsetRange, id: \.self) { offset in
-                        Toggle(GradeLabel.label(forOffset: offset), isOn: Binding(
-                            get: { selectedOffsets.contains(offset) },
-                            set: { on in if on { selectedOffsets.insert(offset) } else { selectedOffsets.remove(offset) } }
-                        ))
-                    }
+                Section {
+                    MultiSelectField(
+                        title: "対象学年",
+                        items: offsetRange.map {
+                            MultiSelectOption(id: $0, title: GradeLabel.label(forOffset: $0))
+                        },
+                        label: \.title,
+                        selection: $selectedOffsets,
+                        countLabel: { "\($0)学年" }
+                    )
+                } header: {
+                    Text("対象")
+                } footer: {
+                    Text("選択した学年のメンバーは自動で所属します。")
                 }
             }
             .navigationTitle(editing == nil ? "グループ作成" : "グループ編集")

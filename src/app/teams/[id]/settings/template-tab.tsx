@@ -17,6 +17,7 @@ import { FormError } from "@/components/ui/form-error";
 import { cn } from "@/lib/utils";
 import { AnyTemplate } from "@/types/app";
 import { useMediaQuery } from "@/hooks/use-media-query";
+import { LocationPickerDialog, type LocationValue } from "@/components/location-picker";
 
 type TemplateItemProps = {
     item: AnyTemplate;
@@ -79,12 +80,14 @@ type AssistItem = { label: string; value: string };
 type FormField = {
     name: string;
     label: string;
-    type?: "text" | "textarea" | "time" | "select";
+    type?: "text" | "textarea" | "time" | "select" | "location-map";
     required?: boolean;
     placeholder?: string;
     options?: { label: string; value: string }[];
     assistType?: "location" | "description";
     assistData?: AssistItem[];
+    // location-map 用: 各座標値を保存する formData キー名。
+    mapKeys?: { name: string; address?: string; latitude?: string; longitude?: string; url?: string };
 };
 
 type TemplateTabProps = {
@@ -141,6 +144,26 @@ export function TemplateTab({
     // --------------------
 
     const [formValues, setFormValues] = useState<Record<string, string>>({});
+    const [mapOpenField, setMapOpenField] = useState<string | null>(null);
+
+    const buildLocationValue = (keys: NonNullable<FormField["mapKeys"]>): LocationValue => ({
+        name: formValues[keys.name] || "",
+        address: keys.address ? (formValues[keys.address] || "") : "",
+        latitude: keys.latitude && formValues[keys.latitude] ? Number(formValues[keys.latitude]) : null,
+        longitude: keys.longitude && formValues[keys.longitude] ? Number(formValues[keys.longitude]) : null,
+        url: keys.url ? (formValues[keys.url] || "") : "",
+    });
+
+    const applyLocationValue = (keys: NonNullable<FormField["mapKeys"]>, loc: LocationValue) => {
+        setFormValues(prev => {
+            const next = { ...prev, [keys.name]: loc.name };
+            if (keys.address) next[keys.address] = loc.address;
+            if (keys.latitude) next[keys.latitude] = loc.latitude !== null ? String(loc.latitude) : "";
+            if (keys.longitude) next[keys.longitude] = loc.longitude !== null ? String(loc.longitude) : "";
+            if (keys.url) next[keys.url] = loc.url;
+            return next;
+        });
+    };
 
     useEffect(() => {
         if (isOpen) {
@@ -151,6 +174,14 @@ export function TemplateTab({
                     const val = (editingItem as any)[field.name];
                     if (val !== undefined && val !== null) {
                         initialValues[field.name] = String(val);
+                    }
+                    // location-map の座標列も復元する。
+                    if (field.mapKeys) {
+                        Object.values(field.mapKeys).forEach((col) => {
+                            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                            const cv = (editingItem as any)[col];
+                            if (cv !== undefined && cv !== null) initialValues[col] = String(cv);
+                        });
                     }
                 });
                 setFormValues(initialValues);
@@ -251,7 +282,41 @@ export function TemplateTab({
                         )}
                     </div>
 
-                    {field.type === "textarea" ? (
+                    {field.type === "location-map" && field.mapKeys ? (
+                        <div className="space-y-2">
+                            <div className="relative">
+                                <MapPin className="absolute left-3 top-3.5 h-4 w-4 text-slate-400" />
+                                <Input
+                                    name={field.mapKeys.name}
+                                    required={field.required}
+                                    placeholder={field.placeholder || "場所名"}
+                                    className={cn("rounded-xl h-11 pl-9", errors[field.mapKeys.name] && "border-red-300")}
+                                    value={formValues[field.mapKeys.name] || ""}
+                                    onChange={(e) => handleInputChange(field.mapKeys!.name, e.target.value)}
+                                />
+                            </div>
+                            <div className="flex items-center gap-2">
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => setMapOpenField(field.name)}
+                                    className="h-8 gap-1.5 rounded-lg text-xs border-dashed text-slate-600"
+                                >
+                                    <MapPin className="h-3.5 w-3.5" /> 地図で選択
+                                </Button>
+                                {field.mapKeys.latitude && formValues[field.mapKeys.latitude] && (
+                                    <span className="text-[11px] text-emerald-600">座標設定済み</span>
+                                )}
+                            </div>
+                            <LocationPickerDialog
+                                value={buildLocationValue(field.mapKeys)}
+                                onChange={(loc) => applyLocationValue(field.mapKeys!, loc)}
+                                open={mapOpenField === field.name}
+                                onOpenChange={(o) => setMapOpenField(o ? field.name : null)}
+                            />
+                        </div>
+                    ) : field.type === "textarea" ? (
                         <>
                             <Textarea
                                 name={field.name}

@@ -24,6 +24,7 @@ import { FormError } from "@/components/ui/form-error";
 import { Event, Team, LocationTemplate, DescriptionTemplate, AttachmentFile } from "@/types/app";
 import { FileUpload } from "@/components/ui/file-upload";
 import { Switch } from "@/components/ui/switch";
+import { LocationPickerDialog, type LocationValue } from "@/components/location-picker";
 
 type Props = {
     event: Event;
@@ -69,6 +70,9 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
         endTime: endDate ? format(endDate, "HH:mm") : "",
         location: event.location || "",
         locationUrl: event.location_url || "",
+        locationAddress: event.location_address || "",
+        locationLatitude: event.location_latitude ?? null as number | null,
+        locationLongitude: event.location_longitude ?? null as number | null,
         description: event.description || "",
         scheduledAt: initialScheduledAt,
         gradeOffsets: initialGradeOffsets as string[],
@@ -77,6 +81,23 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
     });
 
     const [attachments, setAttachments] = useState<AttachmentFile[]>(initialAttachments);
+    const [mapOpen, setMapOpen] = useState(false);
+
+    const locationValue: LocationValue = {
+        name: formData.location,
+        address: formData.locationAddress,
+        latitude: formData.locationLatitude,
+        longitude: formData.locationLongitude,
+        url: formData.locationUrl,
+    };
+    const applyLocationValue = (loc: LocationValue) => setFormData(prev => ({
+        ...prev,
+        location: loc.name,
+        locationUrl: loc.url,
+        locationAddress: loc.address,
+        locationLatitude: loc.latitude,
+        locationLongitude: loc.longitude,
+    }));
 
     const eventTypes = teamConfig || ['練習', '試合', 'その他'];
     const gradeOptions = (team.grade_config as unknown as GradeConfig[]) || DEFAULT_GRADE_CONFIG;
@@ -93,6 +114,9 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
             submitData.set("eventType", formData.eventType);
             submitData.set("location", formData.location);
             submitData.set("locationUrl", formData.locationUrl);
+            submitData.set("locationAddress", formData.locationAddress);
+            if (formData.locationLatitude !== null) submitData.set("locationLatitude", String(formData.locationLatitude));
+            if (formData.locationLongitude !== null) submitData.set("locationLongitude", String(formData.locationLongitude));
             submitData.set("description", formData.description);
 
             if (formData.scheduledAt) submitData.set("scheduledAt", new Date(formData.scheduledAt).toISOString());
@@ -160,7 +184,14 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
     const handleLocationSelect = (locId: string) => {
         const loc = locationTemplates.find(l => l.id === locId);
         if (loc) {
-            setFormData(prev => ({ ...prev, location: loc.name, locationUrl: loc.url || "" }));
+            setFormData(prev => ({
+                ...prev,
+                location: loc.name,
+                locationUrl: loc.url || "",
+                locationAddress: loc.address ?? "",
+                locationLatitude: loc.latitude ?? null,
+                locationLongitude: loc.longitude ?? null,
+            }));
         }
     };
     const handleInsertDesc = (content: string) => {
@@ -251,6 +282,20 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                                 className={cn("rounded-xl h-10 w-full", errors.location && "border-red-300")}
                             />
                         </div>
+                        <div className="flex items-center gap-2 pt-1">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => setMapOpen(true)}
+                                className="h-8 gap-1.5 rounded-lg text-xs border-dashed text-slate-600"
+                            >
+                                <MapPin className="h-3.5 w-3.5" /> 地図で選択
+                            </Button>
+                            {formData.locationLatitude !== null && formData.locationLongitude !== null && (
+                                <span className="text-[11px] text-emerald-600">座標設定済み</span>
+                            )}
+                        </div>
                         <div className="relative pt-1">
                             <MapPin className="absolute left-2 top-3.5 h-4 w-4 text-gray-400" />
                             <Input
@@ -261,6 +306,12 @@ export function EditEventDialog({ event, teamConfig, locationTemplates, descript
                             />
                         </div>
                     </div>
+                    <LocationPickerDialog
+                        value={locationValue}
+                        onChange={applyLocationValue}
+                        open={mapOpen}
+                        onOpenChange={setMapOpen}
+                    />
 
                     <div className="space-y-2">
                         <Label>詳細</Label>

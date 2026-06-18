@@ -132,6 +132,7 @@ private struct InvitationRow: View {
     let invite: MemberInvitation
     let names: String
     let url: URL?
+    @State private var share: InvitationShare?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -147,11 +148,25 @@ private struct InvitationRow: View {
                 Text(email).font(.caption).foregroundStyle(.secondary)
             }
             if let url {
-                ShareLink(item: url) {
-                    Label("招待リンクを共有", systemImage: "square.and.arrow.up").font(.caption)
+                HStack {
+                    ShareLink(item: url) { Label("リンク", systemImage: "square.and.arrow.up").font(.caption) }
+                    Button {
+                        if let image = InvitationDocumentGenerator.qrImage(for: url) { share = InvitationShare(items: [image]) }
+                    } label: { Label("QR", systemImage: "qrcode").font(.caption) }
+                    Button {
+                        if let pdf = try? InvitationDocumentGenerator.pdf(teamName: "Attendance", names: names, code: invite.code ?? "—", pin: invite.pin, url: url) {
+                            share = InvitationShare(items: [pdf])
+                        }
+                    } label: { Label("PDF", systemImage: "doc.richtext").font(.caption) }
                 }
             }
         }
         .padding(.vertical, 4)
+        .sheet(item: $share) { ActivityShareSheet(items: $0.items) }
     }
+}
+
+private struct InvitationShare: Identifiable {
+    let id = UUID()
+    let items: [Any]
 }

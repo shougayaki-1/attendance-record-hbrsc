@@ -14,10 +14,11 @@ struct MemberImportView: View {
     @State private var parseError: String?
     @State private var resultMessage: String?
 
-    private var addableCount: Int { rows.filter { $0.status == .willAdd }.count }
+    private var actionableCount: Int { rows.filter { $0.status.isActionable }.count }
 
     struct ImportRow: Identifiable {
         let id = UUID()
+        let memberId: UUID?
         let name: String
         let email: String?
         let role: String
@@ -28,8 +29,14 @@ struct MemberImportView: View {
 
         enum Status: Equatable {
             case willAdd
+            case willUpdate
+            case willDelete
             case skipDuplicate
             case invalid(String)
+
+            var isActionable: Bool {
+                switch self { case .willAdd, .willUpdate, .willDelete: true; default: false }
+            }
         }
     }
 
@@ -48,8 +55,8 @@ struct MemberImportView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } }
                 if !rows.isEmpty {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("\(addableCount)名を追加") { Task { await runImport() } }
-                            .disabled(addableCount == 0 || importing)
+                        Button("\(actionableCount)件を実行") { Task { await runImport() } }
+                            .disabled(actionableCount == 0 || importing)
                     }
                 }
             }
@@ -70,7 +77,7 @@ struct MemberImportView: View {
         ContentUnavailableView {
             Label("CSVを選択", systemImage: "tablecells")
         } description: {
-            Text("name, email, role, birthday, groups の列を持つCSVを選んでください。1行目はヘッダーです。")
+            Text("command, id, name, email, role, birthday, groups の列に対応します。commandはadd/update/deleteです。")
         } actions: {
             Button("CSVファイルを選択") { picking = true }
                 .buttonStyle(.borderedProminent)
@@ -103,9 +110,9 @@ struct MemberImportView: View {
                     }
                 }
             } header: {
-                Text("追加予定 \(addableCount)件 / 全\(rows.count)件")
+                Text("実行予定 \(actionableCount)件 / 全\(rows.count)件")
             } footer: {
-                Text("同名の在籍メンバーがいる行はスキップします。役割と誕生日(YYYY-MM-DD)は任意です。")
+                Text("update/deleteはidが必須です。空のcommandはaddとして扱います。")
             }
 
             Button("別のCSVを選び直す") { picking = true }
@@ -117,6 +124,10 @@ struct MemberImportView: View {
         switch status {
         case .willAdd:
             Image(systemName: "plus.circle.fill").foregroundStyle(.green)
+        case .willUpdate:
+            Image(systemName: "pencil.circle.fill").foregroundStyle(.blue)
+        case .willDelete:
+            Image(systemName: "trash.circle.fill").foregroundStyle(.red)
         case .skipDuplicate:
             Image(systemName: "minus.circle").foregroundStyle(.secondary)
         case .invalid:
@@ -152,6 +163,7 @@ struct MemberImportView: View {
         guard let header = records.first else { return [] }
         let cols = header.map { $0.lowercased().trimmingCharacters(in: .whitespaces) }
         func index(_ name: String) -> Int? { cols.firstIndex(of: name) }
+        let iCommand = index("command"), iId = index("id")
         let iName = index("name"), iEmail = index("email"), iRole = index("role")
         let iBirthday = index("birthday"), iGroups = index("groups")
         guard iName != nil else { return [] }   // name 列は必須
@@ -171,6 +183,8 @@ struct MemberImportView: View {
         var result: [ImportRow] = []
         for record in records.dropFirst() {
             if record.allSatisfy({ $0.trimmingCharacters(in: .whitespaces).isEmpty }) { continue }
+            let command = field(record, iCommand)?.lowercased() ?? "add"
+            let memberId = field(record, iId).flatMap(UUID.init(uuidString:))
             let name = field(record, iName) ?? ""
             let email = field(record, iEmail)
             let role = normalizeRole(field(record, iRole))
@@ -188,7 +202,17 @@ struct MemberImportView: View {
             }
 
             let status: ImportRow.Status
-            if name.isEmpty {
+            if !["add", "update", "delete"].contains(command) {
+                status = .invalid("commandはadd/update/deleteのいずれかです")
+            } else if command != "add" && memberId == nil {
+                status = .invalid("update/deleteにはidが必要です")
+            } else if command == "delete" {
+                status = .willDelete
+            } else if command == "update" && name.isEmpty {
+                status = .invalid("更新後の名前が空です")
+            } else if command == "update" {
+                status = .willUpdate
+            } else if name.isEmpty {
                 status = .invalid("名前が空です")
             } else if existingNames.contains(name.lowercased()) {
                 status = .skipDuplicate
@@ -196,7 +220,7 @@ struct MemberImportView: View {
                 status = .willAdd
             }
             result.append(ImportRow(
-                name: name, email: email, role: role, birthday: birthday,
+                memberId: memberId, name: name, email: email, role: role, birthday: birthday,
                 groupIds: groupIds, unknownGroups: unknown, status: status
             ))
         }
@@ -225,26 +249,33 @@ struct MemberImportView: View {
         importing = true
         defer { importing = false }
         var ok = 0, fail = 0
-        for row in rows where row.status == .willAdd {
+        for row in rows where row.status.isActionable {
             do {
-                struct P: Encodable {
-                    let p_team_id: UUID; let p_name: String; let p_birthday: String?
-                    let p_role: String; let p_email: String?; let p_group_ids: [UUID]
-                    let p_expires_in: String
+                switch row.status {
+                case .willAdd:
+                    struct P: Encodable { let p_team_id: UUID; let p_name: String; let p_birthday: String?; let p_role: String; let p_email: String?; let p_group_ids: [UUID]; let p_expires_in: String }
+                    let _: AdminRPCResult = try await supabase.rpc("admin_add_member", params: P(p_team_id: vm.team.id, p_name: row.name, p_birthday: row.birthday, p_role: row.role, p_email: row.email, p_group_ids: row.groupIds, p_expires_in: "30")).execute().value
+                case .willUpdate:
+                    guard let id = row.memberId else { throw CSVImportError.missingId }
+                    struct P: Encodable { let p_member_id: UUID; let p_team_id: UUID; let p_name: String; let p_birthday: String?; let p_role: String; let p_email: String?; let p_group_ids: [UUID] }
+                    let _: AdminRPCResult = try await supabase.rpc("admin_update_member", params: P(p_member_id: id, p_team_id: vm.team.id, p_name: row.name, p_birthday: row.birthday, p_role: row.role, p_email: row.email, p_group_ids: row.groupIds)).execute().value
+                case .willDelete:
+                    guard let id = row.memberId else { throw CSVImportError.missingId }
+                    struct P: Encodable { let p_member_id: UUID; let p_team_id: UUID }
+                    let _: AdminRPCResult = try await supabase.rpc("admin_delete_member", params: P(p_member_id: id, p_team_id: vm.team.id)).execute().value
+                default: break
                 }
-                let _: AdminRPCResult = try await supabase.rpc("admin_add_member", params: P(
-                    p_team_id: vm.team.id, p_name: row.name, p_birthday: row.birthday,
-                    p_role: row.role, p_email: row.email, p_group_ids: row.groupIds, p_expires_in: "30"
-                )).execute().value
                 ok += 1
             } catch {
                 fail += 1
             }
         }
         await vm.load()
-        resultMessage = fail == 0 ? "\(ok)名を追加しました" : "\(ok)名を追加（\(fail)件は失敗）"
+        resultMessage = fail == 0 ? "\(ok)件を処理しました" : "\(ok)件成功（\(fail)件は失敗）"
     }
 }
+
+private enum CSVImportError: Error { case missingId }
 
 /// 最小限の RFC4180 CSV パーサ（ダブルクォート・"" エスケープ・CRLF/LF・BOM 対応）。
 enum CSVParser {

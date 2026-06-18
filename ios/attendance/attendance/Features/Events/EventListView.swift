@@ -6,6 +6,9 @@ import Supabase
 final class EventListViewModel: ObservableObject {
     @Published var events: [Event] = []
     @Published var teams: [Team] = []
+    @Published var manageableTeams: [ManageableTeam] = []
+    @Published var familyMembers: [LinkedFamilyMember] = []
+    @Published var familyAttendances: [UUID: [UUID: AttendanceStatus]] = [:]
     @Published var selectedTeamId: UUID?   // nil = すべてのチーム
     @Published var showPast = false         // false = 今後 / true = 過去
     @Published var isLoading = false
@@ -16,12 +19,15 @@ final class EventListViewModel: ObservableObject {
     /// 所属チーム一覧を取得（行の組織バッジ・絞り込み用）。
     func loadTeams() async {
         do {
-            teams = try await supabase
+            async let visibleTeams: [Team] = supabase
                 .from("teams")
                 .select("id,name,category,logo_url")
                 .order("name", ascending: true)
                 .execute()
                 .value
+            async let managed = AdminAccess.loadManageableTeams()
+            teams = try await visibleTeams
+            manageableTeams = (try? await managed) ?? []
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -35,7 +41,7 @@ final class EventListViewModel: ObservableObject {
             let nowISO = ISO8601DateFormatter().string(from: .now)
             var query = supabase
                 .from("events")
-                .select("id,team_id,title,start_at,end_at,location,location_url,description,event_type,target_grad_years,target_group_ids,attachments")
+                .select("id,team_id,title,start_at,end_at,location,location_url,location_address,location_latitude,location_longitude,description,event_type,target_grad_years,target_group_ids,attachments,response_deadline,allow_late_answer")
 
             if let teamId = selectedTeamId {
                 query = query.eq("team_id", value: teamId)
@@ -50,15 +56,41 @@ final class EventListViewModel: ObservableObject {
                 .order("start_at", ascending: !showPast) // 今後=昇順 / 過去=降順
                 .execute()
                 .value
+            await loadFamilyAttendances()
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    func loadFamilyAttendances() async {
+        do {
+            familyMembers = try await FamilyAttendanceLoader.members()
+            let rows = try await FamilyAttendanceLoader.attendances(
+                eventIds: events.map(\.id), memberIds: familyMembers.map(\.id)
+            )
+            familyAttendances = Dictionary(grouping: rows, by: \.eventId).mapValues {
+                Dictionary(uniqueKeysWithValues: $0.map { ($0.memberId, $0.status) })
+            }
+        } catch {
+            familyMembers = []
+            familyAttendances = [:]
+        }
+    }
+
+    func answerSummary(for event: Event) -> String? {
+        let targets = familyMembers.filter { $0.teamId == event.teamId && FamilyAttendanceLoader.isTarget($0, for: event) }
+        guard !targets.isEmpty else { return nil }
+        return targets.map { member in
+            "\(member.name): \(familyAttendances[event.id]?[member.id]?.label ?? "未回答")"
+        }.joined(separator: " / ")
     }
 }
 
 struct EventListView: View {
     @StateObject private var vm = EventListViewModel()
     @State private var showingJoin = false
+    @State private var createTeam: ManageableTeam?
+    @State private var answerEvent: Event?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -88,8 +120,17 @@ struct EventListView: View {
                     }
                 }
                 ForEach(vm.events) { event in
-                    NavigationLink(value: event) {
-                        EventRow(event: event, teamName: vm.teamName(event.teamId))
+                    VStack(alignment: .leading, spacing: 8) {
+                        NavigationLink(value: event) {
+                            EventRow(event: event, teamName: vm.teamName(event.teamId))
+                        }
+                        if let summary = vm.answerSummary(for: event) {
+                            HStack {
+                                Text(summary).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                                Spacer()
+                                Button("回答") { answerEvent = event }.buttonStyle(.bordered)
+                            }
+                        }
                     }
                 }
             }
@@ -102,6 +143,17 @@ struct EventListView: View {
         .navigationTitle("イベント")
         .navigationDestination(for: Event.self) { EventDetailView(event: $0) }
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                if vm.manageableTeams.count == 1, let team = vm.manageableTeams.first {
+                    Button { createTeam = team } label: { Label("イベントを作成", systemImage: "plus") }
+                } else if vm.manageableTeams.count > 1 {
+                    Menu {
+                        ForEach(vm.manageableTeams) { team in
+                            Button(team.name) { createTeam = team }
+                        }
+                    } label: { Label("イベントを作成", systemImage: "plus") }
+                }
+            }
             if vm.teams.count > 1 {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
@@ -118,8 +170,16 @@ struct EventListView: View {
                 }
             }
         }
+        .sheet(item: $createTeam) { team in
+            EventFormView(team: team) { Task { await vm.load() } }
+        }
+        .sheet(item: $answerEvent) { event in
+            AttendanceResponseSheet(event: event) { Task { await vm.loadFamilyAttendances() } }
+        }
         .overlay { if vm.isLoading { ProgressView() } }
         .refreshable { await vm.load() }
+        .onReceive(NotificationCenter.default.publisher(for: .eventsDidChange)) { _ in Task { await vm.load() } }
+        .onReceive(NotificationCenter.default.publisher(for: .appDataShouldRefresh)) { _ in Task { await vm.load() } }
         .task {
             await vm.loadTeams()
             await vm.load()

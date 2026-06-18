@@ -1,6 +1,7 @@
 import SwiftUI
 import Combine
 import Supabase
+import UniformTypeIdentifiers
 
 @MainActor
 final class EventFormViewModel: ObservableObject {
@@ -15,6 +16,9 @@ final class EventFormViewModel: ObservableObject {
     @Published var endAt = Date().addingTimeInterval(60 * 60)
     @Published var location = ""
     @Published var locationUrl = ""
+    @Published var locationAddress = ""
+    @Published var locationLatitude: Double?
+    @Published var locationLongitude: Double?
     @Published var detail = ""
 
     @Published var isScheduled = false          // 予約投稿
@@ -38,6 +42,8 @@ final class EventFormViewModel: ObservableObject {
     @Published var eventTemplates: [EventTemplate] = []
     @Published var locationTemplates: [LocationTemplate] = []
     @Published var descriptionTemplates: [DescriptionTemplate] = []
+    @Published var attachments: [Attachment] = []
+    @Published var isUploading = false
 
     @Published var isSaving = false
     @Published var errorMessage: String?
@@ -56,9 +62,15 @@ final class EventFormViewModel: ObservableObject {
             if let end = e.endAt { hasEnd = true; endAt = end }
             location = e.location ?? ""
             locationUrl = e.locationUrl ?? ""
+            locationAddress = e.locationAddress ?? ""
+            locationLatitude = e.locationLatitude
+            locationLongitude = e.locationLongitude
             detail = e.description ?? ""
             selectedGroupIds = Set(e.targetGroupIds ?? [])
             selectedGradYears = Set(e.targetGradYears ?? [])
+            attachments = e.attachments ?? []
+            if let deadline = e.responseDeadline { hasDeadline = true; responseDeadline = deadline }
+            allowLateAnswer = e.allowLateAnswer ?? false
         }
     }
 
@@ -88,14 +100,14 @@ final class EventFormViewModel: ObservableObject {
 
             async let eventTplTask: [EventTemplate] = supabase
                 .from("event_templates")
-                .select("id,team_id,name,title,event_type,start_time,end_time,location,description,target_weekday")
+                .select("id,team_id,name,title,event_type,start_time,end_time,location,location_address,location_latitude,location_longitude,description,target_weekday")
                 .eq("team_id", value: team.id)
                 .order("name", ascending: true)
                 .execute().value
 
             async let locTplTask: [LocationTemplate] = supabase
                 .from("location_templates")
-                .select("id,team_id,name,url")
+                .select("id,team_id,name,url,address,latitude,longitude")
                 .eq("team_id", value: team.id)
                 .order("name", ascending: true)
                 .execute().value
@@ -140,6 +152,9 @@ final class EventFormViewModel: ObservableObject {
             hasEnd = true; endAt = e
         }
         if let loc = tpl.location, !loc.isEmpty { location = loc }
+        locationAddress = tpl.locationAddress ?? ""
+        locationLatitude = tpl.locationLatitude
+        locationLongitude = tpl.locationLongitude
         if let desc = tpl.description, !desc.isEmpty { detail = desc }
 
         // デフォルト曜日: 繰り返しなら対象曜日に追加、単発なら次の該当日へ。
@@ -156,6 +171,9 @@ final class EventFormViewModel: ObservableObject {
     func applyLocationTemplate(_ loc: LocationTemplate) {
         location = loc.name
         locationUrl = loc.url ?? ""
+        locationAddress = loc.address ?? ""
+        locationLatitude = loc.latitude
+        locationLongitude = loc.longitude
     }
 
     /// 定型文を説明欄へ追記する。
@@ -187,6 +205,22 @@ final class EventFormViewModel: ObservableObject {
         return await saveSingle()
     }
 
+    func upload(_ url: URL) async {
+        isUploading = true
+        defer { isUploading = false }
+        do { attachments.append(try await APIClient.upload("/api/files", fileURL: url, teamId: team.id)) }
+        catch { errorMessage = error.localizedDescription }
+    }
+
+    func removeAttachment(_ file: Attachment) async {
+        struct Payload: Encodable { let teamId: UUID; let fileId: String }
+        do {
+            struct Response: Decodable { let success: Bool }
+            let _: Response = try await APIClient.send("/api/files", method: "DELETE", body: Payload(teamId: team.id, fileId: file.id))
+            attachments.removeAll { $0.id == file.id }
+        } catch { errorMessage = error.localizedDescription }
+    }
+
     private func saveSingle() async -> Bool {
         isSaving = true
         defer { isSaving = false }
@@ -199,12 +233,16 @@ final class EventFormViewModel: ObservableObject {
             let endAt: String?
             let location: String?
             let locationUrl: String?
+            let locationAddress: String?
+            let locationLatitude: Double?
+            let locationLongitude: Double?
             let description: String?
             let scheduledAt: String
             let responseDeadline: String?
             let allowLateAnswer: Bool
             let targetGradYears: [Int]?
             let targetGroupIds: [UUID]?
+            let attachments: String
         }
         let payload = Payload(
             teamId: team.id,
@@ -214,12 +252,16 @@ final class EventFormViewModel: ObservableObject {
             endAt: hasEnd ? iso.string(from: endAt) : nil,
             location: clean(location),
             locationUrl: clean(locationUrl),
+            locationAddress: clean(locationAddress),
+            locationLatitude: locationLatitude,
+            locationLongitude: locationLongitude,
             description: clean(detail),
             scheduledAt: iso.string(from: isScheduled ? scheduledAt : Date()),
             responseDeadline: hasDeadline ? iso.string(from: responseDeadline) : nil,
             allowLateAnswer: allowLateAnswer,
             targetGradYears: selectedGradYears.isEmpty ? nil : Array(selectedGradYears).sorted(),
-            targetGroupIds: selectedGroupIds.isEmpty ? nil : Array(selectedGroupIds)
+            targetGroupIds: selectedGroupIds.isEmpty ? nil : Array(selectedGroupIds),
+            attachments: (try? String(data: JSONEncoder().encode(attachments), encoding: .utf8)) ?? "[]"
         )
         do {
             let path = editingEvent.map { "/api/events/\($0.id.uuidString.lowercased())" } ?? "/api/events"
@@ -252,6 +294,9 @@ final class EventFormViewModel: ObservableObject {
             let end_at: String?
             let location: String?
             let location_url: String?
+            let location_address: String?
+            let location_latitude: Double?
+            let location_longitude: Double?
             let description: String?
             let response_deadline: String?
             let allow_late_answer: Bool
@@ -283,6 +328,9 @@ final class EventFormViewModel: ObservableObject {
                 end_at: end.map { iso.string(from: $0) },
                 location: clean(location),
                 location_url: clean(locationUrl),
+                location_address: clean(locationAddress),
+                location_latitude: locationLatitude,
+                location_longitude: locationLongitude,
                 description: clean(detail),
                 response_deadline: deadline.map { iso.string(from: $0) },
                 allow_late_answer: allowLateAnswer,
@@ -314,6 +362,8 @@ struct EventFormView: View {
     @StateObject private var vm: EventFormViewModel
     @Environment(\.dismiss) private var dismiss
     @State private var confirming = false
+    @State private var showingFileImporter = false
+    @State private var showingLocationPicker = false
     var onSaved: () -> Void
 
     private let weekdaySymbols = ["日", "月", "火", "水", "木", "金", "土"]
@@ -354,7 +404,7 @@ struct EventFormView: View {
                     } else {
                         DatePicker("開始", selection: $vm.startAt)
                     }
-                    Toggle("終了時刻を設定", isOn: $vm.hasEnd)
+                    Toggle("終了時刻を追加", isOn: $vm.hasEnd)
                     if vm.hasEnd {
                         DatePicker(
                             "終了", selection: $vm.endAt,
@@ -411,6 +461,12 @@ struct EventFormView: View {
                     }
                     TextField("地図URL", text: $vm.locationUrl)
                         .keyboardType(.URL).textInputAutocapitalization(.never)
+                    Button { showingLocationPicker = true } label: {
+                        LabeledContent("地図から選択", value: vm.locationAddress.isEmpty ? "未設定" : vm.locationAddress)
+                    }
+                    if vm.locationLatitude != nil {
+                        LocationPreview(value: locationBinding.wrappedValue)
+                    }
                     TextField("説明", text: $vm.detail, axis: .vertical).lineLimit(3...6)
                     if !vm.descriptionTemplates.isEmpty {
                         Menu {
@@ -423,20 +479,33 @@ struct EventFormView: View {
                     }
                 }
 
-                Section("対象（未選択なら全員）") {
-                    if !vm.gradYears.isEmpty {
-                        ForEach(vm.gradYears, id: \.self) { year in
-                            Toggle("卒業 \(year) 年", isOn: Binding(
-                                get: { vm.selectedGradYears.contains(year) },
-                                set: { on in if on { vm.selectedGradYears.insert(year) } else { vm.selectedGradYears.remove(year) } }
-                            ))
-                        }
+                Section("添付ファイル") {
+                    ForEach(vm.attachments) { file in
+                        HStack { Label(file.name, systemImage: "doc"); Spacer(); Button(role: .destructive) { Task { await vm.removeAttachment(file) } } label: { Image(systemName: "trash") } }
                     }
-                    ForEach(vm.groups) { group in
-                        Toggle(group.name, isOn: Binding(
-                            get: { vm.selectedGroupIds.contains(group.id) },
-                            set: { on in if on { vm.selectedGroupIds.insert(group.id) } else { vm.selectedGroupIds.remove(group.id) } }
-                        ))
+                    Button { showingFileImporter = true } label: {
+                        Label(vm.isUploading ? "アップロード中…" : "ファイルを添付", systemImage: "paperclip")
+                    }.disabled(vm.isUploading)
+                    Text("50MB以下の画像、PDF、Office文書、CSV、ZIPに対応します。").font(.caption).foregroundStyle(.secondary)
+                }
+
+                Section("対象") {
+                    if !vm.gradYears.isEmpty {
+                        MultiSelectField(
+                            title: "学年",
+                            items: vm.gradYears.map { MultiSelectOption(id: $0, title: "卒業 \($0) 年") },
+                            label: \.title,
+                            selection: $vm.selectedGradYears,
+                            emptyMeansAll: true,
+                            countLabel: { "\($0)学年" }
+                        )
+                    }
+                    if !vm.groups.isEmpty {
+                        MultiSelectField(
+                            title: "グループ", items: vm.groups, label: \.name,
+                            selection: $vm.selectedGroupIds, emptyMeansAll: true,
+                            countLabel: { "\($0)グループ" }
+                        )
                     }
                 }
 
@@ -446,7 +515,7 @@ struct EventFormView: View {
                         Toggle("予約投稿", isOn: $vm.isScheduled)
                         if vm.isScheduled { DatePicker("公開日時", selection: $vm.scheduledAt) }
                     }
-                    Toggle("回答期限を設定", isOn: $vm.hasDeadline)
+                    Toggle("回答期限を追加", isOn: $vm.hasDeadline)
                     if vm.hasDeadline {
                         DatePicker(
                             "回答期限", selection: $vm.responseDeadline,
@@ -480,7 +549,25 @@ struct EventFormView: View {
                 Button("OK") { vm.errorMessage = nil }
             } message: { Text(vm.errorMessage ?? "") }
             .task { await vm.loadTargets() }
+            .fileImporter(isPresented: $showingFileImporter, allowedContentTypes: [.image, .pdf, .plainText, .commaSeparatedText, .archive, .data]) { result in
+                if case .success(let url) = result { Task { await vm.upload(url) } }
+                else if case .failure(let error) = result { vm.errorMessage = error.localizedDescription }
+            }
+            .sheet(isPresented: $showingLocationPicker) {
+                LocationPickerSheet(value: locationBinding)
+            }
         }
+    }
+
+    private var locationBinding: Binding<LocationValue> {
+        Binding(
+            get: { LocationValue(name: vm.location, address: vm.locationAddress, latitude: vm.locationLatitude, longitude: vm.locationLongitude, externalURL: vm.locationUrl) },
+            set: {
+                vm.location = $0.name; vm.locationAddress = $0.address
+                vm.locationLatitude = $0.latitude; vm.locationLongitude = $0.longitude
+                vm.locationUrl = $0.externalURL
+            }
+        )
     }
 
     private var confirmTitle: String {

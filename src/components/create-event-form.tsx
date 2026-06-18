@@ -24,6 +24,7 @@ import { GroupTreeSelect } from "@/components/group-tree-select";
 import { FileUpload } from "@/components/ui/file-upload";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { safeParseGradeConfig } from "@/lib/type-guards";
+import { LocationPickerDialog, type LocationValue } from "@/components/location-picker";
 
 // 15分刻みの時間オプション生成
 const TIME_OPTIONS = Array.from({ length: 96 }, (_, i) => {
@@ -80,9 +81,29 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
         endTime: "",
         location: "",
         locationUrl: "",
+        locationAddress: "",
+        locationLatitude: null as number | null,
+        locationLongitude: null as number | null,
         description: "",
         scheduledAt: ""
     });
+    const [mapOpen, setMapOpen] = useState(false);
+
+    const locationValue: LocationValue = {
+        name: formData.location,
+        address: formData.locationAddress,
+        latitude: formData.locationLatitude,
+        longitude: formData.locationLongitude,
+        url: formData.locationUrl,
+    };
+    const applyLocationValue = (loc: LocationValue) => setFormData(prev => ({
+        ...prev,
+        location: loc.name,
+        locationUrl: loc.url,
+        locationAddress: loc.address,
+        locationLatitude: loc.latitude,
+        locationLongitude: loc.longitude,
+    }));
 
     useEffect(() => {
         setSelectedGroupIds([]);
@@ -113,6 +134,10 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
             startTime: tpl.start_time || formData.startTime,
             endTime: tpl.end_time || formData.endTime,
             location: tpl.location || formData.location,
+            // 雛形の座標はイベントへスナップショットとしてコピーする。
+            locationAddress: tpl.location_address ?? formData.locationAddress,
+            locationLatitude: tpl.location_latitude ?? formData.locationLatitude,
+            locationLongitude: tpl.location_longitude ?? formData.locationLongitude,
             description: tpl.description || formData.description,
         };
 
@@ -169,6 +194,9 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
             end_at: endDateTime ? endDateTime.toISOString() : null,
             location: formData.location || null,
             location_url: formData.locationUrl || null,
+            location_address: formData.locationAddress || null,
+            location_latitude: formData.locationLatitude,
+            location_longitude: formData.locationLongitude,
             description: formData.description || null,
             scheduled_at: formData.scheduledAt ? new Date(formData.scheduledAt).toISOString() : null,
             created_at: new Date().toISOString(),
@@ -200,7 +228,9 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
         }
 
         const fd = new FormData(e.currentTarget);
-        Object.entries(formData).forEach(([key, value]) => { if (value) fd.set(key, value); });
+        Object.entries(formData).forEach(([key, value]) => {
+            if (value !== null && value !== undefined && value !== "") fd.set(key, String(value));
+        });
         
         if (!formData.startTime) fd.set("startTime", "00:00");
         if (formData.scheduledAt) fd.set("scheduledAt", new Date(formData.scheduledAt).toISOString());
@@ -483,9 +513,16 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
                         />
                         {myLocTemplates.length > 0 && (
                             <div className="absolute right-1 top-1 bottom-1">
-                                <Select onValueChange={(id) => { 
-                                    const loc = myLocTemplates.find(l => l.id === id); 
-                                    if (loc) setFormData(prev => ({ ...prev, location: loc.name, locationUrl: loc.url || "" })); 
+                                <Select onValueChange={(id) => {
+                                    const loc = myLocTemplates.find(l => l.id === id);
+                                    if (loc) setFormData(prev => ({
+                                        ...prev,
+                                        location: loc.name,
+                                        locationUrl: loc.url || "",
+                                        locationAddress: loc.address ?? "",
+                                        locationLatitude: loc.latitude ?? null,
+                                        locationLongitude: loc.longitude ?? null,
+                                    }));
                                 }}>
                                     <SelectTrigger className="h-full border-0 bg-slate-100 hover:bg-slate-200 rounded-lg text-xs w-[110px] px-2">
                                         <SelectValue placeholder="履歴から" />
@@ -497,10 +534,24 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
                             </div>
                         )}
                     </div>
+                    <div className="flex items-center gap-2">
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setMapOpen(true)}
+                            className="h-8 gap-1.5 rounded-lg text-xs border-dashed text-slate-600"
+                        >
+                            <MapPin className="h-3.5 w-3.5" /> 地図で選択
+                        </Button>
+                        {formData.locationLatitude !== null && formData.locationLongitude !== null && (
+                            <span className="text-[11px] text-emerald-600">座標設定済み</span>
+                        )}
+                    </div>
                     <div className="relative">
-                        <Input 
-                            placeholder="Google Maps URL (任意)" 
-                            name="locationUrl" 
+                        <Input
+                            placeholder="Google Maps URL (任意)"
+                            name="locationUrl"
                             value={formData.locationUrl} 
                             onChange={(e) => setFormData({ ...formData, locationUrl: e.target.value })} 
                             className="rounded-lg h-9 text-xs pl-8 border-slate-200 text-slate-600 placeholder:text-slate-300" 
@@ -508,6 +559,12 @@ export function CreateEventForm({ teams, groups, eventTemplates = [], locationTe
                         <MapPin className="absolute left-2.5 top-2.5 h-4 w-4 text-slate-300" />
                     </div>
                 </div>
+                <LocationPickerDialog
+                    value={locationValue}
+                    onChange={applyLocationValue}
+                    open={mapOpen}
+                    onOpenChange={setMapOpen}
+                />
             </div>
 
             {/* 詳細・添付 */}

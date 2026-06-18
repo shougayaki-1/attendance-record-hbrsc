@@ -9,11 +9,31 @@ final class EventDetailViewModel: ObservableObject {
     @Published var attendances: [UUID: Attendance] = [:] // member_id -> Attendance
     @Published var notes: [UUID: String] = [:]            // member_id -> 編集中メモ
     @Published var manageTeam: ManageableTeam?            // 管理可能なら対象組織が入る
+    @Published var canVerify = false                       // coach以上は出欠確認が可能
+    @Published var responseMembers: [LinkedFamilyMember] = []
     @Published var readStats: ReadStats = .empty
     @Published var isSendingReminder = false
+    @Published var savingMemberIds: Set<UUID> = []
     @Published var reminderResult: String?
+    @Published var toast: String?
     @Published var isLoading = false
     @Published var errorMessage: String?
+
+    func exportCSV() async -> URL? {
+        func csv(_ value: String) -> String { "\"\(value.replacingOccurrences(of: "\"", with: "\"\""))\"" }
+        var lines = ["name,status,note,verified"]
+        for member in filteredMembers {
+            let attendance = attendances[member.id]
+            lines.append([member.name, status(for: member.id).rawValue, attendance?.note ?? "", isVerified(member.id) ? "true" : "false"]
+                .map(csv).joined(separator: ","))
+        }
+        let safeTitle = event.title.replacingOccurrences(of: "/", with: "-")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(safeTitle)-attendance.csv")
+        do {
+            try ("\u{feff}" + lines.joined(separator: "\r\n")).data(using: .utf8)?.write(to: url, options: .atomic)
+            return url
+        } catch { errorMessage = error.localizedDescription; return nil }
+    }
 
     let event: Event
     init(event: Event) { self.event = event }
@@ -21,13 +41,23 @@ final class EventDetailViewModel: ObservableObject {
     func loadPermission() async {
         let teams = (try? await AdminAccess.loadManageableTeams()) ?? []
         manageTeam = teams.first { $0.id == event.teamId }
-        // 管理者向けに既読統計を取得
-        if manageTeam != nil {
+        let role: String? = try? await supabase
+            .rpc("get_user_role_in_team", params: ["_team_id": event.teamId])
+            .execute().value
+        canVerify = ["owner", "admin", "manager", "coach"].contains(role ?? "")
+        // コーチ以上向けに既読統計を取得
+        if canVerify {
             if let stats: [ReadStats] = try? await supabase
                 .rpc("get_event_read_stats", params: ["p_event_id": event.id])
                 .execute().value {
                 readStats = stats.first ?? .empty
             }
+        }
+    }
+
+    func loadFamilyContext() async {
+        responseMembers = ((try? await FamilyAttendanceLoader.members()) ?? []).filter {
+            $0.teamId == event.teamId && FamilyAttendanceLoader.isTarget($0, for: event)
         }
     }
 
@@ -122,33 +152,34 @@ final class EventDetailViewModel: ObservableObject {
         attendances[memberId]?.isVerified ?? false
     }
 
-    /// 出欠・メモ・検証フラグを upsert（unique 制約 event_id,member_id を利用）。
+    /// Web と共通の期限・対象・権限検証を通して出欠を更新する。
     /// status を省略すると現在の回答を維持する。verified を省略すると現状維持。
     func save(memberId: UUID, status: AttendanceStatus? = nil, verified: Bool? = nil) async {
+        guard !savingMemberIds.contains(memberId) else { return }
+        savingMemberIds.insert(memberId)
+        defer { savingMemberIds.remove(memberId) }
         let newStatus = status ?? self.status(for: memberId)
         let note = notes[memberId]?.trimmingCharacters(in: .whitespacesAndNewlines)
         struct Payload: Encodable {
-            let event_id: UUID
-            let member_id: UUID
+            let memberId: UUID
             let status: String
             let note: String?
-            let is_verified: Bool
-            let updated_at: String
+            let isVerified: Bool?
         }
         let payload = Payload(
-            event_id: event.id,
-            member_id: memberId,
+            memberId: memberId,
             status: newStatus.rawValue,
             note: (note?.isEmpty == true) ? nil : note,
-            is_verified: verified ?? isVerified(memberId),
-            updated_at: ISO8601DateFormatter().string(from: .now)
+            isVerified: canVerify ? (verified ?? isVerified(memberId)) : nil
         )
         do {
-            try await supabase
-                .from("attendances")
-                .upsert(payload, onConflict: "event_id,member_id")
-                .execute()
+            struct Response: Decodable { let success: Bool }
+            let _: Response = try await APIClient.send(
+                "/api/events/\(event.id.uuidString.lowercased())/attendance",
+                method: "PUT", body: payload
+            )
             await load() // 集計を引き直す
+            if verified != nil { toast = "出席確認を更新しました" }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -162,6 +193,10 @@ struct EventDetailView: View {
     @State private var calendarMessage: String?
     @State private var editing = false
     @State private var confirmingDelete = false
+    @State private var exportedCSV: EventCSVFile?
+    @State private var answering = false
+    @State private var noteMember: Member?
+    @State private var showingReadStatus = false
 
     init(event: Event) {
         self.event = event
@@ -173,6 +208,15 @@ struct EventDetailView: View {
             Section {
                 if let loc = event.location {
                     Label(loc, systemImage: "mappin.and.ellipse")
+                }
+                if event.locationLatitude != nil {
+                    LocationPreview(value: LocationValue(
+                        name: event.location ?? "会場", address: event.locationAddress ?? "",
+                        latitude: event.locationLatitude, longitude: event.locationLongitude,
+                        externalURL: event.locationUrl ?? ""
+                    ))
+                } else if let rawURL = event.locationUrl, let url = URL(string: rawURL) {
+                    Link("地図を開く", destination: url)
                 }
                 Label(event.startAt.formatted(.dateTime.month().day().weekday().hour().minute()),
                       systemImage: "clock")
@@ -208,29 +252,32 @@ struct EventDetailView: View {
                 }
             }
 
-            Section("出席状況") {
-                VStack(alignment: .leading, spacing: 6) {
-                    ProgressView(value: vm.summary.attendanceRate) {
-                        HStack {
-                            Text("出席 \(vm.summary.present)名")
-                            Spacer()
-                            Text("回答 \(vm.summary.responded)/\(vm.summary.total)")
-                                .foregroundStyle(.secondary)
-                        }
-                        .font(.subheadline.monospacedDigit())
+            if !vm.responseMembers.isEmpty {
+                Section("あなたの出欠回答") {
+                    ForEach(vm.responseMembers) { member in
+                        LabeledContent(member.name, value: vm.status(for: member.id).label)
                     }
-                    .tint(.green)
+                    Button { answering = true } label: {
+                        Label("出欠を回答・変更", systemImage: "checklist")
+                    }
+                    .buttonStyle(.borderedProminent)
                 }
-                .padding()
-                .glassEffect(in: .rect(cornerRadius: 16))
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+            }
+
+            if vm.canVerify || vm.manageTeam != nil {
+                Section("出欠状況") {
+                    AttendanceSummaryGrid(summary: vm.summary, selection: $vm.statusFilter)
+                }
+                .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
             }
 
             // 管理者向け: 既読統計 + リマインダー送信
-            if vm.manageTeam != nil {
+            if vm.canVerify {
                 Section("既読状況") {
                     LabeledContent("既読", value: "\(vm.readStats.read) / \(vm.readStats.total)")
+                    Button { showingReadStatus = true } label: {
+                        Label("既読・未読のメンバーを見る", systemImage: "person.2")
+                    }
                     Button {
                         Task { await vm.sendReminder() }
                     } label: {
@@ -244,6 +291,7 @@ struct EventDetailView: View {
                 }
             }
 
+            if vm.canVerify || vm.manageTeam != nil {
             Section {
                 HStack {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -262,52 +310,63 @@ struct EventDetailView: View {
 
             Section("回答（\(vm.filteredMembers.count)名）") {
                 ForEach(vm.filteredMembers) { member in
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 10) {
                         HStack {
                             Text(member.name).font(.subheadline.bold())
                             if vm.isVerified(member.id) {
                                 Image(systemName: "checkmark.seal.fill").foregroundStyle(.green).font(.caption)
                             }
                         }
-                        Picker("", selection: Binding(
-                            get: { vm.status(for: member.id) },
-                            set: { newValue in Task { await vm.save(memberId: member.id, status: newValue) } }
-                        )) {
+                        Menu {
                             ForEach(AttendanceStatus.allCases) { status in
-                                Text(status.label).tag(status)
+                                Button(status.label) { Task { await vm.save(memberId: member.id, status: status) } }
                             }
+                        } label: {
+                            LabeledContent("回答", value: vm.status(for: member.id).label)
                         }
-                        .pickerStyle(.segmented)
+                        .disabled(vm.savingMemberIds.contains(member.id))
 
-                        TextField("メモ（任意）", text: Binding(
-                            get: { vm.notes[member.id] ?? "" },
-                            set: { vm.notes[member.id] = $0 }
-                        ))
-                        .textFieldStyle(.roundedBorder)
-                        .font(.caption)
-                        .submitLabel(.done)
-                        .onSubmit { Task { await vm.save(memberId: member.id) } }
+                        if let note = vm.notes[member.id], !note.isEmpty {
+                            Label(note, systemImage: "note.text")
+                                .font(.caption).foregroundStyle(.secondary)
+                                .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                                .background(.yellow.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                        }
+                        Button("備考を編集") { noteMember = member }.font(.caption)
 
                         // 管理者のみ：出席の検証フラグ
-                        if vm.manageTeam != nil {
-                            Toggle("検証済み", isOn: Binding(
-                                get: { vm.isVerified(member.id) },
-                                set: { on in Task { await vm.save(memberId: member.id, verified: on) } }
-                            ))
+                        if vm.canVerify {
+                            HStack {
+                                Toggle("出席を確認済み", isOn: Binding(
+                                    get: { vm.isVerified(member.id) },
+                                    set: { on in Task { await vm.save(memberId: member.id, verified: on) } }
+                                ))
+                                .disabled(vm.savingMemberIds.contains(member.id))
+                                if vm.savingMemberIds.contains(member.id) {
+                                    ProgressView().controlSize(.small)
+                                }
+                            }
                             .font(.caption)
                         }
                     }
                     .padding(.vertical, 2)
                 }
             }
+            }
         }
         .navigationTitle(event.title)
+        .overlay(alignment: .bottom) { ToastView(message: $vm.toast) }
         .navigationBarTitleDisplayMode(.inline)
+        .onReceive(NotificationCenter.default.publisher(for: .attendancesDidChange)) { _ in Task { await vm.load() } }
+        .onReceive(NotificationCenter.default.publisher(for: .appDataShouldRefresh)) { _ in Task { await vm.load() } }
         .toolbar {
             if let team = vm.manageTeam {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button { editing = true } label: { Label("編集", systemImage: "pencil") }
+                        Button { Task { exportedCSV = await vm.exportCSV().map(EventCSVFile.init) } } label: {
+                            Label("出欠CSVを共有", systemImage: "square.and.arrow.up")
+                        }
                         Button(role: .destructive) { confirmingDelete = true } label: {
                             Label("削除", systemImage: "trash")
                         }
@@ -325,6 +384,14 @@ struct EventDetailView: View {
                 }
             }
         }
+        .sheet(item: $exportedCSV) { ActivityShareSheet(items: [$0.url]) }
+        .sheet(isPresented: $answering) {
+            AttendanceResponseSheet(event: event) { Task { await vm.load(); await vm.loadFamilyContext() } }
+        }
+        .sheet(item: $noteMember) { member in
+            MemberNoteEditor(member: member, vm: vm)
+        }
+        .sheet(isPresented: $showingReadStatus) { ReadStatusSheet(eventId: event.id) }
         .confirmationDialog(
             "「\(vm.manageTeam?.name ?? "")」のこのイベントを削除しますか？",
             isPresented: $confirmingDelete, titleVisibility: .visible
@@ -335,7 +402,7 @@ struct EventDetailView: View {
             Button("キャンセル", role: .cancel) {}
         }
         .overlay { if vm.isLoading && vm.members.isEmpty { ProgressView() } }
-        .task { await vm.load(); await vm.loadPermission() }
+        .task { await vm.load(); async let permission: Void = vm.loadPermission(); async let family: Void = vm.loadFamilyContext(); _ = await (permission, family) }
         .alert("エラー", isPresented: .constant(vm.errorMessage != nil)) {
             Button("OK") { vm.errorMessage = nil }
         } message: { Text(vm.errorMessage ?? "") }
@@ -346,4 +413,64 @@ struct EventDetailView: View {
             Button("OK") { vm.reminderResult = nil }
         } message: { Text(vm.reminderResult ?? "") }
     }
+}
+
+private struct AttendanceSummaryGrid: View {
+    let summary: AttendanceSummary
+    @Binding var selection: AttendanceStatus?
+
+    private var values: [(AttendanceStatus, Int, Color)] {
+        [(.present, summary.present, .blue), (.late, summary.late, .orange),
+         (.earlyLeave, summary.earlyLeave, .yellow), (.absent, summary.absent, .red),
+         (.undecided, summary.undecided, .gray)]
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            LazyVGrid(columns: [.init(.flexible()), .init(.flexible())], spacing: 10) {
+                ForEach(values, id: \.0) { status, count, color in
+                    Button { selection = selection == status ? nil : status } label: {
+                        VStack(spacing: 4) {
+                            Text("\(count)").font(.title2.bold()).monospacedDigit()
+                            Text(status.label).font(.caption)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 64)
+                        .background(color.opacity(selection == status ? 0.28 : 0.12), in: RoundedRectangle(cornerRadius: 12))
+                        .foregroundStyle(color)
+                    }.buttonStyle(.plain)
+                }
+            }
+            Text("回答 \(summary.responded) / \(summary.total)").font(.subheadline.bold()).monospacedDigit()
+        }
+    }
+}
+
+private struct MemberNoteEditor: View {
+    let member: Member
+    @ObservedObject var vm: EventDetailViewModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("備考") {
+                    TextEditor(text: Binding(get: { vm.notes[member.id] ?? "" }, set: { vm.notes[member.id] = $0 }))
+                        .frame(minHeight: 140)
+                }
+            }
+            .navigationTitle(member.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("キャンセル") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") { Task { await vm.save(memberId: member.id); dismiss() } }
+                }
+            }
+        }
+    }
+}
+
+private struct EventCSVFile: Identifiable {
+    let id = UUID()
+    let url: URL
 }

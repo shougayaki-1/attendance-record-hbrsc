@@ -78,7 +78,7 @@ struct SettingsView: View {
 
             Section("組織") {
                 Button { showingCreateTeam = true } label: {
-                    Label("新しい組織を作成", systemImage: "building.2.crop.circle.badge.plus")
+                    Label("新しい組織を作成", systemImage: "building.2")
                 }
             }
 
@@ -107,6 +107,15 @@ struct SettingsView: View {
             }
 
             Section("その他") {
+                Link(destination: URL(string: "\(SupabaseConfig.baseURL)/help")!) {
+                    Label("ヘルプ", systemImage: "questionmark.circle")
+                }
+                Link(destination: URL(string: "\(SupabaseConfig.baseURL)/terms")!) {
+                    Label("利用規約", systemImage: "doc.text")
+                }
+                Link(destination: URL(string: "\(SupabaseConfig.baseURL)/privacy")!) {
+                    Label("プライバシーポリシー", systemImage: "hand.raised")
+                }
                 LabeledContent("バージョン", value: vm.appVersion)
             }
 

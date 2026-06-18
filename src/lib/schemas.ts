@@ -14,6 +14,9 @@ export const eventSchema = z.object({
     eventType: z.string().max(20, "属性は20文字以内で入力してください"),
     location: z.string().max(100, "場所は100文字以内で入力してください").optional().nullable(),
     locationUrl: z.string().url("正しいURL形式で入力してください").optional().nullable().or(z.literal("")),
+    locationAddress: z.string().max(200).optional().nullable(),
+    locationLatitude: z.number().min(-90).max(90).optional().nullable(),
+    locationLongitude: z.number().min(-180).max(180).optional().nullable(),
     description: z.string().max(2000, "詳細は2000文字以内で入力してください").optional().nullable(),
     
     // ★修正: datetimeの検証でオフセット(タイムゾーン)を許容するように変更
@@ -97,6 +100,16 @@ export const templateSchema = z.object({
     endTime: z.string().nullable().optional(),
     location: z.string().max(100, "100文字以内で入力してください").nullable().optional(),
     targetWeekday: z.string().nullable().optional(),
+    // 共通位置情報 (FormData から来るため文字列を数値へ coerce)。
+    address: z.string().max(200).nullable().optional(),
+    latitude: z.preprocess(
+        (v) => (v === "" || v === null || v === undefined ? null : Number(v)),
+        z.number().min(-90).max(90).nullable().optional()
+    ),
+    longitude: z.preprocess(
+        (v) => (v === "" || v === null || v === undefined ? null : Number(v)),
+        z.number().min(-180).max(180).nullable().optional()
+    ),
 });
 
 // --- チーム作成用 ---

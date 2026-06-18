@@ -1,0 +1,13 @@
+import SwiftUI
+import SafariServices
+
+struct WebDestination: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
+struct WebHandoffView: UIViewControllerRepresentable {
+    let url: URL
+    func makeUIViewController(context: Context) -> SFSafariViewController { SFSafariViewController(url: url) }
+    func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
+}

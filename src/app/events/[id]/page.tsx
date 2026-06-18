@@ -15,6 +15,7 @@ import { Role } from "@/lib/permissions";
 import { safeParseGradeConfig } from "@/lib/type-guards";
 import { MarkEventRead } from "@/components/mark-event-read";
 import { AttachmentList } from "@/components/attachment-list";
+import { LocationMapPreview } from "@/components/location-picker";
 import { Team } from "@/types/app";
 import { cn } from "@/lib/utils";
 import { formatJst, shouldHideTime } from "@/lib/date-utils";
@@ -215,11 +216,21 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
                         </div>
 
                         {eventRaw.location && (
-                            <div className="flex items-center gap-4">
+                            <div className="flex items-start gap-4">
                                 <div className="w-10 h-10 rounded-xl bg-orange-50 flex items-center justify-center text-orange-600 shrink-0"><MapPin className="w-5 h-5" /></div>
-                                <div className="flex-1">
+                                <div className="flex-1 min-w-0">
                                     <p className="font-bold text-slate-800">{eventRaw.location}</p>
-                                    {eventRaw.location_url && <a href={eventRaw.location_url} target="_blank" className="text-xs text-primary font-bold hover:underline">地図を見る</a>}
+                                    {eventRaw.location_address && <p className="text-xs text-slate-500">{eventRaw.location_address}</p>}
+                                    {eventRaw.location_url && !eventRaw.location_latitude && <a href={eventRaw.location_url} target="_blank" className="text-xs text-primary font-bold hover:underline">地図を見る</a>}
+                                    <LocationMapPreview
+                                        value={{
+                                            name: eventRaw.location ?? "",
+                                            latitude: eventRaw.location_latitude ?? null,
+                                            longitude: eventRaw.location_longitude ?? null,
+                                            url: eventRaw.location_url ?? "",
+                                        }}
+                                        className="mt-3"
+                                    />
                                 </div>
                             </div>
                         )}

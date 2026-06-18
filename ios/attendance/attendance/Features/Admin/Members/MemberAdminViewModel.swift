@@ -144,12 +144,12 @@ final class MemberAdminViewModel: ObservableObject {
             func escaped(_ value: String) -> String {
                 "\"\(value.replacingOccurrences(of: "\"", with: "\"\""))\""
             }
-            var lines = ["name,email,role,graduation_year,status,groups,claim_code"]
+            var lines = ["command,id,name,email,role,graduation_year,status,groups,claim_code"]
             for member in allMembers {
                 let names = (membershipByMember[member.id] ?? [])
                     .compactMap { groupNames[$0.group_id] }.sorted().joined(separator: " / ")
                 lines.append([
-                    member.name, member.email ?? "", member.role ?? "general",
+                    "update", member.id.uuidString.lowercased(), member.name, member.email ?? "", member.role ?? "general",
                     member.graduationYear.map(String.init) ?? "", member.status,
                     names, member.claimCode ?? ""
                 ].map(escaped).joined(separator: ","))

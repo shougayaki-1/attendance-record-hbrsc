@@ -7,6 +7,7 @@ final class AnnouncementListViewModel: ObservableObject {
     @Published var announcements: [Announcement] = []
     @Published var readIds: Set<UUID> = []
     @Published var teamsById: [UUID: String] = [:]
+    @Published var manageableTeams: [ManageableTeam] = []
     @Published var isLoading = false
     @Published var errorMessage: String?
 
@@ -37,6 +38,7 @@ final class AnnouncementListViewModel: ObservableObject {
             self.announcements = list
             self.readIds = Set(reads.map(\.announcement_id))
             self.teamsById = Dictionary(uniqueKeysWithValues: teams.map { ($0.id, $0.name) })
+            self.manageableTeams = (try? await AdminAccess.loadManageableTeams()) ?? []
             await PushManager.shared.setBadgeCount(unreadCount)
         } catch {
             errorMessage = error.localizedDescription
@@ -45,15 +47,13 @@ final class AnnouncementListViewModel: ObservableObject {
 
     /// 既読化（Web の markAnnouncementAsRead 相当）。
     func markRead(_ announcement: Announcement) async {
-        guard let userId = try? await supabase.auth.session.user.id else { return }
         guard !readIds.contains(announcement.id) else { return }
-        struct Payload: Encodable { let announcement_id: UUID; let user_id: UUID }
         do {
-            try await supabase
-                .from("announcement_reads")
-                .upsert(Payload(announcement_id: announcement.id, user_id: userId),
-                        onConflict: "announcement_id,user_id")
-                .execute()
+            struct Response: Decodable { let success: Bool }
+            let _: Response = try await APIClient.send(
+                "/api/announcements/\(announcement.id.uuidString.lowercased())/read",
+                method: "POST", body: Optional<EmptyAPIRequest>.none
+            )
             readIds.insert(announcement.id)
             await PushManager.shared.setBadgeCount(unreadCount)
         } catch {
@@ -64,6 +64,7 @@ final class AnnouncementListViewModel: ObservableObject {
 
 struct AnnouncementListView: View {
     @StateObject private var vm = AnnouncementListViewModel()
+    @State private var createTeam: ManageableTeam?
 
     var body: some View {
         List(vm.announcements) { item in
@@ -92,8 +93,26 @@ struct AnnouncementListView: View {
             }
         }
         .navigationTitle("お知らせ")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                if vm.manageableTeams.count == 1, let team = vm.manageableTeams.first {
+                    Button { createTeam = team } label: { Label("お知らせを作成", systemImage: "plus") }
+                } else if vm.manageableTeams.count > 1 {
+                    Menu {
+                        ForEach(vm.manageableTeams) { team in
+                            Button(team.name) { createTeam = team }
+                        }
+                    } label: { Label("お知らせを作成", systemImage: "plus") }
+                }
+            }
+        }
+        .sheet(item: $createTeam) { team in
+            AnnouncementFormView(team: team) { Task { await vm.load() } }
+        }
         .overlay { if vm.isLoading { ProgressView() } }
         .refreshable { await vm.load() }
+        .onReceive(NotificationCenter.default.publisher(for: .announcementsDidChange)) { _ in Task { await vm.load() } }
+        .onReceive(NotificationCenter.default.publisher(for: .appDataShouldRefresh)) { _ in Task { await vm.load() } }
         .task { await vm.load() }
     }
 }
@@ -139,6 +158,7 @@ struct AnnouncementDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var editing = false
     @State private var confirmingDelete = false
+    @State private var showingReadStatus = false
     var onChanged: () -> Void
 
     init(announcement: Announcement, onChanged: @escaping () -> Void) {
@@ -160,6 +180,7 @@ struct AnnouncementDetailView: View {
                     Divider()
                     Label("既読 \(vm.readStats.read) / \(vm.readStats.total)", systemImage: "eye")
                         .font(.caption).foregroundStyle(.secondary)
+                    Button("既読・未読の利用者を見る") { showingReadStatus = true }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -189,6 +210,7 @@ struct AnnouncementDetailView: View {
                 }
             }
         }
+        .sheet(isPresented: $showingReadStatus) { ReadStatusSheet(announcementId: vm.announcement.id) }
         .confirmationDialog(
             "「\(vm.manageTeam?.name ?? "")」のこのお知らせを削除しますか？",
             isPresented: $confirmingDelete, titleVisibility: .visible

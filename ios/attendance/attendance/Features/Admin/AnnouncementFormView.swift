@@ -138,18 +138,23 @@ struct AnnouncementFormView: View {
                     TextField("本文", text: $vm.content, axis: .vertical).lineLimit(4...10)
                     Toggle("重要", isOn: $vm.isImportant)
                 }
-                Section("対象（未選択なら全員）") {
-                    ForEach(vm.gradYears, id: \.self) { year in
-                        Toggle("卒業 \(year) 年", isOn: Binding(
-                            get: { vm.selectedGradYears.contains(year) },
-                            set: { on in if on { vm.selectedGradYears.insert(year) } else { vm.selectedGradYears.remove(year) } }
-                        ))
+                Section("対象") {
+                    if !vm.gradYears.isEmpty {
+                        MultiSelectField(
+                            title: "学年",
+                            items: vm.gradYears.map { MultiSelectOption(id: $0, title: "卒業 \($0) 年") },
+                            label: \.title,
+                            selection: $vm.selectedGradYears,
+                            emptyMeansAll: true,
+                            countLabel: { "\($0)学年" }
+                        )
                     }
-                    ForEach(vm.groups) { group in
-                        Toggle(group.name, isOn: Binding(
-                            get: { vm.selectedGroupIds.contains(group.id) },
-                            set: { on in if on { vm.selectedGroupIds.insert(group.id) } else { vm.selectedGroupIds.remove(group.id) } }
-                        ))
+                    if !vm.groups.isEmpty {
+                        MultiSelectField(
+                            title: "グループ", items: vm.groups, label: \.name,
+                            selection: $vm.selectedGroupIds, emptyMeansAll: true,
+                            countLabel: { "\($0)グループ" }
+                        )
                     }
                 }
                 Section("公開") {
