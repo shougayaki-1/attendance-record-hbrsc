@@ -16,7 +16,7 @@ final class SettingsViewModel: ObservableObject {
             guard let userId = try? await supabase.auth.session.user.id else { return }
             profile = try await supabase
                 .from("profiles")
-                .select("id,name,email,calendar_token")
+                .select("id,name,email,avatar_url,calendar_token")
                 .eq("id", value: userId)
                 .single()
                 .execute()
@@ -53,6 +53,18 @@ struct SettingsView: View {
             Section("アカウント") {
                 LabeledContent("名前", value: vm.profile?.name ?? "—")
                 LabeledContent("メール", value: vm.profile?.email ?? "—")
+                if let profile = vm.profile {
+                    NavigationLink {
+                        ProfileEditView(profile: profile, onSaved: { Task { await vm.load() } })
+                    } label: {
+                        Label("プロフィールを編集", systemImage: "person.text.rectangle")
+                    }
+                }
+                NavigationLink {
+                    AccountView()
+                } label: {
+                    Label("アカウント設定", systemImage: "key")
+                }
             }
 
             Section("家族・連携") {

@@ -8,6 +8,7 @@ import Supabase
 @MainActor
 final class PushManager {
     static let shared = PushManager()
+    private let deviceTokenKey = "apns_device_token"
     private init() {}
 
     /// 通知許可を求め、許可されたら remote 登録を開始。
@@ -47,9 +48,18 @@ final class PushManager {
                 .from("apns_tokens")
                 .upsert(payload, onConflict: "device_token")
                 .execute()
+            UserDefaults.standard.set(token, forKey: deviceTokenKey)
         } catch {
             print("Failed to save APNs token: \(error)")
         }
+    }
+
+    /// この端末の通知登録を解除し、保存済み APNs token も削除する。
+    func unregisterCurrentDevice() async {
+        UIApplication.shared.unregisterForRemoteNotifications()
+        guard let token = UserDefaults.standard.string(forKey: deviceTokenKey) else { return }
+        try? await supabase.from("apns_tokens").delete().eq("device_token", value: token).execute()
+        UserDefaults.standard.removeObject(forKey: deviceTokenKey)
     }
 
     /// アプリアイコンの未読バッジを設定。

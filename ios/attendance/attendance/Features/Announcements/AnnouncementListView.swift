@@ -101,6 +101,7 @@ struct AnnouncementListView: View {
 @MainActor
 final class AnnouncementDetailViewModel: ObservableObject {
     @Published var manageTeam: ManageableTeam?   // 管理可能なら対象組織が入る
+    @Published var readStats: ReadStats = .empty
     @Published var errorMessage: String?
     let announcement: Announcement
 
@@ -109,6 +110,13 @@ final class AnnouncementDetailViewModel: ObservableObject {
     func loadPermission() async {
         let teams = (try? await AdminAccess.loadManageableTeams()) ?? []
         manageTeam = teams.first { $0.id == announcement.teamId }
+        if manageTeam != nil {
+            if let stats: [ReadStats] = try? await supabase
+                .rpc("get_announcement_read_stats", params: ["p_announcement_id": announcement.id])
+                .execute().value {
+                readStats = stats.first ?? .empty
+            }
+        }
     }
 
     func delete() async -> Bool {
@@ -143,6 +151,12 @@ struct AnnouncementDetailView: View {
                 }
                 Text(vm.announcement.title).font(.title2.bold())
                 Text(vm.announcement.content).font(.body)
+
+                if vm.manageTeam != nil {
+                    Divider()
+                    Label("既読 \(vm.readStats.read) / \(vm.readStats.total)", systemImage: "eye")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding()

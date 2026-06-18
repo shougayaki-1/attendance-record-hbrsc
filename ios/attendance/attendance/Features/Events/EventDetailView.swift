@@ -9,6 +9,9 @@ final class EventDetailViewModel: ObservableObject {
     @Published var attendances: [UUID: Attendance] = [:] // member_id -> Attendance
     @Published var notes: [UUID: String] = [:]            // member_id -> 編集中メモ
     @Published var manageTeam: ManageableTeam?            // 管理可能なら対象組織が入る
+    @Published var readStats: ReadStats = .empty
+    @Published var isSendingReminder = false
+    @Published var reminderResult: String?
     @Published var isLoading = false
     @Published var errorMessage: String?
 
@@ -18,6 +21,40 @@ final class EventDetailViewModel: ObservableObject {
     func loadPermission() async {
         let teams = (try? await AdminAccess.loadManageableTeams()) ?? []
         manageTeam = teams.first { $0.id == event.teamId }
+        // 管理者向けに既読統計を取得
+        if manageTeam != nil {
+            if let stats: [ReadStats] = try? await supabase
+                .rpc("get_event_read_stats", params: ["p_event_id": event.id])
+                .execute().value {
+                readStats = stats.first ?? .empty
+            }
+        }
+    }
+
+    /// 未回答メンバーへ出欠リマインダーを送信（REST 経由で既存 push 基盤を再利用）。
+    func sendReminder() async {
+        isSendingReminder = true
+        defer { isSendingReminder = false }
+        do {
+            guard let token = try? await supabase.auth.session.accessToken else {
+                reminderResult = "認証エラー"; return
+            }
+            guard let url = URL(string: "\(SupabaseConfig.baseURL)/api/events/\(event.id.uuidString.lowercased())/remind") else { return }
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            let (data, response) = try await URLSession.shared.data(for: req)
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if code == 200 {
+                reminderResult = "リマインダーを送信しました"
+            } else {
+                struct ErrBody: Decodable { let error: String? }
+                let msg = (try? JSONDecoder().decode(ErrBody.self, from: data))?.error
+                reminderResult = msg ?? "送信に失敗しました (\(code))"
+            }
+        } catch {
+            reminderResult = error.localizedDescription
+        }
     }
 
     func deleteEvent() async -> Bool {
@@ -171,6 +208,23 @@ struct EventDetailView: View {
                 .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
             }
 
+            // 管理者向け: 既読統計 + リマインダー送信
+            if vm.manageTeam != nil {
+                Section("既読状況") {
+                    LabeledContent("既読", value: "\(vm.readStats.read) / \(vm.readStats.total)")
+                    Button {
+                        Task { await vm.sendReminder() }
+                    } label: {
+                        if vm.isSendingReminder {
+                            ProgressView()
+                        } else {
+                            Label("未回答者にリマインダーを送信", systemImage: "bell.badge")
+                        }
+                    }
+                    .disabled(vm.isSendingReminder)
+                }
+            }
+
             Section {
                 HStack {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -269,5 +323,8 @@ struct EventDetailView: View {
         .alert("カレンダー", isPresented: .constant(calendarMessage != nil)) {
             Button("OK") { calendarMessage = nil }
         } message: { Text(calendarMessage ?? "") }
+        .alert("リマインダー", isPresented: .constant(vm.reminderResult != nil)) {
+            Button("OK") { vm.reminderResult = nil }
+        } message: { Text(vm.reminderResult ?? "") }
     }
 }

@@ -43,12 +43,18 @@ struct Member: Codable, Identifiable, Hashable {
     let name: String
     let graduationYear: Int?
     let status: String
+    // 管理画面で利用する追加フィールド（既存の限定 SELECT を壊さないよう全て Optional）
+    let role: String?
+    let email: String?
+    let birthday: String?   // "YYYY-MM-DD"（date 型。デコード戦略に依存しないよう String 保持）
+    let claimCode: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, name, status
+        case id, name, status, role, email, birthday
         case teamId = "team_id"
         case familyId = "family_id"
         case graduationYear = "graduation_year"
+        case claimCode = "claim_code"
     }
 }
 
@@ -144,16 +150,80 @@ struct RPCResult: Decodable {
     let count: Int?
 }
 
+/// admin_add_member / admin_update_member など jsonb を返す管理 RPC の共通デコード型。
+struct AdminRPCResult: Decodable {
+    let success: Bool
+    let message: String?
+    let memberId: UUID?
+    let count: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case success, message, count
+        case memberId = "member_id"
+    }
+}
+
+/// グループ管理画面で扱う完全なグループ（親・学年オフセット込み）。
+struct GroupFull: Codable, Identifiable, Hashable {
+    let id: UUID
+    let teamId: UUID
+    let name: String
+    let parentGroupId: UUID?
+    let targetGradOffsets: [Int]?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name
+        case teamId = "team_id"
+        case parentGroupId = "parent_group_id"
+        case targetGradOffsets = "target_grad_offsets"
+    }
+}
+
+/// メンバー招待（コード+PIN）。招待一覧画面で利用。
+struct MemberInvitation: Codable, Identifiable, Hashable {
+    let id: UUID
+    let teamId: UUID
+    let token: String
+    let code: String?
+    let pin: String
+    let role: String?
+    let email: String?
+    let targetMemberIds: [UUID]
+    let expiresAt: Date?
+    let usedAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case id, token, code, pin, role, email
+        case teamId = "team_id"
+        case targetMemberIds = "target_member_ids"
+        case expiresAt = "expires_at"
+        case usedAt = "used_at"
+    }
+}
+
 struct Profile: Codable, Identifiable, Hashable {
     let id: UUID
     let name: String?
     let email: String?
+    let avatarURL: String?
     let calendarToken: UUID?
 
     enum CodingKeys: String, CodingKey {
         case id, name, email
+        case avatarURL = "avatar_url"
         case calendarToken = "calendar_token"
     }
+}
+
+// MARK: - RPC 戻り値（既読統計 get_event_read_stats / get_announcement_read_stats）
+
+struct ReadStats: Codable, Hashable {
+    let read: Int
+    let unread: Int
+    let total: Int
+
+    var readRate: Double { total > 0 ? Double(read) / Double(total) : 0 }
+    static let empty = ReadStats(read: 0, unread: 0, total: 0)
 }
 
 // MARK: - RPC 戻り値（get_attendance_summary）

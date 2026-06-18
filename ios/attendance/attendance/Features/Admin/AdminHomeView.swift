@@ -53,6 +53,22 @@ struct AdminHomeView: View {
                         Label("お知らせを作成", systemImage: "megaphone")
                     }
                 }
+
+                // メンバー/招待の管理は owner/admin のみ（RLS manage_members と一致）。
+                if team.canManageMembers {
+                    Section("管理") {
+                        NavigationLink {
+                            MemberListView(team: team)
+                        } label: {
+                            Label("メンバー管理", systemImage: "person.2.badge.gearshape")
+                        }
+                        NavigationLink {
+                            InvitationListView(team: team)
+                        } label: {
+                            Label("招待コード", systemImage: "qrcode")
+                        }
+                    }
+                }
             } else if !vm.isLoading {
                 ContentUnavailableView("管理権限のある組織がありません", systemImage: "lock")
             }
