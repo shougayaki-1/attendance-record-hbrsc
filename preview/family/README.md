@@ -50,3 +50,23 @@ Playwright が既に用意された隔離環境では `PLAYWRIGHT_MODULE=/path/t
 - 共通型 `src/lib/attendance-web/contracts.ts` の先行契約 a026b17 を同一パッチとして取り込んだ。#8の後続 af60e82 の `createSyntheticAttendanceModel(seed)` が提供する `navigation(accountId)`, `roster(query)`, `schedule(query)`, `responseRoster({teamId, occurrenceId})` は将来の合成一覧・詳細の受入投影に利用できる。同じ `SyntheticAttendanceSeed` の `participants`, `accounts`, `links`, `occurrences`, `occurrenceParticipants`, `responses` を参照する（リアルなアクセス判定の根拠にはしない）。
 - S01は #25 の `makeTenPersonRoster().participants` を上記の `makeSampleLinks` に入力して P1本人・P2共同管理者2人の関連を表せる。合成データを統合する際に別の参加者IDを生成しない。#7/#18/#10担当の `EventRecord.occurrence`, `slots`, `currentAnswers` はこの表示状態の Occurrence、OccurrenceParticipant、Response へ射影可能。回答件数の型は共通 `ResponseCounts` に揃える。実際の予定変更・回答の確定/読み戻しはイベント担当の合成モデル `saveAnswer`, `counts`, `viewForPerspective` に統一する後工程とし、この家族画面固有の fixture による回答を製品の別保存経路にはしない。
 - 共有・通知の UI 状態と予定の公開確定は別。#14の合成リンク、#17の表示用配送記録を別の契約として接続する。将来の正式契約に従う統合は未実施。現在のプレビューには別パッケージへの実行時依存はない。
+
+## 2026-12-30 次工程：共有ワークスペースへの接続
+
+`PersistedFamilyScreen({store, embedded?, panel?, accountId?})` を追加。合同UIから同じ `WorkspaceStore` を明示的に供給する設計。`family` は招待・終了依頼・通知先・模擬配送・選択中の参加者/予定/画面だけを所有し、共有関係の正本は `WorkspaceState.links`、回答はイベント側 `EventRecord.currentAnswers` / `answerHistory`。家族・単発画面とも `EventAnswerRow` と `eventWorkspaceCommand` を利用し、回答を書き写した別の保存先を持たない。ローカル確認と保存した選択の再訪復元は共通ストアのみを使用する。
+
+`PersistedFamilyScreen` は一つの架空S01 roster（成人1名、家族共有例、その他参加者）を表示する。チームの任意承認設定は roster の既定値を読み、S01の共有追加・一括/個別招待・P6合意終了・通知先・架空配送結果が再訪後も保持される。旧の独立 fixture とは異なる。共通 workspace が複数チームを保存する仕様ではないため、異なるチームの一括招待の正式統合受入は残条件。
+
+実在サービスとの照会・認証・認可・DB、秘密リンク生成や通知送信はない。配信管理で「成功例」「失敗例」は明示的な架空の配送結果、「再試行」はその表示状態だけ。単発表示は固定の合成開催回・参加者の例で、実URL/アカウントに関係させない。
+
+### 再現
+
+上記Viteビルド、localhostプレビューを起動し、`/persisted.html` を開く。固定S01試験例を用意するボタンは試験ハーネス専用で、共通合同UIの初期データは空のまま。ローカルキーも合同の操作データとは別の試験用キーを使用する。
+
+既に使えるPlaywrightのある隔離環境では `PLAYWRIGHT_MODULE=/path/to/playwright node preview/family/persisted-browser-smoke.cjs`。外部への要求は中止する。確認後プレビューサーバーを停止する。
+
+### 次工程の結果
+
+- 新規11件＋旧16件＝27件の合成単体合格。TypeScript・追加Lint合格。Vite両エントリビルド成功。
+- Mac上のChromiumで任意承認の待機・承認、P6依頼保留・確認、単発回答と家族回答の一致、配送結果/失敗再試行・選択した予定を複数回のブラウザ再訪で確認。320/390/768/1440px×4画面の横溢れ0、ページエラー0、外部通信0。
+- #14/#9/#17の製品本番接続、正式環境受入、実データ・実配送は今回未実施。合同の初期性能実測とは別の検証。既存の3 Issueを閉じない。
