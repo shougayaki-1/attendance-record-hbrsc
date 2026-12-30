@@ -58,3 +58,49 @@ describe('ordinary product data source contract',()=>{
     expect(s.commitAnswer).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('ordinary answer readback and input checks', () => {
+  it('accepts an equivalent returned timestamp and rejects a different instant', async () => {
+    const s = source(), data = ordinaryDataBoundary(s);
+    const request: AnswerSaveCommand = { ...command, value: { status: 'late', arrivalAt: '2027-01-07T00:10:00.000Z' } };
+    const read: AnswerRead = { ...confirmed, value: { status: 'late', arrivalAt: '2027-01-07T09:10:00+09:00' } };
+    s.readAnswer.mockResolvedValueOnce(read);
+    expect(await data.saveAnswer(request)).toEqual({ state: 'confirmed', value: read });
+    s.readAnswer.mockResolvedValueOnce({ ...read, value: { status: 'late', arrivalAt: '2027-01-07T09:11:00+09:00' } });
+    expect(await data.saveAnswer(request)).toEqual({ state: 'unknown' });
+  });
+
+  it('checks the same answer shape before a write and when accepting a read', async () => {
+    const s = source(), data = ordinaryDataBoundary(s);
+    const invalid: AnswerSaveCommand['value'][] = [
+      { status: 'present', sharedNote: '架'.repeat(501) },
+      { status: 'late' }, { status: 'early-leave', departureAt: '2027-02-30T10:00:00+09:00' },
+      { status: 'present', arrivalAt: '2027-01-07T00:10Z' },
+    ];
+    for (const value of invalid) {
+      expect(await data.saveAnswer({ ...command, value })).toMatchObject({ state: 'rejected' });
+      s.readAnswer.mockResolvedValueOnce({ ...confirmed, value });
+      expect(await data.readAnswer(command)).toMatchObject({ state: 'unconfirmed' });
+    }
+    expect(s.commitAnswer).not.toHaveBeenCalled();
+  });
+
+  it('keeps a known conflict distinct if the new value cannot be read', async () => {
+    const s = source();
+    s.commitAnswer.mockResolvedValueOnce({ state: 'conflict' });
+    s.readAnswer.mockRejectedValueOnce(new Error('fixture unavailable'));
+    expect(await ordinaryDataBoundary(s).saveAnswer(command)).toEqual({ state: 'conflict' });
+    expect(s.commitAnswer).toHaveBeenCalledTimes(1);
+  });
+  it('normalizes date bounds at JST midnight and checks the exclusive end', async () => {
+    const s = source(), data = ordinaryDataBoundary(s);
+    const request = {teamId:roster.teamId, from:'2027-01-01', until:'2027-02-01', cursor:null};
+    const at = (startsAt: string) => ({...schedule, rows:[{...schedule.rows[0]!, startsAt}]});
+    s.readSchedule.mockResolvedValueOnce(at('2026-12-31T15:00:00Z')).mockResolvedValueOnce(at('2027-01-31T15:00:00Z'));
+    expect(await data.readSchedule(request)).toMatchObject({state:'ready'});
+    expect(s.readSchedule).toHaveBeenCalledWith({...request, from:'2027-01-01T00:00:00+09:00', until:'2027-02-01T00:00:00+09:00'});
+    expect(await data.readSchedule(request)).toMatchObject({state:'unconfirmed'});
+    expect(await data.readSchedule({...request, from:'2027-02-30'})).toMatchObject({state:'unconfirmed'});
+    expect(s.readSchedule).toHaveBeenCalledTimes(2);
+  });
+});

@@ -3,6 +3,12 @@
  * An already selected finalized record must not depend on the current roster.
  */
 export type PlannedStatus = 'present' | 'absent' | 'late' | 'early-leave';
+export type ResponsePeriod = 'open' | 'closed' | 'first-until-start';
+export type TargetPlan =
+  | { mode: 'all' }
+  | { mode: 'fixed'; participantIds: readonly string[] }
+  | { mode: 'conditions'; conditions: readonly { grades: readonly number[]; groupIds: readonly string[] }[];
+      explicitParticipantIds: readonly string[] };
 export interface AnswerValue {
   status: PlannedStatus;
   sharedNote?: string;

@@ -4,7 +4,7 @@ import {currentCountsFromRows,finalCountsFromRows} from './event-row-values';
 import {planAnswerCommit,planTargetSet,planFinalAnswerCorrection,finalSnapshot,currentSelection,readPlannedAnswer,type EventBusinessState,type TargetSelection} from './event-persistence-values';
 
 const before='2027-01-01T00:00:00Z',deadline='2027-01-02T00:00:00Z',start='2027-01-07T00:00:00Z';
-function blank():EventBusinessState{return {occurrence:{id:'fixture',revision:1,state:'published',startsAt:start,endsAt:'2027-01-07T02:00:00Z',deadlineAt:deadline,latePolicy:'first-until-start',targetMode:'dynamic'},
+function blank():EventBusinessState{return {occurrence:{teamId:'fixture-team',id:'fixture',title:'架空予定',publishedAt:before,targetPlan:{mode:'all'},revision:1,state:'published',startsAt:start,endsAt:'2027-01-07T02:00:00Z',deadlineAt:deadline,latePolicy:'first-until-start',targetMode:'dynamic'},
  targets:[],targetHistory:[],answers:[],answerHistory:[],reanswers:[]};}
 const people:TargetSelection[]=[{participantId:'P1',participantName:'架空1',grade:4,groupIds:['A']},
  {participantId:'P2',participantName:'架空2',grade:3,groupIds:['B']}];
@@ -70,5 +70,74 @@ describe('ordinary event transaction value plans',()=>{
     expect(corrected.answerHistory.at(-1)).toMatchObject({reason:'correction',correctionReason:'架空訂正',responseRevision:2});
     expect(finalCountsFromRows({state:'provided',value:old})).toEqual({state:'available',value:{target:2,answered:1,unanswered:1,plannedPresent:1}});
     expect(finalCountsFromRows({state:'provided',value:latest})).toEqual({state:'available',value:{target:2,answered:1,unanswered:1,plannedPresent:0}});
+  });
+});
+
+describe('ordinary consistency across reads, changes and snapshots', () => {
+  it.each(['answer', 'reanswer', 'duplicate'] as const)('does not use a stale or repeated %s', (problem) => {
+    const first = next(planAnswerCommit(cmd(), base(), before));
+    const bad = {
+      ...first,
+      answers: problem === 'answer' ? first.answers.map(row => ({ ...row, generation: 2 }))
+        : problem === 'duplicate' ? [...first.answers, ...first.answers] : first.answers,
+      reanswers: problem === 'reanswer' ? [{ participantId: 'P1', generation: 2 }] : [],
+    };
+    expect(readPlannedAnswer(bad, 'P1')).toBeNull();
+    expect(planAnswerCommit(cmd({ expectedRevision: 1 }), bad, before).state).toBe('rejected');
+    expect(planTargetSet(bad, [], before).state).toBe('rejected');
+    expect(finalSnapshot(bad, 1, start).state).toBe('rejected');
+    const done = { ...bad, occurrence: { ...bad.occurrence, state: 'finalized' as const } };
+    expect(planFinalAnswerCorrection(done, 'P1', { status: 'absent' }, '架空変更', start).state).toBe('rejected');
+  });
+
+  it('removes a grade once and snapshots the resulting unknown grade', () => {
+    const first = base();
+    const noGrade = [{ participantId: 'P1', participantName: '架空1', groupIds: ['A'] }, people[1]!];
+    const changed = next(planTargetSet(first, noGrade, before));
+    expect(changed.targets[0]?.grade).toBeUndefined();
+    expect(first.targets[0]?.grade).toBe(4);
+    expect(planTargetSet(changed, noGrade, before)).toEqual({ state: 'unchanged' });
+    expect(planTargetSet(changed, [{ ...noGrade[0]!, grade: null }, people[1]!], before).state).toBe('unchanged');
+    expect(next(finalSnapshot(changed, 1, start)).recordParticipants[0]?.targetHistorySequence).toBe(2);
+  });
+
+  it('does not create an answer revision just because a timestamp is written in JST', () => {
+    const late = cmd({ value: { status: 'late', arrivalAt: '2027-01-07T00:10:00.000Z' } });
+    const first = next(planAnswerCommit(late, base(), before));
+    const repeat = { ...late, expectedRevision: 1, value: { ...late.value, arrivalAt: '2027-01-07T09:10:00+09:00' } };
+    expect(planAnswerCommit(repeat, first, before).state).toBe('unchanged');
+    expect(first.answerHistory).toHaveLength(1);
+  });
+
+  it('does not plan a write with an invalid date, a different team or an invalid event window', () => {
+    const initial = base();
+    expect(planAnswerCommit(cmd({ teamId: 'T2' }), initial, before).state).toBe('rejected');
+    for (const startsAt of ['2027-01-07T00:00:00', '2027-02-30T00:00:00Z', 'invalid']) {
+      const broken = { ...initial, occurrence: { ...initial.occurrence, startsAt } };
+      expect(planAnswerCommit(cmd(), broken, before).state).toBe('rejected');
+      expect(finalSnapshot(broken, 1, start).state).toBe('rejected');
+    }
+  });
+
+  it('does not finalize by falling back to an older matching history row', () => {
+    const saved = next(planAnswerCommit(cmd(), base(), before));
+    const changed = next(planAnswerCommit(cmd({ expectedRevision: 1, value: { status: 'absent' } }), saved, before));
+    expect(finalSnapshot({ ...changed, answers: saved.answers }, 1, start).state).toBe('rejected');
+    expect(finalSnapshot({ ...changed, targetHistory: [...changed.targetHistory, changed.targetHistory[0]!] }, 1, start).state).toBe('rejected');
+  });
+
+  it('plans a one-row change and recounts an awaiting answer only when resubmitted', () => {
+    const first = next(planAnswerCommit(cmd(), base(), before));
+    const waiting = { ...first, reanswers: [{ participantId:'P1', generation:1 }] };
+    const plan = planAnswerCommit(cmd({expectedRevision:1}), waiting, before);
+    if (plan.state !== 'write-required') throw Error(plan.state);
+    expect(plan.change).toMatchObject({
+      occurrenceId:'fixture', expectedRevision:1, clearReanswer:true,
+      current:{participantId:'P1', generation:1, responseRevision:2},
+      history:{participantId:'P1', historySequence:2, reason:'change'},
+      countDelta:{answered:1, unanswered:-1, plannedPresent:1},
+    });
+    expect(plan.next.reanswers).toEqual([]);
+    expect(planAnswerCommit(cmd({expectedRevision:2}), plan.next, before).state).toBe('unchanged');
   });
 });

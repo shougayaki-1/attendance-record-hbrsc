@@ -13,7 +13,8 @@ import { format as fnsFormat, parseISO } from "date-fns";
 import { useListState } from "@/features/attendance-navigation/use-list-state";
 import { mergeDisplayRows,dateKeys,calendarDateKey } from "@/features/attendance-navigation/presentation";
 import { detailHref } from "@/features/attendance-navigation/navigation";
-import type { ReadResult,ScheduleRead } from "@/lib/attendance-next/data-port";
+import type { ReadResult,ScheduleRead,ScheduleReadRequest } from "@/lib/attendance-next/data-port";
+import { useNextPages, type NextPageLoader } from "@/features/attendance-navigation/next-pages";
 import { nextScheduleRows } from "@/features/attendance-navigation/next-schedule-display";
 import type { EventWithMyAttendance } from "@/types/app";
 import { projectScheduleRows, type ProductScheduleRow, type ProductCalendarMarker } from "@/features/attendance-integration/product-schedule-display";
@@ -25,23 +26,26 @@ type Props = {
     isTeamContext?: boolean;
     /** Future source must be selected and supplied by the ordinary server boundary. */
     nextSchedule?:ReadResult<ScheduleRead>;
+    nextSchedulePages?: Pick<ScheduleReadRequest, "from" | "until"> & {loadMore: NextPageLoader<ScheduleRead>};
 };
 
-const EventCard=memo(function EventCard({event,isTeamContext,href}:{event:ProductScheduleRow;isTeamContext:boolean;href:string}) {
+const EventCard=memo(function EventCard({event,isTeamContext,href}:{event:ProductScheduleRow;isTeamContext:boolean;href?:string}) {
         const isOptimistic=event.id.startsWith('temp-');
         const hideTime=shouldHideTime(event.start_at,event.end_at);
         const status=event.myAttendance ? (event.myAttendance.required>0?(event.myAttendance.completed>=event.myAttendance.required?'回答済み':`未回答 ${event.myAttendance.required-event.myAttendance.completed}人`):'回答対象なし') : null;
         const displayStatus=event.responseSummary?`回答 ${event.responseSummary.answered}/${event.responseSummary.target}人`:status;
-        const content=<><div className="min-w-0 space-y-1"><div className="text-sm text-slate-600">{formatJst(event.start_at,'M/d(E)')}{!hideTime && ` ${formatJst(event.start_at,'HH:mm')}`}{!isTeamContext&&event.teams&&` · ${event.teams.name}`}</div><div className="break-words font-medium">{event.title}</div>{event.location&&<div className="break-words text-sm text-slate-600">{event.location}</div>}</div><div className="flex shrink-0 items-center gap-2 text-sm text-slate-700">{isOptimistic?'作成中':displayStatus}<ChevronRight className="size-4" aria-hidden/></div></>;
-        const cls="flex min-h-14 flex-wrap items-center justify-between gap-2 rounded-md px-3 py-3 hover:bg-slate-50 border-b last:border-b-0";
-        return isOptimistic?<div className={cls}>{content}</div>:<Link className={cls} href={href} prefetch={false}>{content}</Link>;
+        const content=<><div className="min-w-0 space-y-1"><div className="text-sm text-slate-600">{formatJst(event.start_at,'M/d(E)')}{!hideTime && ` ${formatJst(event.start_at,'HH:mm')}`}{!isTeamContext&&event.teams&&` · ${event.teams.name}`}</div><div className="break-words font-medium">{event.title}</div>{event.location&&<div className="break-words text-sm text-slate-600">{event.location}</div>}</div><div className="flex shrink-0 items-center gap-2 text-sm text-slate-700">{isOptimistic?'作成中':displayStatus}{href&&<ChevronRight className="size-4" aria-hidden/>}</div></>;
+        const cls="flex min-h-14 flex-wrap items-center justify-between gap-2 rounded-md px-3 py-3 border-b last:border-b-0"+(href?" hover:bg-slate-50":"");
+        return isOptimistic||!href?<div className={cls}>{content}</div>:<Link className={cls} href={href} prefetch={false}>{content}</Link>;
 });
 
-export function EventsClient({ events, calendarEvents = [], teams, isTeamContext = false,nextSchedule }: Props) {
+export function EventsClient({ events, calendarEvents = [], teams, isTeamContext = false,nextSchedule: firstSchedule, nextSchedulePages }: Props) {
     const {pathname,state,query,update}=useListState(teams.map(t=>t.id));
     const filterTeamId = state.team;
     const viewMode = state.view;
     const selectedDate = parseISO(state.date);
+    const pages = useNextPages(firstSchedule, nextSchedulePages?.loadMore, filterTeamId, nextSchedulePages);
+    const nextSchedule = pages.result;
 
     const [optimisticEvents, setOptimisticEvents] = useState<ProductScheduleRow[]>([]);
 
@@ -85,10 +89,13 @@ export function EventsClient({ events, calendarEvents = [], teams, isTeamContext
     const eventDays=useMemo(()=>Array.from(calendarMarkers).map(key=>parseISO(key)),[calendarMarkers]);
     const selectedDayEvents=useMemo(()=>filteredEvents.filter(e=>calendarDateKey(e.start_at)===state.date),[filteredEvents,state.date]);
     const calendarHasUnloaded=calendarMarkers.has(state.date)&&selectedDayEvents.length===0;
-
-
-
     if(nextSchedule&&nextSchedule.state!=='ready')return <p role="status" className="p-4 text-sm">予定の取得を確認できません。</p>;
+    const suppliedTeam = nextSchedule && teams.find(team => team.id === nextSchedule.value.teamId);
+    const otherTeam = nextSchedule && ((teams.length > 0 && !suppliedTeam) ||
+        (filterTeamId !== "all" && nextSchedule.value.teamId !== filterTeamId));
+    const cursor = nextSchedule?.value.nextCursor;
+    const renderEvent = (event: ProductScheduleRow) => <EventCard key={event.id} event={event} isTeamContext={isTeamContext}
+        href={nextSchedule ? undefined : detailHref(event.id,'/events',pathname,query)}/>;
     return (
         <div className="space-y-4">
             <div className="flex flex-wrap justify-between items-center gap-2 py-2">
@@ -105,18 +112,25 @@ export function EventsClient({ events, calendarEvents = [], teams, isTeamContext
                 </Tabs>
             </div>
 
-            {nextSchedule?.state==='ready'&&nextSchedule.value.nextCursor&&<p className="text-sm text-slate-600">次の予定ページがあります。現在の読込み範囲を表示しています。</p>}
-            {viewMode === "list" ? (
-                <div className="overflow-hidden rounded-lg border bg-white">{filteredEvents.length > 0 ? filteredEvents.map(e => <EventCard key={e.id} event={e} isTeamContext={isTeamContext} href={detailHref(e.id,'/events',pathname,query)} />) : <div className="text-center p-4 text-sm text-slate-600">現在の一覧ページに該当する予定はありません</div>}</div>
+            {suppliedTeam && filterTeamId === "all" && teams.length > 1 &&
+                <p className="text-sm text-slate-600">{suppliedTeam.name}の予定のみ表示しています。</p>}
+            {otherTeam ? <p role="status">このチームの予定はまだ取得できていません。</p> : viewMode === "list" ? (
+                <div className="overflow-hidden rounded-lg border bg-white">{filteredEvents.length > 0 ? filteredEvents.map(renderEvent) : <div className="text-center p-4 text-sm text-slate-600">現在の一覧ページに該当する予定はありません</div>}</div>
             ) : (
                 <div className="grid min-w-0 grid-cols-1 lg:grid-cols-2 gap-4">
                     <Calendar mode="single" selected={selectedDate} onSelect={date=>date&&update({date:fnsFormat(date,"yyyy-MM-dd")})} month={selectedDate} onMonthChange={date=>update({date:fnsFormat(date,"yyyy-MM-dd")})} locale={ja} className="bg-white p-2 rounded-lg border w-full min-w-0" modifiers={{ hasEvent: eventDays }} modifiersClassNames={{ hasEvent: "bg-primary-light text-primary font-bold rounded-full" }} />
                     <div className="space-y-4">
                         <h3 className="font-bold text-lg border-b pb-2">{selectedDate ? fnsFormat(selectedDate, "M月d日 (E)", { locale: ja }) : "日付を選択"}</h3>
-                        <div className="overflow-hidden rounded-lg border bg-white">{selectedDayEvents.length?selectedDayEvents.map(e => <EventCard key={e.id} event={e} isTeamContext={isTeamContext} href={detailHref(e.id,'/events',pathname,query)} />):<p className="p-4 text-sm text-slate-600">{calendarHasUnloaded?"この日には予定があります。現在の一覧ページでは詳細を読み込んでいません。前後のページをご確認ください。":"現在の表示範囲に、この日の予定はありません。"}</p>}</div>
+                        <div className="overflow-hidden rounded-lg border bg-white">{selectedDayEvents.length?selectedDayEvents.map(renderEvent):<p className="p-4 text-sm text-slate-600">{cursor?"この日の予定はまだすべて確認できていません。":calendarHasUnloaded?"この日には予定があります。現在の一覧ページでは詳細を読み込んでいません。前後のページをご確認ください。":"現在の表示範囲に、この日の予定はありません。"}</p>}</div>
                     </div>
                 </div>
             )}
+            {!otherTeam && cursor && <div className="flex flex-wrap items-center gap-2 text-sm">
+                {pages.failed ? <p role="alert">予定の続きを確認できませんでした。取得済みの範囲を表示しています。</p> :
+                    <p role="status" className="text-slate-600">続きがあります。取得済みの範囲を表示しています。</p>}
+                {pages.onLoadMore && <button type="button" className="min-h-11 rounded border px-3 py-2" disabled={pages.loading}
+                    onClick={()=>pages.onLoadMore?.(cursor)}>{pages.loading?"読み込み中…":pages.failed?"再試行":"次を表示"}</button>}
+            </div>}
         </div>
     );
 }

@@ -4,15 +4,17 @@ import type { ConfirmedRosterYearProjection, OrdinaryRosterPresentation } from "
 
 /** Present data already projected by an upstream, established product data boundary.
  * Intentionally no data fetching, mutation or navigation into a different service. */
-export function NextRosterPage({ page, onLoadMore }: {
+export function NextRosterPage({ page, onLoadMore, loading, failed }: {
     page: OrdinaryRosterPresentation;
     onLoadMore?: (cursor: string) => void;
+    loading?: boolean;
+    failed?: boolean;
 }) {
     if (page.state==="not-connected") return <p role="status" className="p-4 text-sm text-muted-foreground">新しい名簿データは未接続です。</p>;
     if (page.state==="unconfirmed") return <p role="status" className="p-4 text-sm text-muted-foreground">名簿の取得結果を確認できません。</p>;
     return <section aria-label="名簿" className="space-y-3">
         <p className="text-sm text-muted-foreground" role="status">{page.date}時点・取得済み{page.pageSize}名中{page.rows.length}名を表示</p>
-        {page.rows.length===0 ? <p className="text-sm">この取得ページに表示対象はありません。</p> :
+        {page.rows.length===0 ? <p className="text-sm">取得済みの範囲に表示対象はありません。</p> :
             <ul className="divide-y border-y">
                 {page.rows.map(row=><li key={row.id} className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm">
                     <div className="min-w-0"><p className="font-medium break-words">{row.name}</p>
@@ -23,9 +25,12 @@ export function NextRosterPage({ page, onLoadMore }: {
                     </div>
                 </li>)}
             </ul>}
-        {page.hasMore && <div className="flex items-center gap-2 text-sm">
-            <p className="text-muted-foreground">続きがあります。全件取得済みではありません。</p>
-            {onLoadMore && page.nextCursor!==null && <button type="button" className="rounded border px-3 py-2" onClick={()=>onLoadMore(page.nextCursor!)}>次を表示</button>}
+        {page.hasMore && <div className="flex flex-wrap items-center gap-2 text-sm">
+            {failed ? <p role="alert">名簿の続きを確認できませんでした。取得済みの範囲を表示しています。</p> :
+                <p role="status" className="text-muted-foreground">続きがあります。全件取得済みではありません。</p>}
+            {onLoadMore && page.nextCursor!==null && <button type="button" disabled={loading} className="min-h-11 rounded border px-3 py-2" onClick={()=>onLoadMore(page.nextCursor!)}>
+                {loading ? "読み込み中…" : failed ? "再試行" : "次を表示"}
+            </button>}
         </div>}
     </section>;
 }

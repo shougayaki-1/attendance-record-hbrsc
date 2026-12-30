@@ -47,7 +47,13 @@ type Props = {
 /** The normal route keeps its existing members/actions unless its approved upstream source
  * supplies a separate next-model result. Never combine new row IDs with legacy writes. */
 export function MembersGroupsClient(props:Props) {
-    if (props.nextRoster) return <RosterConnectedView roster={props.nextRoster}/>;
+    if (props.nextRoster) {
+        const {result} = props.nextRoster;
+        if (result.state === "ready" && result.value.teamId !== props.teamId) {
+            return <p role="status">このチームの名簿はまだ取得できていません。</p>;
+        }
+        return <RosterConnectedView roster={props.nextRoster}/>;
+    }
     return <CurrentMembersGroupsClient {...props}/>;
 }
 

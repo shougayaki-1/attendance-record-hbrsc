@@ -56,7 +56,7 @@ function uniqueIndex<T extends {participantId:string}>(rows: readonly T[]) {
   const map=new Map(rows.map(r=>[r.participantId,r]));
   return map.size===rows.length?map:null;
 }
-function historyIndex<T extends {participantId:string;historySequence:number}>(rows:readonly T[]) {
+export function historyIndex<T extends {participantId:string;historySequence:number}>(rows:readonly T[]) {
   const index=new Map<string, Map<number,T>>();
   for(const row of rows) {
     if(!validVersion(row.historySequence))return null;
@@ -96,24 +96,31 @@ export function finalRecordFromRows(input:SuppliedRecord<FinalSelectionData>):Or
   return {state:'available',value:{...record,targets:selectedTargets,answers:selectedAnswers}};
 }
 
-/** Current confirmed counts from the supplied occurrence's target/current-answer rows only.
- * Old answers and excluded targets belong in history. A current result with contradictory
- * relationships remains unconfirmed rather than silently selecting another version.
- */
-export function currentCountsFromRows(input:SuppliedRecord<CurrentSelectionData>):OrdinaryRecordResult<RecordCounts> {
-  if(input.state!=='provided')return unconfirmed(input.state);
-  const {targets,answers,reanswers}=input.value;
+/** Validate the same target generations before displaying, changing or counting current rows. */
+export function indexCurrentSelection<T extends TargetRow, A extends CurrentResponseRow>(
+  { targets, answers, reanswers }: { targets: readonly T[]; answers: readonly A[]; reanswers: readonly AgainRow[] },
+) {
   const targetIndex=uniqueIndex(targets);
   const answerIndex=uniqueIndex(answers);
   const againIndex=uniqueIndex(reanswers);
-  if(!targetIndex||!answerIndex||!againIndex||targets.some(t=>!validVersion(t.generation)))return unconfirmed('inconsistent');
-  const current=targets.filter(row=>row.state==='active');
+  if (!targetIndex || !answerIndex || !againIndex || targets.some(t => !validVersion(t.generation)
+    || (t.state !== 'active' && t.state !== 'excluded'))) return null;
   const matches=(row:{participantId:string;generation:number})=>{
     const target=targetIndex.get(row.participantId);
     return target?.state==='active'&&target.generation===row.generation;
   };
-  if(answers.some(a=>!matches(a)||!validVersion(a.responseRevision))||reanswers.some(a=>!matches(a)))return unconfirmed('inconsistent');
-  const summary=summarizeResponseValues(current.map(target=>{
+  if (answers.some(a => !matches(a) || !validVersion(a.responseRevision)
+    || !['present', 'absent', 'late', 'early-leave'].includes(a.value?.status))
+    || reanswers.some(a => !matches(a))) return null;
+  return { targetIndex, answerIndex, againIndex };
+}
+
+export function currentCountsFromRows(input:SuppliedRecord<CurrentSelectionData>):OrdinaryRecordResult<RecordCounts> {
+  if(input.state!=='provided')return unconfirmed(input.state);
+  const indexed = indexCurrentSelection(input.value);
+  if (!indexed) return unconfirmed('inconsistent');
+  const { answerIndex, againIndex } = indexed;
+  const summary=summarizeResponseValues(input.value.targets.filter(row => row.state === 'active').map(target=>{
     if(againIndex.has(target.participantId))return 'undecided';
     return answerIndex.get(target.participantId)?.value.status??'undecided';
   }));

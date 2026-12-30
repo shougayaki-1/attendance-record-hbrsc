@@ -1,4 +1,5 @@
-import type { AnswerValue } from './event-record-values';
+import { sameAnswerValue, validAnswerRead, validAnswerValue } from './answer-values';
+import { schedulePeriod, validDate, validInstant } from './ordinary-datetime';
 import type {
   AnswerDataKey, AnswerRead, AnswerSaveCommand, AnswerSaveResult, AttendanceDataSource,
   ReadResult, RosterRead, RosterReadRequest, ScheduleRead, ScheduleReadRequest,
@@ -9,7 +10,6 @@ const unconfirmed = '取得した結果を確認できません。';
 const invalid = '回答内容を確認してください。';
 const validRevision = (n: number) => Number.isSafeInteger(n) && n >= 0;
 const validGeneration = (n: number) => Number.isSafeInteger(n) && n > 0;
-const validInstant = (s: string) => Number.isFinite(Date.parse(s));
 function answerProjection(value: AnswerRead): AnswerRead {
   const { occurrenceId, participantId, generation, revision, awaitingNewAnswer } = value;
   const answer = value.value;
@@ -34,33 +34,30 @@ function scheduleProjection(value: ScheduleRead): ScheduleRead {
       unanswered:row.responseCounts.unanswered,plannedPresent:row.responseCounts.plannedPresent},
   }))};
 }
-function validAnswerValue(value: AnswerValue): boolean {
-  return ['present', 'absent', 'late', 'early-leave'].includes(value.status)
-    && (value.sharedNote === undefined || typeof value.sharedNote === 'string')
-    && (value.arrivalAt === undefined || validInstant(value.arrivalAt))
-    && (value.departureAt === undefined || validInstant(value.departureAt));
-}
-function equalAnswer(a: AnswerValue | null, b: AnswerValue): boolean {
-  return a !== null && a.status === b.status && a.sharedNote === b.sharedNote
-    && a.arrivalAt === b.arrivalAt && a.departureAt === b.departureAt;
-}
-function validAnswerRead(value: AnswerRead | null, key: AnswerDataKey): value is AnswerRead {
-  return value !== null && value.occurrenceId === key.occurrenceId && value.participantId === key.participantId
-    && validGeneration(value.generation) && validRevision(value.revision)
-    && typeof value.awaitingNewAnswer === 'boolean'
-    && (value.value === null ? value.revision === 0 : value.revision > 0 && validAnswerValue(value.value));
+function validPage(ids: string[], cursor: string | null, next: string | null): boolean {
+  return ids.length <= 50 && ids.every(id => typeof id === 'string' && !!id.trim() && id !== cursor)
+    && new Set(ids).size === ids.length
+    && (next === null || (ids.length > 0 && next === ids.at(-1)));
 }
 function validRoster(value: RosterRead, query: RosterReadRequest): boolean {
-  return value.teamId === query.teamId && value.onDate === query.onDate
-    && new Set(value.rows.map(row=>row.participantId)).size === value.rows.length;
+  return value.teamId === query.teamId && value.onDate === query.onDate && validDate(value.onDate)
+    && validPage(value.rows.map(row => row.participantId), query.cursor, value.nextCursor)
+    && value.rows.every(row => !!row.name.trim() && Array.isArray(row.groupIds)
+      && row.groupIds.every(id => typeof id === 'string' && !!id.trim())
+      && (row.dateOfBirth === undefined || validDate(row.dateOfBirth))
+      && (row.grade === undefined || validGeneration(row.grade)));
 }
 function validSchedule(value: ScheduleRead, query: ScheduleReadRequest): boolean {
-  return value.teamId === query.teamId && new Set(value.rows.map(row=>row.occurrenceId)).size === value.rows.length
+  const start = Date.parse(query.from), end = Date.parse(query.until);
+  return value.teamId === query.teamId && start < end
+    && validPage(value.rows.map(row => row.occurrenceId), query.cursor, value.nextCursor)
     && value.rows.every(row=>{
       const {target,answered,unanswered,plannedPresent}=row.responseCounts;
       return [target,answered,unanswered,plannedPresent].every(validRevision)
         && target === answered + unanswered && plannedPresent <= answered
-        && validInstant(row.startsAt) && (row.endsAt===null || validInstant(row.endsAt));
+        && !!row.title.trim() && validInstant(row.startsAt)
+        && Date.parse(row.startsAt) >= start && Date.parse(row.startsAt) < end
+        && (row.endsAt===null || (validInstant(row.endsAt) && Date.parse(row.endsAt) > Date.parse(row.startsAt)));
     });
 }
 
@@ -81,8 +78,11 @@ export function ordinaryDataBoundary(source?: AttendanceDataSource) {
     readRoster(query:RosterReadRequest):Promise<ReadResult<RosterRead>> {
       return read(s=>s.readRoster(query), value=>validRoster(value,query),rosterProjection);
     },
-    readSchedule(query:ScheduleReadRequest):Promise<ReadResult<ScheduleRead>> {
-      return read(s=>s.readSchedule(query), value=>validSchedule(value,query),scheduleProjection);
+    async readSchedule(query:ScheduleReadRequest):Promise<ReadResult<ScheduleRead>> {
+      const period = schedulePeriod(query);
+      if (!period) return {state:'unconfirmed',message:unconfirmed};
+      const normalized = {...query, ...period};
+      return read(s=>s.readSchedule(normalized), value=>validSchedule(value,normalized),scheduleProjection);
     },
     readAnswer(query:AnswerDataKey):Promise<ReadResult<AnswerRead>> {
       return read(s=>s.readAnswer(query), value=>validAnswerRead(value,query),answerProjection);
@@ -97,16 +97,18 @@ export function ordinaryDataBoundary(source?: AttendanceDataSource) {
         // No retries or alternate persistence path. Verify via independent ordinary readback.
         const outcome=await source.commitAnswer(command);
         if (outcome.state==='unknown' || outcome.state==='rejected') return outcome;
+        const key = {teamId:command.teamId,occurrenceId:command.occurrenceId,participantId:command.participantId};
         if (outcome.state==='conflict') {
-          const current=await source.readAnswer(command);
-          return {state:'conflict', ...(validAnswerRead(current,command) ? {current:answerProjection(current)} : {})};
+          const current = await read(s => s.readAnswer(key), value => validAnswerRead(value, key), answerProjection);
+          return current.state === 'ready' ? {state:'conflict', current:current.value} : {state:'conflict'};
         }
+        if (outcome.state !== 'applied' && outcome.state !== 'unchanged') return {state:'unknown'};
         const expected=outcome.state==='applied' ? command.expectedRevision+1 : command.expectedRevision;
         if (outcome.revision !== expected) return {state:'unknown'};
-        const observed=await source.readAnswer(command);
+        const observed=await source.readAnswer(key);
         if (!validAnswerRead(observed,command) || observed.generation!==command.generation
           || observed.revision!==outcome.revision || observed.awaitingNewAnswer
-          || !equalAnswer(observed.value,command.value)) return {state:'unknown'};
+          || !sameAnswerValue(observed.value,command.value)) return {state:'unknown'};
         return {state:outcome.state==='applied' ? 'confirmed' : 'unchanged',value:answerProjection(observed)};
       } catch {
         return {state:'unknown'};
