@@ -61,7 +61,7 @@ function Publication({teamId, busy, submit, cancel}: FormProps & {teamId: string
   </form>;
 }
 
-export function AttendanceWorkspace({initial,accountScope}: {initial: Workspace;accountScope:string}) {
+export function AttendanceWorkspace({initial,accountScope,requestedTeamId}: {initial: Workspace;accountScope:string;requestedTeamId?:string}) {
   const confirm = useConfirm();
   const router = useRouter();
   const eventList = useRef<HTMLElement>(null);
@@ -203,7 +203,7 @@ export function AttendanceWorkspace({initial,accountScope}: {initial: Workspace;
     <header className="flex flex-wrap items-center justify-between gap-2">
       <h1 className="text-2xl font-bold">チームの出欠</h1>
       <Button variant="outline" className="min-h-11" disabled={busy || !!saving}
-        onClick={() => update(retry ? retry.teamId : team?.id)}>
+        onClick={() => update(retry ? retry.teamId : teamId ?? requestedTeamId)}>
         <RefreshCw aria-hidden className={busy ? 'animate-spin' : ''}/>再読み込み
       </Button>
     </header>

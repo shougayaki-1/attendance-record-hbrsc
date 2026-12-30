@@ -55,8 +55,8 @@ describe('new team workspace with synthetic action results', () => {
     container.remove();
     vi.unstubAllGlobals();
   });
-  const render = (value: Workspace) => act(() => root.render(
-    <ConfirmProvider><AttendanceWorkspace initial={value} accountScope="synthetic-account"/></ConfirmProvider>,
+  const render = (value: Workspace, requestedTeamId?: string) => act(() => root.render(
+    <ConfirmProvider><AttendanceWorkspace initial={value} accountScope="synthetic-account" requestedTeamId={requestedTeamId}/></ConfirmProvider>,
   ));
   const button = (label: string) => [...container.querySelectorAll('button')].find(item => item.textContent === label)!;
   const click = (label: string) => act(async () => button(label).click());
@@ -166,6 +166,48 @@ describe('new team workspace with synthetic action results', () => {
     expect(container.textContent).not.toContain('予定はありません');
   });
 
+  it('keeps the URL-requested team through initial and repeated read failures', async () => {
+    const other = {id: 'A', name: '別の架空チーム', participantId: null};
+    const wrong: Workspace = {
+      ...registered, teams: [other, team], teamId: other.id,
+      roster: ready({teamId: other.id, onDate: roster.value.onDate, nextCursor: null,
+        rows: [{participantId: 'A1', name: '別チームの参加者', groupIds: []}]}),
+      schedule: ready({teamId: other.id, rows: [], nextCursor: null}),
+    };
+    // The initial result cannot identify the requested team. A subsequent
+    // response for the default team is not confirmation of the requested ID.
+    vi.mocked(loadWorkspace).mockResolvedValueOnce(wrong)
+      .mockRejectedValueOnce(new Error('synthetic read failure'))
+      .mockResolvedValueOnce(registered);
+    render({...empty, error: '情報を取得できません。'}, team.id);
+    await click('再読み込み');
+    expect(loadWorkspace).toHaveBeenNthCalledWith(1, team.id);
+    expect(container.querySelector('[role=alert]')?.textContent).toContain('選択したチームの情報を取得できませんでした');
+    expect(container.textContent).not.toContain('別チームの参加者');
+    expect(container.textContent).not.toContain('別の架空チーム');
+    expect(container.textContent).not.toContain('チームを作成して出欠管理を始めましょう');
+
+    await click('再読み込み');
+    expect(loadWorkspace).toHaveBeenNthCalledWith(2, team.id);
+    expect(container.querySelector('[role=alert]')?.textContent).toContain('最新の情報を取得できません');
+    expect(container.textContent).not.toContain('別チームの参加者');
+
+    await click('再読み込み');
+    expect(loadWorkspace).toHaveBeenNthCalledWith(3, team.id);
+    expect(container.textContent).toContain(team.name);
+    expect(container.querySelectorAll('li')).toHaveLength(10);
+    expect(container.querySelector('[role=alert]')).toBeNull();
+  });
+
+  it('keeps default-team reload behavior when no team was requested', async () => {
+    vi.mocked(loadWorkspace).mockResolvedValueOnce(registered);
+    render({...empty, error: '情報を取得できません。'});
+    await click('再読み込み');
+    expect(loadWorkspace).toHaveBeenCalledExactlyOnceWith(undefined);
+    expect(container.textContent).toContain(team.name);
+    expect(container.querySelector('[role=alert]')).toBeNull();
+  });
+
   it('ignores a delayed totals refresh when the selected team has changed', async () => {
     const second = {id: 'C', name: '別の架空チーム', participantId: 'C1'};
     const teams = [team, second];
@@ -181,7 +223,7 @@ describe('new team workspace with synthetic action results', () => {
       finish = () => resolve(schedule(1, 1));
     }));
     vi.mocked(loadWorkspace).mockResolvedValue(switched);
-    render({...published, teams});
+    render({...published, teams}, team.id);
     await click('出席');
     expect(container.textContent).toContain('集計を更新中');
     await act(async () => input('[aria-label="表示するチーム"]', second.id));
@@ -191,5 +233,8 @@ describe('new team workspace with synthetic action results', () => {
     expect(container.textContent).toContain('今日以降の予定はありません');
     expect(container.textContent).not.toContain(occurrence.title);
     expect(container.querySelector('[role=alert]')).toBeNull();
+    await click('再読み込み');
+    expect(loadWorkspace).toHaveBeenNthCalledWith(2, second.id);
+    expect(container.textContent).toContain('別の参加者');
   });
 });

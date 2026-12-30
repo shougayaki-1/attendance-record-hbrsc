@@ -9,5 +9,5 @@ export default async function AttendanceNextPage({searchParams}:{searchParams:Pr
   if (!user) redirect('/login');
 
   const {teamId}=await searchParams;
-  return <AttendanceWorkspace key={teamId??"default"} initial={await loadWorkspace(teamId)} accountScope={user.id}/>;
+  return <AttendanceWorkspace key={teamId??"default"} initial={await loadWorkspace(teamId)} accountScope={user.id} requestedTeamId={teamId}/>;
 }
