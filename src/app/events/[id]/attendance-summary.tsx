@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { Loader2, BellRing, Send, Smartphone, Mail, Check } from "lucide-react";
 import { sendAttendanceReminder } from "@/actions/event-actions";
@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { Role, hasRole } from "@/lib/permissions";
 import { ROLES, ATTENDANCE_STATUS } from "@/lib/constants";
 import { Attendance } from "@/types/app";
+import { summarizeSuppliedResults } from "@/features/attendance-navigation/ordinary-result-display";
 import {
     Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger
 } from "@/components/ui/dialog";
@@ -17,10 +18,12 @@ type Props = {
     eventId: string;
     totalMembers: number;
     attendances: Attendance[];
+    confirmedAttendances: Attendance[];
+    members: { id: string }[];
     userRole: Role;
 };
 
-export function AttendanceSummary({ eventId, totalMembers, attendances, userRole }: Props) {
+export function AttendanceSummary({ eventId, totalMembers, attendances, confirmedAttendances, members, userRole }: Props) {
     const [isReminding, setIsReminding] = useState(false);
     const [isOpen, setIsOpen] = useState(false);
     const [cooldown, setCooldown] = useState(0); // クールダウン秒数
@@ -35,7 +38,8 @@ export function AttendanceSummary({ eventId, totalMembers, attendances, userRole
 
     // 回答済み数を計算 (UNDECIDED以外)
     const answeredCount = attendances.filter(a => a.status !== ATTENDANCE_STATUS.UNDECIDED).length;
-    const presentCount = attendances.filter(a => a.status === ATTENDANCE_STATUS.PRESENT).length;
+    // Display a single confirmed count for the exact list currently supplied by the product.
+    const result = useMemo(() => summarizeSuppliedResults(members, confirmedAttendances), [members, confirmedAttendances]);
     
     // 未回答数 (概算: 全メンバー - 回答済み)
     const unAnsweredCount = Math.max(0, totalMembers - answeredCount);
@@ -69,14 +73,15 @@ export function AttendanceSummary({ eventId, totalMembers, attendances, userRole
                     <h3 className="font-bold text-slate-800 text-sm">出欠状況</h3>
                     <div className="flex items-center gap-3 mt-1">
                         <span className="text-xs text-slate-500 font-medium">
-                            出席: <span className="font-bold text-blue-600 text-lg">{presentCount}</span>
-                            <span className="text-[10px] ml-0.5">/{totalMembers}</span>
+                            参加予定: <span className="font-bold text-blue-600 text-lg">{result.plannedPresent}</span>
+                            <span className="text-[10px] ml-0.5">/{result.target}</span>
                         </span>
                         <div className="h-3 w-[1px] bg-slate-300"></div>
                         <span className="text-xs text-slate-500 font-medium">
-                            未回答: <span className="font-bold text-orange-500 text-lg">{unAnsweredCount}</span>
+                            未回答: <span className="font-bold text-orange-500 text-lg">{result.unanswered}</span>
                         </span>
                     </div>
+                    <p className="mt-2 text-xs text-slate-600">取得済みの回答で集計（遅刻・早退を含む参加予定）</p>
                 </div>
             </div>
 
@@ -111,6 +116,7 @@ export function AttendanceSummary({ eventId, totalMembers, attendances, userRole
                             <DialogDescription>
                                 未回答のメンバーに対して、回答を促す通知を送ります。<br />
                                 ※重複送信を防ぐため、送信後はしばらく操作できません。
+                                <br />送信対象の人数は従来の概算で、上の取得済み回答による集計とは異なる場合があります。
                             </DialogDescription>
                         </DialogHeader>
 

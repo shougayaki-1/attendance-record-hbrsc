@@ -6,10 +6,17 @@ import { mergeDisplayRows } from './presentation';
 /** Presentation-only DTO; computed from the ordinary caller's already-selected rows.
  * No visibility decision, request to a protected source, or persistence belongs here.
  */
-export type HomeCandidate = Pick<EventWithTeam,'id'|'team_id'|'title'|'start_at'|'end_at'|'location'|'response_deadline'|'allow_late_answer'|'scheduled_at'|'target_grad_years'|'target_group_ids'|'attendances'|'teams'>;
+export type HomeCandidate = Pick<EventWithTeam,'id'|'team_id'|'title'|'start_at'|'end_at'|'location'|'response_deadline'|'allow_late_answer'|'scheduled_at'|'target_grad_years'|'target_group_ids'|'attendances'> & { teams: Pick<NonNullable<EventWithTeam['teams']>, 'name'> | null };
 export interface HomeParticipant {
   id:string; name:string; team_id:string;
   graduation_year?:number|null; group_members?:{group_id:string}[]|null;
+}
+/** Projection columns for the existing Home query; no change to event selection. */
+export const HOME_EVENT_COLUMNS = 'id, team_id, title, start_at, end_at, location, response_deadline, allow_late_answer, scheduled_at, target_grad_years, target_group_ids, teams(name)' as const;
+export const HOME_EVENT_WITH_ANSWERS = `${HOME_EVENT_COLUMNS}, attendances(status, note, member_id)` as const;
+/** Only participants already supplied to this display need response rows. */
+export function homeResponseMemberIds(participants: readonly Pick<HomeParticipant,'id'>[]): string[] {
+  return [...new Set(participants.map(participant => participant.id))];
 }
 export interface HomeAnswerRow {id:string;name:string;status:string;note:string}
 export interface HomeEventRow {

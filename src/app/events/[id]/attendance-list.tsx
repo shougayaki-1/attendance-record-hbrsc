@@ -196,6 +196,8 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
                     eventId={eventId}
                     totalMembers={members.length}
                     attendances={optimisticAttendances}
+                    confirmedAttendances={initialAttendances}
+                    members={members}
                     userRole={userRole}
                 />
 
@@ -244,7 +246,7 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
             <TabsContent value="stats">
                 {activeTab === "stats" && <AttendanceStats
                     members={members}
-                    attendances={optimisticAttendances}
+                    attendances={initialAttendances}
                     fMonth={fMonth}
                     fDay={fDay}
                     gradeConfig={gradeConfig}
