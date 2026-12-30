@@ -23,7 +23,7 @@ export type DutyScope = { kind: 'team' } | { kind: 'grades'; grades: number[] } 
 export interface StaffAssignment { duty: StaffDuty; scope: DutyScope; year?: number }
 export interface TeamStaff { teamId: TeamId; accountId: AccountId; role: TeamRole; duties: StaffDuty[]; assignments?: StaffAssignment[] }
 export interface StaffDirectoryEntry extends TeamStaff { displayName: string }
-export interface StaffSettingsSnapshot { teamId: TeamId; revision: Revision; entries: StaffDirectoryEntry[]; candidates: Account[]; groups: Group[] }
+export interface StaffSettingsSnapshot { teamId: TeamId; revision: Revision; entries: StaffDirectoryEntry[]; candidates: Account[]; groups: Group[]; gradeEnabled?: boolean }
 export interface ManualGrade { baseYear: number; grade: number }
 export interface Participant { id: ParticipantId; teamId: TeamId; name: string; dateOfBirth?: DateKey; manualGrade?: ManualGrade }
 export interface Enrollment { teamId: TeamId; participantId: ParticipantId; from: DateKey; until?: DateKey }
@@ -59,7 +59,7 @@ export type MutationResult<T> = { state: 'confirmed'; value: T } | { state: 'unc
 export interface NavigationView {
   account: Account; teams: TeamSummary[]; selectedTeamId: TeamId | null;
 }
-export interface RosterQuery { teamId: TeamId; query?: string; cursor?: string; limit?: number }
+export interface RosterQuery { teamId: TeamId; query?: string; onDate?: DateKey; cursor?: string; limit?: number }
 export interface ScheduleQuery { teamId: TeamId; from: Instant; until: Instant; cursor?: string; limit?: number }
 export interface ResponseRosterRow { participant: ParticipantSummary; response: Response | null }
 export interface ResponseRosterView { occurrence: OccurrenceSummary; rows: Page<ResponseRosterRow> }
