@@ -29,7 +29,7 @@ const prettyTime=(value:string)=>new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia
 const statusText={draft:'下書き',published:'公開中',cancelled:'中止',finalized:'開催済'} as const;
 const fail=(message:string):Result<never>=>({ok:false,message});
 const viewPage=(page:WorkspacePage)=>['roster','staff','delivery'].includes(page)?'manage':page==='single'?'family':page;
-const storageChanged=(outcome:ReturnType<WorkspaceStore['update']>):Result<unknown>=>outcome.state==='confirmed'||outcome.state==='unchanged'?{ok:true,value:outcome.value}:fail(outcome.message);
+const storageChanged=(outcome:ReturnType<WorkspaceStore['update']>):Result<unknown>=>'message' in outcome?fail(outcome.message):{ok:true,value:outcome.value};
 
 type EventView=NonNullable<ReturnType<typeof workspaceEventView>>;
 
