@@ -12,8 +12,9 @@ export function createTeamReturnPath(value:unknown):string|null {
       return id?path+'?teamId='+encodeURIComponent(id):path;
     }
     if(path==='/onboarding') return '/onboarding?mode=join';
-    if(['/','/events','/information','/family','/settings','/manage'].includes(path)) return path;
-    if(/^\/teams\/[0-9a-f-]{36}\/(dashboard|members|settings|events|information)$/i.test(path)) return path;
+    if(['/','/events','/information','/settings','/help','/privacy','/terms'].includes(path)) return path;
+    if(/^\/teams\/[0-9a-f-]{36}(?:\/(dashboard|members|settings|schedule|stats))?$/i.test(path)) return path;
+    if(/^\/(events|information)\/[0-9a-f-]{36}$/i.test(path)) return path;
     return null;
   }catch{return null;}
 }
