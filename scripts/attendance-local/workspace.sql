@@ -1,5 +1,7 @@
 -- The only app-facing operation. Never accept an account ID from a request.
-CREATE FUNCTION public.attendance_next_workspace(op text, payload jsonb)
+CREATE SCHEMA attendance_next_api;
+REVOKE ALL ON SCHEMA attendance_next_api FROM PUBLIC, anon, authenticated;
+CREATE FUNCTION attendance_next_api.workspace(op text, payload jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $rpc$
 DECLARE
   caller uuid := auth.uid();
@@ -56,5 +58,13 @@ BEGIN
   RETURN coalesce(result,'[]');
 END;
 $rpc$;
+REVOKE ALL ON FUNCTION attendance_next_api.workspace(text,jsonb) FROM PUBLIC, anon, authenticated;
+GRANT USAGE ON SCHEMA attendance_next_api TO authenticated;
+GRANT EXECUTE ON FUNCTION attendance_next_api.workspace(text,jsonb) TO authenticated;
+
+CREATE FUNCTION public.attendance_next_workspace(op text, payload jsonb)
+RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path = '' AS $entry$
+  SELECT attendance_next_api.workspace($1, $2);
+$entry$;
 REVOKE ALL ON FUNCTION public.attendance_next_workspace(text,jsonb) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.attendance_next_workspace(text,jsonb) TO authenticated;
