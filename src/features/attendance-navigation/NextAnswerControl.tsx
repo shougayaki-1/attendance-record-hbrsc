@@ -1,5 +1,5 @@
 'use client';
-import { useRef,useState } from 'react';
+import React, { useRef,useState } from 'react';
 import {Button} from '@/components/ui/button';
 import {Textarea} from '@/components/ui/textarea';
 import {formatJst} from '@/lib/date-utils';
@@ -45,7 +45,7 @@ export function NextAnswerControl({binding,disabled=false,disabledMessage,onConf
   const current=read?.awaitingNewAnswer?'再回答が必要':read?.value?labels[read.value.status]:read?'未回答':'取得未確認';
   const timing=read?.value?.status==='late'?read.value.arrivalAt:read?.value?.status==='early-leave'?read.value.departureAt:undefined;
   return <article className="min-w-0 space-y-3" aria-busy={phase==='saving'||phase==='reading'}>
-    <p className="text-sm font-medium">保存済み：{current}</p>
+    <p className="text-sm font-medium">{read?`保存済み：${current}`:current}</p>
     {!!timing&&<p className="text-sm text-slate-600">{read?.value?.status==='late'?'到着予定':'早退予定'}：{formatJst(timing,'M/d HH:mm')}</p>}
     {!!read?.value?.sharedNote&&!editing&&<p className="text-sm whitespace-pre-wrap break-words">{read.value.sharedNote}</p>}
     {disabled&&disabledMessage&&<p className="text-sm">{disabledMessage}</p>}
