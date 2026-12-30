@@ -1,7 +1,7 @@
 import {describe,it,expect} from 'vitest';
 import type {AnswerSaveCommand} from './data-port';
 import {currentCountsFromRows,finalCountsFromRows} from './event-row-values';
-import {planAnswerCommit,planTargetSet,finalSnapshot,currentSelection,readPlannedAnswer,type EventBusinessState,type TargetSelection} from './event-persistence-values';
+import {planAnswerCommit,planTargetSet,planFinalAnswerCorrection,finalSnapshot,currentSelection,readPlannedAnswer,type EventBusinessState,type TargetSelection} from './event-persistence-values';
 
 const before='2027-01-01T00:00:00Z',deadline='2027-01-02T00:00:00Z',start='2027-01-07T00:00:00Z';
 function blank():EventBusinessState{return {occurrence:{id:'fixture',revision:1,state:'published',startsAt:start,endsAt:'2027-01-07T02:00:00Z',deadlineAt:deadline,latePolicy:'first-until-start',targetMode:'dynamic'},
@@ -60,5 +60,15 @@ describe('ordinary event transaction value plans',()=>{
     expect(finalCountsFromRows({state:'provided',value:historical})).toEqual({state:'available',value:{target:2,answered:0,unanswered:2,plannedPresent:0}});
     expect(pending.answerHistory).toHaveLength(1);
     expect(finalSnapshot(first,1,before).state).toBe('rejected');
+  });
+  it('creates a new explicit correction and retains the original snapshot and reason',()=>{
+    const first=next(planAnswerCommit(cmd(),base(),before));
+    const finalized={...first,occurrence:{...first.occurrence,state:'finalized' as const}};
+    const old=next(finalSnapshot(finalized,1,start));
+    const corrected=next(planFinalAnswerCorrection(finalized,'P1',{status:'absent'},'架空訂正','2027-01-08T00:00:00Z'));
+    const latest=next(finalSnapshot(corrected,2,'2027-01-08T00:00:00Z'));
+    expect(corrected.answerHistory.at(-1)).toMatchObject({reason:'correction',correctionReason:'架空訂正',responseRevision:2});
+    expect(finalCountsFromRows({state:'provided',value:old})).toEqual({state:'available',value:{target:2,answered:1,unanswered:1,plannedPresent:1}});
+    expect(finalCountsFromRows({state:'provided',value:latest})).toEqual({state:'available',value:{target:2,answered:1,unanswered:1,plannedPresent:0}});
   });
 });

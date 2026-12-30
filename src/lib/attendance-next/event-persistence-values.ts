@@ -155,3 +155,26 @@ export function finalSnapshot(current:EventBusinessState,recordVersion:number,no
   return {state:'write-required',next:{occurrenceId:current.occurrence.id,recordVersion,confirmedAt:now,recordParticipants,
     targetHistory:current.targetHistory,answerHistory:current.answerHistory}};
 }
+
+/** Plan a new history revision for a selected ordinary correction of a finalized answer.
+ * The next record version is a separate explicit snapshot. The previous snapshot keeps
+ * references to the older history rows. No identity or access decision is made here.
+ */
+export function planFinalAnswerCorrection(current:EventBusinessState,participantId:string,value:AnswerValue,
+  reason:string,now:string):FactPlan<EventBusinessState>{
+  const occurrence=current.occurrence;
+  if(occurrence.state!=='finalized'||!validInstant(now)||!reason.trim())return invalid('開催後の訂正内容と理由を確認してください。');
+  const target=byId(current.targets,participantId);
+  if(!target||target.state!=='active'||!['present','absent','late','early-leave'].includes(value.status)||
+    (value.sharedNote!==undefined&&value.sharedNote.length>500))return invalid('訂正対象と回答内容を確認してください。');
+  const time=value.status==='late'?value.arrivalAt:value.status==='early-leave'?value.departureAt:undefined;
+  if((value.status==='late'||value.status==='early-leave')&&(!time||!validInstant(time)||
+    Date.parse(time)<Date.parse(occurrence.startsAt)||(occurrence.endsAt&&Date.parse(time)>Date.parse(occurrence.endsAt))))return invalid('訂正する時刻を確認してください。');
+  if((value.status!=='late'&&value.arrivalAt!==undefined)||(value.status!=='early-leave'&&value.departureAt!==undefined))return invalid('回答と時刻の組合せを確認してください。');
+  const prior=byId(current.answers,participantId);
+  const row:ResponseFact={participantId,generation:target.generation,responseRevision:(prior?.responseRevision??0)+1,value:{...value},updatedAt:now};
+  const history:ResponseHistoryFact={...row,historySequence:nextSequence(current.answerHistory,participantId),recordedAt:now,
+    reason:'correction',correctionReason:reason.trim()};
+  return {state:'write-required',next:{...current,answers:replaceById(current.answers,row),
+    answerHistory:[...current.answerHistory,history],reanswers:current.reanswers.filter(r=>r.participantId!==participantId)}};
+}
