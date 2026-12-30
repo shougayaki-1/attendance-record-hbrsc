@@ -24,7 +24,7 @@ import { FormError } from "@/components/ui/form-error";
 import { Event, Team, LocationTemplate, DescriptionTemplate, AttachmentFile } from "@/types/app";
 import { FileUpload } from "@/components/ui/file-upload";
 import { Switch } from "@/components/ui/switch";
-import { LocationPickerDialog, type LocationValue } from "@/components/location-picker";
+import { LocationPickerDialog, type LocationValue } from "@/components/lazy-location-picker";
 
 type Props = {
     event: Event;

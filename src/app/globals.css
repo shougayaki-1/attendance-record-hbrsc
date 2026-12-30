@@ -43,7 +43,7 @@
 
   body {
     @apply bg-background text-foreground antialiased;
-    font-family: var(--font-inter), var(--font-noto-sans-jp), sans-serif;
+    font-family: var(--font-inter, system-ui), "Hiragino Sans", "Yu Gothic", "Meiryo", sans-serif;
   }
 
   h1,
@@ -65,11 +65,11 @@
 
 @layer utilities {
   .font-display {
-    font-family: var(--font-poppins), sans-serif;
+    font-family: var(--font-poppins, system-ui), sans-serif;
   }
 
   .font-sans {
-    font-family: var(--font-inter), var(--font-noto-sans-jp), sans-serif;
+    font-family: var(--font-inter, system-ui), "Hiragino Sans", "Yu Gothic", "Meiryo", sans-serif;
   }
 
   .shadow-soft {

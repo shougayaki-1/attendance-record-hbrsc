@@ -27,7 +27,7 @@ import {
 } from "@/components/ui/sheet";
 import { Clock, MapPin, AlignLeft, Shield } from "lucide-react";
 import { AddToCalendarButton } from "@/components/add-to-calendar";
-import { LocationMapPreview } from "@/components/location-picker";
+import { LocationMapPreview } from "@/components/lazy-location-picker";
 import { shouldHideTime } from "@/lib/date-utils"; // ★追加
 
 type EventType = {

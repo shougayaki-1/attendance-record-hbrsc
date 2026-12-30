@@ -12,7 +12,7 @@ import { toast } from "sonner";
 import { TOAST } from "@/lib/messages";
 import { AttendanceSummary } from "./attendance-summary";
 import { AttendanceRow } from "./attendance-row";
-import { AttendanceStats } from "./attendance-stats";
+import dynamic from "next/dynamic";
 import { Attendance, MemberForList } from "@/types/app";
 import { Database } from "@/types/supabase";
 import { GradeConfig } from "@/lib/grade-logic";
@@ -20,6 +20,8 @@ import { buildAttendanceCsvRows, filterMembersByStatus, sortMembersByGradeOrName
 import { List, PieChart, Download, Loader2 } from "lucide-react";
 import { TableVirtuoso } from "react-virtuoso";
 import { format } from "date-fns";
+
+const AttendanceStats = dynamic(() => import("./attendance-stats").then((mod) => mod.AttendanceStats), { ssr: false, loading: () => <p role="status">集計を読み込み中…</p> });
 
 type AttendanceStatus = Database['public']['Enums']['attendance_status'];
 
@@ -240,7 +242,7 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
             </TabsContent>
 
             <TabsContent value="stats">
-                <AttendanceStats
+                {activeTab === "stats" && <AttendanceStats
                     members={members}
                     attendances={optimisticAttendances}
                     fMonth={fMonth}
@@ -248,7 +250,7 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
                     gradeConfig={gradeConfig}
                     teamCategory={teamCategory}
                     readMemberIds={readMemberIds}
-                />
+                />}
             </TabsContent>
         </Tabs>
     );

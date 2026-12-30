@@ -12,7 +12,7 @@ import { MarkReadTrigger } from "./mark-read-trigger";
 import { DeleteAnnouncementButton } from "./delete-button";
 import { EditAnnouncementDialog } from "./edit-announcement-dialog";
 import { LinkifiedText } from "@/components/linkified-text";
-import { ReadStats } from "./read-stats";
+import { LazyReadStats } from "./lazy-read-stats";
 import { Role, hasRole } from "@/lib/permissions";
 import { Database } from "@/types/supabase";
 import { env } from "@/env";
@@ -168,7 +168,7 @@ export default async function InformationDetailPage({
             </Card>
 
             <div className="mt-8">
-                <ReadStats targetUsers={targetUsers} readRecords={readRecords} teamId={info.team_id} />
+                <LazyReadStats targetUsers={targetUsers} readRecords={readRecords} teamId={info.team_id} />
             </div>
         </div>
     );
