@@ -10,6 +10,30 @@ const invalid = '回答内容を確認してください。';
 const validRevision = (n: number) => Number.isSafeInteger(n) && n >= 0;
 const validGeneration = (n: number) => Number.isSafeInteger(n) && n > 0;
 const validInstant = (s: string) => Number.isFinite(Date.parse(s));
+function answerProjection(value: AnswerRead): AnswerRead {
+  const { occurrenceId, participantId, generation, revision, awaitingNewAnswer } = value;
+  const answer = value.value;
+  return {occurrenceId,participantId,generation,revision,awaitingNewAnswer,value:answer ? {
+    status:answer.status,
+    ...(answer.sharedNote === undefined ? {} : {sharedNote:answer.sharedNote}),
+    ...(answer.arrivalAt === undefined ? {} : {arrivalAt:answer.arrivalAt}),
+    ...(answer.departureAt === undefined ? {} : {departureAt:answer.departureAt}),
+  } : null};
+}
+function rosterProjection(value: RosterRead): RosterRead {
+  return {teamId:value.teamId,onDate:value.onDate,nextCursor:value.nextCursor,rows:value.rows.map(row=>({
+    participantId:row.participantId,name:row.name,groupIds:[...row.groupIds],
+    ...(row.dateOfBirth===undefined ? {} : {dateOfBirth:row.dateOfBirth}),
+    ...(row.grade===undefined ? {} : {grade:row.grade}),
+  }))};
+}
+function scheduleProjection(value: ScheduleRead): ScheduleRead {
+  return {teamId:value.teamId,nextCursor:value.nextCursor,rows:value.rows.map(row=>({
+    occurrenceId:row.occurrenceId,title:row.title,startsAt:row.startsAt,endsAt:row.endsAt,
+    responseCounts:{target:row.responseCounts.target,answered:row.responseCounts.answered,
+      unanswered:row.responseCounts.unanswered,plannedPresent:row.responseCounts.plannedPresent},
+  }))};
+}
 function validAnswerValue(value: AnswerValue): boolean {
   return ['present', 'absent', 'late', 'early-leave'].includes(value.status)
     && (value.sharedNote === undefined || typeof value.sharedNote === 'string')
@@ -44,24 +68,24 @@ function validSchedule(value: ScheduleRead, query: ScheduleReadRequest): boolean
  * after its existing legitimate access boundary. This module cannot select a source,
  * establish identity, authorize a request, or connect an unprepared database. */
 export function ordinaryDataBoundary(source?: AttendanceDataSource) {
-  async function read<T>(load: (s: AttendanceDataSource)=>Promise<T | null>, valid: (value:T)=>boolean): Promise<ReadResult<T>> {
+  async function read<T>(load: (s: AttendanceDataSource)=>Promise<T | null>, valid: (value:T)=>boolean, projection:(value:T)=>T): Promise<ReadResult<T>> {
     if (!source) return {state:'unavailable',message:unavailable};
     try {
       const value=await load(source);
-      return value !== null && valid(value) ? {state:'ready',value} : {state:'unconfirmed',message:unconfirmed};
+      return value !== null && valid(value) ? {state:'ready',value:projection(value)} : {state:'unconfirmed',message:unconfirmed};
     } catch {
       return {state:'unconfirmed',message:unconfirmed};
     }
   }
   return {
     readRoster(query:RosterReadRequest):Promise<ReadResult<RosterRead>> {
-      return read(s=>s.readRoster(query), value=>validRoster(value,query));
+      return read(s=>s.readRoster(query), value=>validRoster(value,query),rosterProjection);
     },
     readSchedule(query:ScheduleReadRequest):Promise<ReadResult<ScheduleRead>> {
-      return read(s=>s.readSchedule(query), value=>validSchedule(value,query));
+      return read(s=>s.readSchedule(query), value=>validSchedule(value,query),scheduleProjection);
     },
     readAnswer(query:AnswerDataKey):Promise<ReadResult<AnswerRead>> {
-      return read(s=>s.readAnswer(query), value=>validAnswerRead(value,query));
+      return read(s=>s.readAnswer(query), value=>validAnswerRead(value,query),answerProjection);
     },
     async saveAnswer(command:AnswerSaveCommand):Promise<AnswerSaveResult> {
       if (!source) return {state:'rejected',message:unavailable};
@@ -75,7 +99,7 @@ export function ordinaryDataBoundary(source?: AttendanceDataSource) {
         if (outcome.state==='unknown' || outcome.state==='rejected') return outcome;
         if (outcome.state==='conflict') {
           const current=await source.readAnswer(command);
-          return {state:'conflict', ...(validAnswerRead(current,command) ? {current} : {})};
+          return {state:'conflict', ...(validAnswerRead(current,command) ? {current:answerProjection(current)} : {})};
         }
         const expected=outcome.state==='applied' ? command.expectedRevision+1 : command.expectedRevision;
         if (outcome.revision !== expected) return {state:'unknown'};
@@ -83,7 +107,7 @@ export function ordinaryDataBoundary(source?: AttendanceDataSource) {
         if (!validAnswerRead(observed,command) || observed.generation!==command.generation
           || observed.revision!==outcome.revision || observed.awaitingNewAnswer
           || !equalAnswer(observed.value,command.value)) return {state:'unknown'};
-        return {state:outcome.state==='applied' ? 'confirmed' : 'unchanged',value:observed};
+        return {state:outcome.state==='applied' ? 'confirmed' : 'unchanged',value:answerProjection(observed)};
       } catch {
         return {state:'unknown'};
       }
