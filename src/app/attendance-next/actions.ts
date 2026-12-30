@@ -6,12 +6,16 @@ import { ordinaryPostgresSource } from '@/lib/attendance-next/postgres-source';
 import { ordinaryDataBoundary } from '@/lib/attendance-next/ordinary-data-boundary';
 import { answerRowToRead, type AnswerDbRow, type DatedRosterDbRow, type ScheduleDbRow } from '@/lib/attendance-next/postgres-row-adapter';
 import { validAnswerRead } from '@/lib/attendance-next/answer-values';
+import { normalizeRosterText } from '@/lib/roster-search';
 import { validInstant } from '@/lib/attendance-next/ordinary-datetime';
 import type {
   AnswerDataKey, AnswerRead, AnswerSaveCommand, AnswerSaveResult, AtomicAnswerOutcome, ReadResult, RosterRead, ScheduleRead,
 } from '@/lib/attendance-next/data-port';
 
-type Team = {id: string; name: string; participantId: string};
+export type Team = {id: string; name: string; participantId: string|null; creationRequestId?: string|null};
+export type NameWriteResult = {state:'confirmed'; teamId:string; participantId?:string} | {state:'rejected'|'unknown'; message:string};
+const uuid = (value:string) => /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value);
+const unknown = {state:'unknown',message:'保存結果を確認できません。再送せず、結果を確認してください。'} as const;
 export type Workspace = {
   teams: Team[]; teamId: string|null; roster: ReadResult<RosterRead>; schedule: ReadResult<ScheduleRead>;
   answers: AnswerRead[]; error?: string;
@@ -64,15 +68,80 @@ export async function loadWorkspace(teamId?: string): Promise<Workspace> {
       data.readRoster({teamId:team.id, onDate:range.from, cursor:null}), data.readSchedule(range),
     ]);
     const occurrenceIds = schedule.state === 'ready' ? schedule.value.rows.map(row => row.occurrenceId) : [];
-    const rows = occurrenceIds.length ? await call<AnswerDbRow[]>('answers', {
-      teamId:team.id, participantId:team.participantId, occurrenceIds,
+    const selfId = team.participantId;
+    const rows = occurrenceIds.length && selfId ? await call<AnswerDbRow[]>('answers', {
+      teamId:team.id, participantId:selfId, occurrenceIds,
     }) : [];
     const answers = rows.map(answerRowToRead);
-    if (answers.length !== occurrenceIds.length || new Set(answers.map(a=>a.occurrenceId)).size !== answers.length ||
+    if (selfId && (answers.length !== occurrenceIds.length || new Set(answers.map(a=>a.occurrenceId)).size !== answers.length ||
         answers.some(a => !occurrenceIds.includes(a.occurrenceId) ||
-          !validAnswerRead(a,{occurrenceId:a.occurrenceId,participantId:team.participantId}))) throw Error();
+          !validAnswerRead(a,{occurrenceId:a.occurrenceId,participantId:selfId})))) throw Error();
     return {teams, teamId:team.id, roster, schedule, answers};
   } catch { return {...empty, error: unavailable.message}; }
+}
+
+
+/** Lightweight shared navigation, distinct from a complete workspace read. */
+export async function readTeamSummaries(): Promise<ReadResult<Team[]>> {
+  try { return {state:'ready',value:await (await connect()).call<Team[]>('teams',{})}; }
+  catch { return unavailable; }
+}
+
+export async function confirmCreatedTeam(requestId:string, name:string): Promise<NameWriteResult> {
+  if (!uuid(requestId)) return unknown;
+  try {
+    const {call,data} = await connect();
+    const teams = await call<Team[]>('teams',{});
+    const found = teams.filter(team=>team.creationRequestId===requestId);
+    const team=found[0];
+    if (found.length!==1 || !team || team.name!==normalizeRosterText(name) || team.participantId!==null) return unknown;
+    const teamId=team.id;
+    const roster=await data.readRoster({teamId,onDate:period(teamId).from,cursor:null});
+    if (roster.state!=='ready' || roster.value.teamId!==teamId || roster.value.nextCursor!==null || roster.value.rows.length!==0) return unknown;
+    return {state:'confirmed',teamId};
+  } catch { return unknown; }
+}
+
+export async function createNamedTeam(name:string, requestId:string): Promise<NameWriteResult> {
+  const label=normalizeRosterText(name);
+  if (!label || label.length>100 || !uuid(requestId)) return {state:'rejected',message:'チーム名を確認してください。'};
+  try {
+    const {call}=await connect();
+    const teams=await call<Team[]>('teams',{});
+    if (teams.some(team=>team.name===label && team.creationRequestId!==requestId)) {
+      return {state:'rejected',message:'同じ名前のチームがあります。'};
+    }
+    const id=await call<string>('team-create',{name:label,requestId});
+    const result=await confirmCreatedTeam(requestId,label);
+    return result.state==='confirmed' && result.teamId===id ? result : unknown;
+  } catch { return unknown; }
+}
+
+export async function confirmAddedParticipant(teamId:string, requestId:string, name:string): Promise<NameWriteResult> {
+  if (!uuid(requestId)) return unknown;
+  try {
+    const {call,data}=await connect();
+    const receipt=await call<{id?:string;teamId?:string;name?:string}>('participant-result',{teamId,requestId});
+    if (!receipt.id || receipt.teamId!==teamId || receipt.name!==normalizeRosterText(name)) return unknown;
+    const roster=await data.readRoster({teamId,onDate:period(teamId).from,cursor:null});
+    if (roster.state!=='ready' || roster.value.teamId!==teamId) return unknown;
+    // W1 verifies the complete small roster. On larger rosters the explicit
+    // receipt still confirms the exact row, without claiming all rows loaded.
+    const found=roster.value.rows.find(row=>row.participantId===receipt.id);
+    if ((found && found.name!==receipt.name) || (!found && !roster.value.nextCursor)) return unknown;
+    return {state:'confirmed',teamId,participantId:receipt.id};
+  } catch { return unknown; }
+}
+
+export async function addNamedParticipant(teamId:string, name:string, requestId:string): Promise<NameWriteResult> {
+  const label=normalizeRosterText(name);
+  if (!label || label.length>100 || !uuid(requestId)) return {state:'rejected',message:'氏名を確認してください。'};
+  try {
+    const {call}=await connect();
+    const id=await call<string>('participant-add',{teamId,name:label,requestId});
+    const result=await confirmAddedParticipant(teamId,requestId,label);
+    return result.state==='confirmed' && result.participantId===id ? result : unknown;
+  } catch { return unknown; }
 }
 
 export async function readSchedule(teamId: string): Promise<ReadResult<ScheduleRead>> {

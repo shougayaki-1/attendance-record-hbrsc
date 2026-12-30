@@ -4,13 +4,15 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfirmProvider } from '@/components/confirm-dialog';
 import type { AnswerRead, ScheduleRead } from '@/lib/attendance-next/data-port';
-import { loadWorkspace, publishEvent, readSchedule, registerTeam, saveAnswer, type Workspace } from './actions';
+import { loadWorkspace, publishEvent, readSchedule, addNamedParticipant, confirmAddedParticipant, saveAnswer, type Workspace } from './actions';
 import { AttendanceWorkspace } from './workspace';
 
 vi.mock('./actions', () => ({
-  loadWorkspace: vi.fn(), registerTeam: vi.fn(), publishEvent: vi.fn(),
+  loadWorkspace: vi.fn(), addNamedParticipant: vi.fn(), confirmAddedParticipant: vi.fn(), publishEvent: vi.fn(),
   readAnswer: vi.fn(), saveAnswer: vi.fn(), readSchedule: vi.fn(),
 }));
+
+vi.mock('next/navigation',()=>({useRouter:()=>({push:vi.fn(),replace:vi.fn(),refresh:vi.fn()})}));
 
 const team = {id: 'B', name: '架空サークル', participantId: 'P2'};
 const names = Array.from({length: 10}, (_, i) => '架空参加者' + (i + 1));
@@ -64,24 +66,10 @@ describe('new team workspace with synthetic action results', () => {
       element.dispatchEvent(new Event(element instanceof HTMLSelectElement ? 'change' : 'input', {bubbles: true}));
     });
   }
-  function fillRoster() {
-    input('form input', team.name);
-    input('textarea', names.join('\n'));
-    input('form select', '1');
-    act(() => container.querySelector<HTMLInputElement>('input[type=checkbox]')!.click());
-  }
-
-  it('registers a self-selected row among ten names and publishes a single event in JST', async () => {
-    vi.mocked(registerTeam).mockResolvedValue({id: team.id});
+  it('preserves the previously self-linked ten-person workspace and single-event publication', async () => {
     vi.mocked(publishEvent).mockResolvedValue({id: occurrence.occurrenceId});
-    vi.mocked(loadWorkspace).mockResolvedValueOnce(registered).mockResolvedValueOnce(published);
-    render(empty);
-    fillRoster();
-    expect(container.textContent).toContain('ほかの参加者への招待や通知は送られません');
-    expect(container.textContent).not.toMatch(/生年月日|学年|家族/);
-    await click('自分を連携してチームを作成');
-    expect(registerTeam).toHaveBeenCalledExactlyOnceWith(team.name, names, 1);
-    expect(loadWorkspace).toHaveBeenCalledWith(team.id);
+    vi.mocked(loadWorkspace).mockResolvedValueOnce(published);
+    render(registered);
     expect(container.querySelectorAll('li')).toHaveLength(10);
     expect(container.querySelector('form select')).toBeNull();
     await click('予定を作成');
@@ -101,30 +89,34 @@ describe('new team workspace with synthetic action results', () => {
     expect(container.querySelectorAll('[aria-label="出欠回答"]')).toHaveLength(1);
   });
 
-  it('invalidates self confirmation after any roster edit and rejects oversized lists', () => {
+  it('offers one canonical team creation route from an empty workspace', () => {
     render(empty);
-    fillRoster();
-    const submit = button('自分を連携してチームを作成');
-    expect(submit.disabled).toBe(false);
-    input('textarea', [...names].reverse().join('\n'));
-    expect(container.querySelector<HTMLSelectElement>('form select')?.value).toBe('');
-    expect(container.querySelector('input[type=checkbox]')).toBeNull();
-    expect(submit.disabled).toBe(true);
-    input('textarea', Array(31).fill('架空参加者').join('\n'));
-    expect(container.querySelector('[role=alert]')?.textContent).toContain('30人まで');
-    expect(registerTeam).not.toHaveBeenCalled();
+    const create = [...container.querySelectorAll('a')].find(a=>a.textContent==='チームを作成');
+    expect(create?.getAttribute('href')).toBe('/teams/create');
+    expect(container.querySelector('form')).toBeNull();
+    expect(container.textContent).not.toContain('自分を連携してチームを作成');
   });
 
-  it('requires a read after an uncertain registration, without resubmitting it', async () => {
-    vi.mocked(registerTeam).mockResolvedValue({error: '登録結果は未確認です。', unknown: true});
-    vi.mocked(loadWorkspace).mockResolvedValue(registered);
-    render(empty);
-    fillRoster();
-    await click('自分を連携してチームを作成');
-    expect(button('自分を連携してチームを作成').disabled).toBe(true);
-    await click('再読み込み');
-    expect(registerTeam).toHaveBeenCalledTimes(1);
-    expect(container.querySelectorAll('li')).toHaveLength(10);
+  it('operator starts with zero participants and confirms an uncertain name addition without resubmitting', async () => {
+    const operator = {...team, participantId:null};
+    const emptyRoster = {...registered,teams:[operator],roster:ready({...roster.value,rows:[]})};
+    vi.mocked(addNamedParticipant).mockResolvedValue({state:'unknown',message:'結果を確認してください。'});
+    vi.mocked(confirmAddedParticipant).mockResolvedValue({state:'confirmed',teamId:team.id,participantId:'P1'});
+    vi.mocked(loadWorkspace).mockResolvedValue({...emptyRoster,roster:ready({...roster.value,rows:[roster.value.rows[0]!]})});
+    render(emptyRoster);
+    expect(container.textContent).toContain('まだメンバーがいません');
+    expect(container.querySelectorAll('li')).toHaveLength(0);
+    input('form input','架空参加者1');
+    await click('メンバーを追加');
+    expect(addNamedParticipant).toHaveBeenCalledTimes(1);
+    expect((container.querySelector('form input') as HTMLInputElement).value).toBe('架空参加者1');
+    expect(button('メンバーを追加')).toBeUndefined();
+    await click('結果を確認');
+    expect(addNamedParticipant).toHaveBeenCalledTimes(1);
+    expect(confirmAddedParticipant).toHaveBeenCalledWith(team.id,vi.mocked(addNamedParticipant).mock.calls[0]?.[2],'架空参加者1');
+    expect(loadWorkspace).toHaveBeenCalledWith(team.id);
+    expect(container.querySelectorAll('li')).toHaveLength(1);
+    expect(container.querySelector('[aria-label="出欠回答"]')).toBeNull();
   });
 
   it('uses confirmed counts, preserves the answer if counts fail and restores both on reload', async () => {

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, it, vi } from 'vitest';
-import { loadWorkspace, publishEvent, registerTeam, saveAnswer } from '@/app/attendance-next/actions';
+import { loadWorkspace, publishEvent, registerTeam, saveAnswer, createNamedTeam, addNamedParticipant, confirmAddedParticipant, confirmCreatedTeam } from '@/app/attendance-next/actions';
 
 const client = vi.hoisted(() => vi.fn());
 vi.mock('@/utils/supabase/server', () => ({createClient: client}));
@@ -14,6 +14,9 @@ const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/;
 type WorkspaceResult = {
   teams: {id: string; name: string; participantId: string}[];
   register: string;
+  'team-create': string;
+  'participant-add': string;
+  'participant-result': { id?:string; teamId?:string; name?:string };
   publish: string;
   roster: DatedRosterDbRow[];
   schedule: ScheduleDbRow[];
@@ -47,6 +50,7 @@ async function install(sql: LocalSql) {
     CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT '{}'::jsonb $$;
   `);
   await sql(readFileSync('supabase/migrations/20261230104855_attendance_next_workspace.sql', 'utf8'));
+  await sql(readFileSync('supabase/migrations/20261230135220_attendance_w1_name_only_roster.sql', 'utf8'));
 }
 async function prepare(sql: LocalSql) {
   await install(sql);
@@ -174,6 +178,7 @@ it('runs the product server actions through the workspace RPC with synthetic ide
     const initial = await loadWorkspace(teamId);
     expect(initial.error).toBeUndefined();
     const participantId = initial.teams[0]!.participantId;
+    if (!participantId) throw Error('本人の参加者を確認できません。');
     const key = {teamId, participantId, occurrenceId:publication.id};
     if (initial.roster.state !== 'ready') throw Error(initial.roster.message);
     expect(initial.roster.value.rows.find(p=>p.participantId===participantId)?.name).toBe('登録者5');
@@ -195,4 +200,45 @@ it('runs the product server actions through the workspace RPC with synthetic ide
     client.mockReset();
     await db.close();
   }
+});
+
+it('W1 creates an ordinary operator-only empty team, adds same-name rows and restores the exact IDs', async () => {
+  const db=await emptyDatabase();
+  try {
+    await install(db.sql);
+    const call=workspace(db.sql, owner);
+    const rpc=vi.fn(async (_name:string, input:{op:keyof WorkspaceResult;payload:object})=> {
+      try { return {data:await call(input.op,input.payload),error:null}; }
+      catch { return {data:null,error:'unavailable'}; }
+    });
+    client.mockResolvedValue({auth:{getUser:vi.fn().mockResolvedValue({data:{user:{id:owner}},error:null})},rpc});
+    const requestA='71000000-0000-4000-8000-000000000021';
+    const requestB='71000000-0000-4000-8000-000000000022';
+    const addA='71000000-0000-4000-8000-000000000031';
+    const addB='71000000-0000-4000-8000-000000000032';
+    expect((await createNamedTeam('　',requestA)).state).toBe('rejected');
+    const a=await createNamedTeam('架空チーム A',requestA);
+    const b=await createNamedTeam('架空チーム B',requestB);
+    if(a.state!=='confirmed'||b.state!=='confirmed') throw Error('通常保存結果が未確定。');
+    expect(a.teamId).not.toBe(b.teamId);
+    expect(await confirmCreatedTeam(requestA,'架空チーム A')).toEqual(a);
+    const empty=await loadWorkspace(a.teamId);
+    expect(empty.teams.find(t=>t.id===a.teamId)).toMatchObject({participantId:null});
+    expect(empty.roster).toMatchObject({state:'ready',value:{teamId:a.teamId,rows:[],nextCursor:null}});
+    expect(empty.answers).toEqual([]);
+    expect((await addNamedParticipant(a.teamId,'　',addA)).state).toBe('rejected');
+    const first=await addNamedParticipant(a.teamId,'架空参加者',addA);
+    const second=await addNamedParticipant(a.teamId,'架空参加者',addB);
+    if(first.state!=='confirmed'||second.state!=='confirmed') throw Error('氏名追加結果が未確定。');
+    expect(first.participantId).not.toBe(second.participantId);
+    expect(await confirmAddedParticipant(a.teamId,addA,'架空参加者')).toEqual(first);
+    await db.restart();
+    const restored=await loadWorkspace(a.teamId), unchanged=await loadWorkspace(b.teamId);
+    if(restored.roster.state!=='ready'||unchanged.roster.state!=='ready') throw Error('名簿を再訪できません。');
+    expect(restored.roster.value.teamId).toBe(a.teamId);
+    expect(restored.roster.value.rows.map(row=>row.participantId).sort()).toEqual([first.participantId,second.participantId].sort());
+    expect(restored.roster.value.rows.map(row=>row.name)).toEqual(['架空参加者','架空参加者']);
+    expect(restored.teams.find(t=>t.id===a.teamId)?.participantId).toBeNull();
+    expect(unchanged.roster.value).toMatchObject({teamId:b.teamId,rows:[]});
+  } finally { await db.close(); }
 });

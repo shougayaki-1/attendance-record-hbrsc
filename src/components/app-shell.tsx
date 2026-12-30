@@ -1,5 +1,7 @@
 "use client";
 
+import type { Team as NextTeam } from "@/app/attendance-next/actions";
+import type { ReadResult } from "@/lib/attendance-next/data-port";
 import { usePathname } from "next/navigation";
 import { SidebarContent } from "./sidebar-content";
 import { MobileNav } from "./mobile-nav";
@@ -15,9 +17,10 @@ type Props = {
     unreadCount: number;
     teams: Pick<Team, 'id' | 'name' | 'logo_url'>[];
     globalData: GlobalData;
+    nextTeams?: ReadResult<NextTeam[]>;
 };
 
-export function AppShell({ children, email, permissions, unreadCount, teams, globalData }: Props) {
+export function AppShell({ children, email, permissions, unreadCount, teams, globalData, nextTeams }: Props) {
     const pathname = usePathname();
 
     // 全画面表示したいパス（サイドバーなどを隠す）
@@ -42,6 +45,7 @@ export function AppShell({ children, email, permissions, unreadCount, teams, glo
                     permissions={permissions}
                     unreadCount={unreadCount}
                     teams={teams}
+                    nextTeams={nextTeams}
                     globalData={globalData}
                 />
             </aside>
@@ -62,6 +66,7 @@ export function AppShell({ children, email, permissions, unreadCount, teams, glo
             </div>
 
             <MobileNav
+                nextTeams={nextTeams}
                 email={email}
                 permissions={permissions}
                 unreadCount={unreadCount}

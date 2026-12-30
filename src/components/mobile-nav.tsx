@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import type { Team as NextTeam } from "@/app/attendance-next/actions";
+import type { ReadResult } from "@/lib/attendance-next/data-port";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { LayoutDashboard, Calendar, Bell, Menu } from "lucide-react";
@@ -18,9 +20,10 @@ type Props = {
     unreadCount: number;
     teams: Pick<Team, 'id' | 'name' | 'logo_url'>[];
     globalData: GlobalData;
+    nextTeams?: ReadResult<NextTeam[]>;
 };
 
-export function MobileNav({ email, permissions, unreadCount, teams, globalData }: Props) {
+export function MobileNav({ email, permissions, unreadCount, teams, globalData, nextTeams }: Props) {
     const pathname = usePathname();
     const [open, setOpen] = useState(false);
 
@@ -88,6 +91,7 @@ export function MobileNav({ email, permissions, unreadCount, teams, globalData }
                         </SheetHeader>
 
                         <SidebarContent
+                            nextTeams={nextTeams}
                             email={email}
                             permissions={permissions}
                             unreadCount={unreadCount}
