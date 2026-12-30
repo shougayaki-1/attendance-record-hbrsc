@@ -13,6 +13,8 @@ import { format as fnsFormat, parseISO } from "date-fns";
 import { useListState } from "@/features/attendance-navigation/use-list-state";
 import { mergeDisplayRows,dateKeys,calendarDateKey } from "@/features/attendance-navigation/presentation";
 import { detailHref } from "@/features/attendance-navigation/navigation";
+import type { ReadResult,ScheduleRead } from "@/lib/attendance-next/data-port";
+import { nextScheduleRows } from "@/features/attendance-navigation/next-schedule-display";
 import type { EventWithMyAttendance } from "@/types/app";
 import { projectScheduleRows, type ProductScheduleRow, type ProductCalendarMarker } from "@/features/attendance-integration/product-schedule-display";
 
@@ -21,18 +23,21 @@ type Props = {
     calendarEvents?: ProductCalendarMarker[];
     teams: { id: string; name: string }[];
     isTeamContext?: boolean;
+    /** Future source must be selected and supplied by the ordinary server boundary. */
+    nextSchedule?:ReadResult<ScheduleRead>;
 };
 
 const EventCard=memo(function EventCard({event,isTeamContext,href}:{event:ProductScheduleRow;isTeamContext:boolean;href:string}) {
         const isOptimistic=event.id.startsWith('temp-');
         const hideTime=shouldHideTime(event.start_at,event.end_at);
         const status=event.myAttendance ? (event.myAttendance.required>0?(event.myAttendance.completed>=event.myAttendance.required?'回答済み':`未回答 ${event.myAttendance.required-event.myAttendance.completed}人`):'回答対象なし') : null;
-        const content=<><div className="min-w-0 space-y-1"><div className="text-sm text-slate-600">{formatJst(event.start_at,'M/d(E)')}{!hideTime && ` ${formatJst(event.start_at,'HH:mm')}`}{!isTeamContext&&event.teams&&` · ${event.teams.name}`}</div><div className="break-words font-medium">{event.title}</div>{event.location&&<div className="break-words text-sm text-slate-600">{event.location}</div>}</div><div className="flex shrink-0 items-center gap-2 text-sm text-slate-700">{isOptimistic?'作成中':status}<ChevronRight className="size-4" aria-hidden/></div></>;
+        const displayStatus=event.responseSummary?`回答 ${event.responseSummary.answered}/${event.responseSummary.target}人`:status;
+        const content=<><div className="min-w-0 space-y-1"><div className="text-sm text-slate-600">{formatJst(event.start_at,'M/d(E)')}{!hideTime && ` ${formatJst(event.start_at,'HH:mm')}`}{!isTeamContext&&event.teams&&` · ${event.teams.name}`}</div><div className="break-words font-medium">{event.title}</div>{event.location&&<div className="break-words text-sm text-slate-600">{event.location}</div>}</div><div className="flex shrink-0 items-center gap-2 text-sm text-slate-700">{isOptimistic?'作成中':displayStatus}<ChevronRight className="size-4" aria-hidden/></div></>;
         const cls="flex min-h-14 flex-wrap items-center justify-between gap-2 rounded-md px-3 py-3 hover:bg-slate-50 border-b last:border-b-0";
         return isOptimistic?<div className={cls}>{content}</div>:<Link className={cls} href={href} prefetch={false}>{content}</Link>;
 });
 
-export function EventsClient({ events, calendarEvents = [], teams, isTeamContext = false }: Props) {
+export function EventsClient({ events, calendarEvents = [], teams, isTeamContext = false,nextSchedule }: Props) {
     const {pathname,state,query,update}=useListState(teams.map(t=>t.id));
     const filterTeamId = state.team;
     const viewMode = state.view;
@@ -68,20 +73,22 @@ export function EventsClient({ events, calendarEvents = [], teams, isTeamContext
         });
     }, [events]);
 
+    const supplied=useMemo(()=>nextSchedule?nextScheduleRows(nextSchedule):events,[events,nextSchedule]);
     const mergedEvents = useMemo(() => {
-        return mergeDisplayRows(optimisticEvents,events);
-    }, [events, optimisticEvents]);
+        return nextSchedule?(supplied??[]):mergeDisplayRows(optimisticEvents,supplied??[]);
+    }, [supplied, optimisticEvents,nextSchedule]);
 
     const filteredEvents = useMemo(()=>mergedEvents.filter(e => filterTeamId === "all" || e.team_id === filterTeamId),[mergedEvents,filterTeamId]);
 
-    const calendarMarkers=useMemo(()=>dateKeys((calendarEvents.length>0?calendarEvents:mergedEvents)
-      .filter(e=>filterTeamId==="all"||e.team_id===filterTeamId).map(e=>e.start_at)),[calendarEvents,mergedEvents,filterTeamId]);
+    const calendarMarkers=useMemo(()=>dateKeys((!nextSchedule&&calendarEvents.length>0?calendarEvents:mergedEvents)
+      .filter(e=>filterTeamId==="all"||e.team_id===filterTeamId).map(e=>e.start_at)),[calendarEvents,mergedEvents,filterTeamId,nextSchedule]);
     const eventDays=useMemo(()=>Array.from(calendarMarkers).map(key=>parseISO(key)),[calendarMarkers]);
     const selectedDayEvents=useMemo(()=>filteredEvents.filter(e=>calendarDateKey(e.start_at)===state.date),[filteredEvents,state.date]);
     const calendarHasUnloaded=calendarMarkers.has(state.date)&&selectedDayEvents.length===0;
 
 
 
+    if(nextSchedule&&nextSchedule.state!=='ready')return <p role="status" className="p-4 text-sm">予定の取得を確認できません。</p>;
     return (
         <div className="space-y-4">
             <div className="flex flex-wrap justify-between items-center gap-2 py-2">
@@ -98,6 +105,7 @@ export function EventsClient({ events, calendarEvents = [], teams, isTeamContext
                 </Tabs>
             </div>
 
+            {nextSchedule?.state==='ready'&&nextSchedule.value.nextCursor&&<p className="text-sm text-slate-600">次の予定ページがあります。現在の読込み範囲を表示しています。</p>}
             {viewMode === "list" ? (
                 <div className="overflow-hidden rounded-lg border bg-white">{filteredEvents.length > 0 ? filteredEvents.map(e => <EventCard key={e.id} event={e} isTeamContext={isTeamContext} href={detailHref(e.id,'/events',pathname,query)} />) : <div className="text-center p-4 text-sm text-slate-600">現在の一覧ページに該当する予定はありません</div>}</div>
             ) : (
