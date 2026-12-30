@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from 'react';
 import { CalendarDays, ChevronLeft, ChevronRight, Home, Settings, Users, Megaphone, ListChecks, UserRound } from 'lucide-react';
-import { workspaceAttendanceModel, type WorkspaceStore } from '@/features/attendance-integration/workspace-store';
+import type { WorkspaceStore } from '@/features/attendance-integration/workspace-store';
+import { workspaceAttendanceModel } from '@/features/attendance-integration/workspace-model';
 import { S01_ACCOUNTS } from '@/features/attendance-integration/s01';
 import { applyRosterToStore } from '@/features/attendance-roster/persisted';
 import { RosterWorkspace } from '@/features/attendance-roster/roster-workspace';
@@ -130,7 +131,7 @@ export function Workspace({store}:{store:WorkspaceStore}) {
   function answerRows(v:EventView, onlyPending=false) {
     const ids=onlyPending?v.view.unfinishedIds:v.view.responseIds;
     return ids.map(id=><EventAnswerRow key={v.record.occurrence.id+':'+id} record={v.record} participantId={id} participantName={displayName(id)} now={now}
-      onAnswer={input=>eventCommand({kind:'answer',occurrenceId:v.record.occurrence.id,input},'回答を保存しました。')}/>);
+      onDirtyChange={setDirty} onAnswer={input=>eventCommand({kind:'answer',occurrenceId:v.record.occurrence.id,input},'回答を保存しました。')}/>);
   }
   function row(v:EventView){
     const {record,view,counts}=v;
@@ -169,7 +170,7 @@ export function Workspace({store}:{store:WorkspaceStore}) {
         {form?<><button className={styles.back} onClick={()=>{if(window.confirm('保存していない入力を破棄しますか？')){setForm(undefined);setDirty(false);setEditingExisting(false);}}}><ChevronLeft aria-hidden size={18}/>予定に戻る</button>
           <Suspense fallback={<p>予定の編集を準備中…</p>}><EventEditor key={form.id} roster={roster} draft={form} now={now} editing={editingExisting}
             onCancel={()=>{if(window.confirm('保存していない入力を破棄しますか？')){setForm(undefined);setDirty(false);setEditingExisting(false);}}}
-            onSave={saveEvent} onSaveDraft={editingExisting?undefined:draft=>{const result=eventCommand({kind:'draft-save',draft},'下書きを保存しました。');if(result.ok){setForm(undefined);setDirty(false);}}}/></Suspense></>:
+            onDirtyChange={setDirty} onSave={saveEvent} onSaveDraft={editingExisting?undefined:draft=>{const result=eventCommand({kind:'draft-save',draft},'下書きを保存しました。');if(result.ok){setForm(undefined);setDirty(false);}}}/></Suspense></>:
           detail?<><button className={styles.back} onClick={()=>routeTo(moveTo(route,'schedule'))}><ChevronLeft size={18} aria-hidden/>予定に戻る</button>
             <article className={styles.panel}>
               <div className={styles.subtle}>{team?.name} · {statusText[detail.record.occurrence.status]}</div><h1>{detail.record.occurrence.title}</h1>
