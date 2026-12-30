@@ -35,7 +35,7 @@ export function makeSchoolRoster(): RosterState {
   state = confirmed(state,"synthetic-school",commands);
   return state;
 }
-export function makeSizedRoster(count: 80 | 300): RosterState {
+export function makeSizedRoster(count: 20 | 80 | 300): RosterState {
   const empty = newRoster(DEMO_TEAM_ID, "架空大規模クラブ");
   return confirmed(empty, "synthetic-size-"+count, Array.from({length:count},(_,index)=>({
     kind:"participant-add",id:"P"+String(index+1).padStart(3,"0"),
