@@ -1,10 +1,15 @@
 import { describe,expect,it } from "vitest";
-import { createWorkspaceStore,newWorkspace,type WorkspaceStore,type WorkspaceStorage } from "@/features/attendance-integration/workspace-store";
+import { mkdtempSync,readFileSync,rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileWorkspaceStorage } from "@/features/attendance-integration/workspace-file";
+import { workspaceAttendanceModel } from "@/features/attendance-integration/workspace-model";
+import { createWorkspaceStore,type WorkspaceStore,type WorkspaceStorage } from "@/features/attendance-integration/workspace-store";
 import { eventWorkspaceCommand } from "@/features/attendance-preview/events/persisted";
-import { makeDraft,counts,resolveTargets,type EventRecord } from "@/features/attendance-preview/events/model";
+import { makeDraft,counts,resolveTargets } from "@/features/attendance-preview/events/model";
 import { projectDatedRoster } from "@/features/attendance-preview/events/fixtures";
 import { gradeAt } from "./grade";
-import { activeGroups,activeParticipant,queryRoster,type RosterCommand,type RosterState } from "./model";
+import { activeGroups,activeParticipant,queryRoster,type RosterCommand } from "./model";
 import { makeSchoolRoster,makeSizedRoster } from "./fixtures";
 import { inspectCsv,exportRosterCsv } from "./csv";
 import { applyRosterToStore } from "./persisted";
@@ -174,5 +179,64 @@ describe("shared synthetic persistent roster / year acceptance",()=>{
     assertOk(applyRosterToStore(store,request));expect(f.counts().writes).toBe(writes+1);
     assertOk(applyRosterToStore(f.reopen(),request));expect(f.counts().writes).toBe(writes+1);
     expect(f.reopen().getSnapshot().roster?.participants.length).toBe(71);
+  });
+});
+
+describe("隔離した実ファイルの再訪と不明状態の確認",()=>{
+  it("同一合成JSONからチーム、10人、学年、複数所属、開催確定履歴を新しいstoreで取得",async()=>{
+    const dir=mkdtempSync(join(tmpdir(),"attendance-roster-synthetic-"));
+    const file=join(dir,"workspace.json");
+    try{
+      const open=()=>createWorkspaceStore(fileWorkspaceStorage(file));
+      const first=open();
+      assertOk(applyRosterToStore(first,{kind:"create",operationId:"start",id:"synthetic-file-team",name:"架空ファイルクラブ"}));
+      change(first,"ten",Array.from({length:10},(_,i)=>({kind:"participant-add",id:"P"+(i+1),input:{name:"参加者"+(i+1)},from:sampleDay})));
+      const second=open();
+      expect(second.getSnapshot().roster?.team.name).toBe("架空ファイルクラブ");
+      expect((await workspaceAttendanceModel(second).roster({teamId:"synthetic-file-team",onDate:sampleDay})).items.length).toBe(10);
+      const team=second.getSnapshot().roster!.team;
+      change(second,"settings-group",[
+        {kind:"team",name:team.name,gradeEnabled:true,defaultAudience:team.defaultAudience,defaultLateNewTarget:team.defaultLateNewTarget,shareApprovalRequired:false},
+        {kind:"group",group:{id:"A",name:"A班"}},{kind:"category",category:{id:"training",name:"練習"}},
+        {kind:"group",group:{id:"GK",name:"GK班",categoryId:"training"}},
+        {kind:"participant-edit",id:"P4",input:{name:"参加者4",manualGrade:{baseYear:2026,grade:4}}},
+        {kind:"membership",id:"P4",groupIds:["A","GK"],effective:sampleDay},
+      ]);
+      const third=open(),roster=third.getSnapshot().roster!;
+      expect(activeGroups(roster,"P4","2027-04-01")).toEqual(["A","GK"]);
+      expect(gradeAt(roster.participants.find(p=>p.id==="P4")!,"2027-04-01")).toBe(5);
+      const draft={...makeDraft(roster.team,"file-event","2027-01-07T00:00:00Z"),title:"架空練習",targetPlan:{mode:"all" as const}};
+      eventCommand(third,{kind:"publish",draft});
+      eventCommand(third,{kind:"answer",occurrenceId:"file-event",input:{participantId:"P4",status:"present"}});
+      eventCommand(third,{kind:"clock",now:"2027-01-07T00:00:00Z"});
+      const fourth=open();
+      change(fourth,"retire-after",[{kind:"participant-leave",id:"P4",until:"2027-01-08"}]);
+      const frozen=event(open(),"file-event");
+      expect(persistedFinalCounts(frozen)).toMatchObject({target:10,answered:1,plannedPresent:1});
+      expect(projectFinalHistory(frozen)?.snapshot.members.find(m=>m.participantId==="P4")).toMatchObject({grade:4,groupIds:["A","GK"]});
+      expect(JSON.parse(readFileSync(file,"utf8")).events.length).toBe(1);
+      expect(JSON.parse(readFileSync(file,"utf8")).finalOccurrences).toBeUndefined();
+    }finally{rmSync(dir,{recursive:true,force:true});}
+  });
+  it("保存後の読戻しが失敗したら未確定表示、再訪で確認するまで新規保存しない",()=>{
+    let saved:string|null=null, fail=false,pending=false;
+    const storage:WorkspaceStorage={
+      read(){if(pending&&fail) throw new Error("synthetic read-back failure");return saved;},
+      write(json){saved=json;pending=true;},
+    };
+    const store=createWorkspaceStore(storage);
+    assertOk(applyRosterToStore(store,{kind:"create",operationId:"initial",id:"synthetic-recovery",name:"架空再開"}));
+    pending=false;fail=true;
+    const request={kind:"change" as const,operationId:"save-once",expectedRevision:store.getSnapshot().roster!.revision,commands:[
+      {kind:"participant-add" as const,id:"P1",input:{name:"架空の選手"},from:sampleDay},
+    ]};
+    expect(applyRosterToStore(store,request).state).toBe("rejected");
+    expect(store.getSnapshot().roster?.participants).toHaveLength(0);
+    expect(applyRosterToStore(store,request).state).toBe("rejected");
+    fail=false;
+    expect(store.reload().state).toBe("confirmed");
+    expect(store.getSnapshot().roster?.participants).toHaveLength(1);
+    expect(applyRosterToStore(store,request).state).toBe("unchanged");
+    expect(store.getSnapshot().roster?.participants).toHaveLength(1);
   });
 });
