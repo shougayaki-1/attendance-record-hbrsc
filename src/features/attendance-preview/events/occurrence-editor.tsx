@@ -30,7 +30,7 @@ export interface OccurrenceEditorProps {
   editing?: boolean;
   onDirtyChange?: (dirty:boolean) => void;
 }
-export function OccurrenceEditor({roster, draft, now, onSave, onCancel, onSaveDraft, editing=false}: OccurrenceEditorProps) {
+export function OccurrenceEditor({roster, draft, now, onSave, onCancel, onSaveDraft, editing=false, onDirtyChange}: OccurrenceEditorProps) {
   const [form, setForm] = useState(draft);
   const [error, setError] = useState("");
   const [advanced, setAdvanced] = useState(false);
