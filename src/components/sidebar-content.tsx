@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import type { Team as NextTeam } from "@/app/attendance-next/actions";
 import type { ReadResult } from "@/lib/attendance-next/data-port";
+import { createTeamReturnPath } from "@/lib/attendance-next/creation-route";
 import { usePathname, useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -188,8 +189,8 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                                     <Link href="/teams/create" onClick={event=>{
                                         if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey) return;
                                         event.preventDefault();
-                                        const teamId=pathname==="/attendance-next" ? new URLSearchParams(window.location.search).get("teamId") : null;
-                                        router.push("/teams/create"+(teamId?"?teamId="+encodeURIComponent(teamId):pathname==="/"? "?from=home":""));
+                                        const returnTo=createTeamReturnPath(pathname+window.location.search);
+                                        router.push("/teams/create"+(returnTo?"?returnTo="+encodeURIComponent(returnTo):""));
                                         onNavClick?.();
                                     }}>
                                         <div className="w-8 h-8 rounded-full border-2 border-dashed border-slate-300 flex items-center justify-center flex-shrink-0">

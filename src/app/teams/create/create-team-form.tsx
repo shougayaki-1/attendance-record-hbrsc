@@ -5,9 +5,9 @@ import {Button} from '@/components/ui/button';
 import {NameOperationForm} from '@/components/attendance-next/name-operation-form';
 import {createNamedTeam,confirmCreatedTeam} from '@/app/attendance-next/actions';
 
-export function CreateNamedTeamForm({cancelHref}:{cancelHref:string}) {
+export function CreateNamedTeamForm({cancelHref,accountScope}:{cancelHref:string;accountScope:string}) {
   const router=useRouter();
-  return <NameOperationForm label="チーム名" submitLabel="作成"
+  return <NameOperationForm operationKey={accountScope?accountScope+":create":""} label="チーム名" submitLabel="作成"
     save={createNamedTeam} verify={confirmCreatedTeam}
     cancel={<Button variant="outline" asChild><Link href={cancelHref}>キャンセル</Link></Button>}
     onConfirmed={result=>{

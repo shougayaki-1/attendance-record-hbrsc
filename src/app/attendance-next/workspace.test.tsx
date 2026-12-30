@@ -46,6 +46,7 @@ describe('new team workspace with synthetic action results', () => {
   beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.resetAllMocks();
+    sessionStorage.clear();
     container = document.body.appendChild(document.createElement('div'));
     root = createRoot(container);
   });
@@ -55,7 +56,7 @@ describe('new team workspace with synthetic action results', () => {
     vi.unstubAllGlobals();
   });
   const render = (value: Workspace) => act(() => root.render(
-    <ConfirmProvider><AttendanceWorkspace initial={value}/></ConfirmProvider>,
+    <ConfirmProvider><AttendanceWorkspace initial={value} accountScope="synthetic-account"/></ConfirmProvider>,
   ));
   const button = (label: string) => [...container.querySelectorAll('button')].find(item => item.textContent === label)!;
   const click = (label: string) => act(async () => button(label).click());
@@ -102,10 +103,13 @@ describe('new team workspace with synthetic action results', () => {
     const emptyRoster = {...registered,teams:[operator],roster:ready({...roster.value,rows:[]})};
     vi.mocked(addNamedParticipant).mockResolvedValue({state:'unknown',message:'結果を確認してください。'});
     vi.mocked(confirmAddedParticipant).mockResolvedValue({state:'confirmed',teamId:team.id,participantId:'P1'});
-    vi.mocked(loadWorkspace).mockResolvedValue({...emptyRoster,roster:ready({...roster.value,rows:[roster.value.rows[0]!]})});
+    vi.mocked(loadWorkspace).mockResolvedValueOnce({...emptyRoster,error:'名簿を再読できません。'})
+      .mockResolvedValueOnce({...emptyRoster,roster:ready({...roster.value,rows:[roster.value.rows[0]!]})});
     render(emptyRoster);
     expect(container.textContent).toContain('まだメンバーがいません');
     expect(container.querySelectorAll('li')).toHaveLength(0);
+    expect(container.querySelector('aside h2')?.textContent).toBe('名簿');
+    expect(container.querySelector('aside')!.compareDocumentPosition(container.querySelector('[aria-label="予定と出欠"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     input('form input','架空参加者1');
     await click('メンバーを追加');
     expect(addNamedParticipant).toHaveBeenCalledTimes(1);
@@ -115,6 +119,13 @@ describe('new team workspace with synthetic action results', () => {
     expect(addNamedParticipant).toHaveBeenCalledTimes(1);
     expect(confirmAddedParticipant).toHaveBeenCalledWith(team.id,vi.mocked(addNamedParticipant).mock.calls[0]?.[2],'架空参加者1');
     expect(loadWorkspace).toHaveBeenCalledWith(team.id);
+    expect(container.querySelectorAll('li')).toHaveLength(0);
+    expect(container.textContent).toContain('保存した結果を表示できません');
+    expect((container.querySelector('form input') as HTMLInputElement).value).toBe('架空参加者1');
+    await click('結果を確認');
+    expect(addNamedParticipant).toHaveBeenCalledTimes(1);
+    expect(confirmAddedParticipant).toHaveBeenCalledTimes(2);
+    expect(loadWorkspace).toHaveBeenCalledTimes(2);
     expect(container.querySelectorAll('li')).toHaveLength(1);
     expect(container.querySelector('[aria-label="出欠回答"]')).toBeNull();
   });

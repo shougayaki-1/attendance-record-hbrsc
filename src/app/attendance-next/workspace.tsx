@@ -61,7 +61,7 @@ function Publication({teamId, busy, submit, cancel}: FormProps & {teamId: string
   </form>;
 }
 
-export function AttendanceWorkspace({initial}: {initial: Workspace}) {
+export function AttendanceWorkspace({initial,accountScope}: {initial: Workspace;accountScope:string}) {
   const confirm = useConfirm();
   const router = useRouter();
   const eventList = useRef<HTMLElement>(null);
@@ -178,6 +178,27 @@ export function AttendanceWorkspace({initial}: {initial: Workspace}) {
     }
   }
 
+  const rosterPanel=team ? <aside className={panel}>
+        <h2 className="flex items-center gap-2 text-lg font-semibold"><Users aria-hidden className="size-5"/>名簿</h2>
+        {people ? <>
+          <NextRosterPage page={projectNextRosterPage(people, {gradeEnabled: false})}/>
+          <NameOperationForm key={team.id} operationKey={accountScope?accountScope+":add:"+team.id:""} label="氏名" submitLabel="メンバーを追加" disabled={disabled}
+            save={(name,requestId)=>addNamedParticipant(team.id,name,requestId)}
+            verify={(name,requestId)=>confirmAddedParticipant(team.id,requestId,name)}
+            onConfirmed={async result=>{
+              if (result.teamId!==team.id || !result.participantId) throw Error();
+              const latest=await loadWorkspace(team.id);
+              if (latest.error || latest.teamId!==team.id || latest.roster.state!=='ready' ||
+                latest.roster.value.teamId!==team.id ||
+                !latest.roster.value.rows.some(row=>row.participantId===result.participantId)) throw Error();
+              sequence.current++;
+              setWorkspace(latest);
+              setNotice('メンバーを追加しました。');
+              router.refresh();
+            }}/>
+        </> : <p role="alert">名簿を取得できませんでした。再読み込みしてください。</p>}
+      </aside>:null;
+
   return <div className="mx-auto max-w-5xl space-y-5 px-4 pb-24 pt-5 text-slate-900 sm:p-6">
     <header className="flex flex-wrap items-center justify-between gap-2">
       <h1 className="text-2xl font-bold">チームの出欠</h1>
@@ -205,6 +226,7 @@ export function AttendanceWorkspace({initial}: {initial: Workspace}) {
       <Button asChild><Link href="/teams/create">チームを作成</Link></Button>
     </div>}
     {team && <div key={team.id} className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_18rem]">
+      {!team.participantId && rosterPanel}
       <section ref={eventList} className="min-w-0 space-y-4" aria-label="予定と出欠">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-lg font-semibold">今日以降の予定{events && ' ' + events.rows.length + '件'}</h2>
@@ -245,20 +267,8 @@ export function AttendanceWorkspace({initial}: {initial: Workspace}) {
           </article>;
         })}
       </section>
-      <aside className={panel}>
-        <h2 className="flex items-center gap-2 text-lg font-semibold"><Users aria-hidden className="size-5"/>名簿</h2>
-        {people ? <>
-          <NextRosterPage page={projectNextRosterPage(people, {gradeEnabled: false})}/>
-          <NameOperationForm key={team.id} label="氏名" submitLabel="メンバーを追加" disabled={disabled}
-            save={(name,requestId)=>addNamedParticipant(team.id,name,requestId)}
-            verify={(name,requestId)=>confirmAddedParticipant(team.id,requestId,name)}
-            onConfirmed={async result=>{
-              if (result.teamId!==team.id) return;
-              await update(team.id);
-              router.refresh();
-            }}/>
-        </> : <p role="alert">名簿を取得できませんでした。再読み込みしてください。</p>}
-      </aside>
+      {team.participantId && rosterPanel}
+
     </div>}
   </div>;
 }
