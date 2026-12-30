@@ -19,7 +19,7 @@ REVOKE ALL ON ALL FUNCTIONS IN SCHEMA attendance_next_private FROM PUBLIC, anon,
 ${read('scripts/attendance-local/workspace.sql')}
 COMMIT;
 `;
-const target = 'supabase/migrations/20261230000100_attendance_next_workspace.sql';
+const target = 'supabase/migrations/20261230104855_attendance_next_workspace.sql';
 if (process.argv.includes('--check')) {
   if (read(target) !== migration) throw Error('Workspace migration differs from its sources');
 } else writeFileSync(target, migration);

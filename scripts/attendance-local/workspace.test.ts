@@ -46,7 +46,7 @@ async function install(sql: LocalSql) {
     $$;
     CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT '{}'::jsonb $$;
   `);
-  await sql(readFileSync('supabase/migrations/20261230000100_attendance_next_workspace.sql', 'utf8'));
+  await sql(readFileSync('supabase/migrations/20261230104855_attendance_next_workspace.sql', 'utf8'));
 }
 async function prepare(sql: LocalSql) {
   await install(sql);
