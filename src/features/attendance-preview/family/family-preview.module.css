@@ -65,3 +65,12 @@
 }
 
 .answerRow { display: grid; gap: 10px; border-top: 1px solid var(--border); padding: 12px 0; margin: 8px 0; }
+.embedded { --ink: #182230; --muted: #4d5d6d; --border: #d4dee8; --primary: #2255cc; color: var(--ink); min-width:0; }
+.embedded h2 { font-size:20px; font-weight:650; }
+.embedded h3 { font-size:16px; font-weight:650; }
+.embedded button { cursor:pointer; }
+.embedded button:disabled { opacity:.55; cursor:default; }
+.embedded button:focus-visible,.embedded input:focus-visible,.embedded select:focus-visible { outline:3px solid #2255cc; outline-offset:3px; }
+.embedded select,.embedded input:not([type=checkbox]) { border:1px solid var(--border); border-radius:7px; min-height:44px; max-width:100%; padding:8px; background:#fff; }
+.embedded .panel,.embedded .confirm { margin-bottom:12px; }
+.perspective { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:0 0 12px; }
