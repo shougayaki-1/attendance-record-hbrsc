@@ -1,6 +1,6 @@
 import type {
   DateKey, Enrollment, Group, GroupCategory, GroupMembership, ManualGrade, Participant,
-  ParticipantId, Team, ParticipantSummary, Page, AudienceScope, NewTargetDeadlinePolicy,
+  ParticipantId, Team, ParticipantSummary, Page, AudienceScope, NewTargetDeadlinePolicy, ParticipantLink,
 } from "@/lib/attendance-web/contracts";
 import { academicYear, gradeAt, isActiveAt, validDate } from "./grade";
 
@@ -23,6 +23,7 @@ export interface ParticipantInput {
 export interface RosterRow extends ParticipantSummary {
   active: boolean;
   groupIds: string[];
+  linked?: boolean;
 }
 export interface RosterQuery {
   on: DateKey;
@@ -32,6 +33,8 @@ export interface RosterQuery {
   status?: "active" | "inactive" | "all";
   cursor?: string | null;
   limit?: number;
+  links?: readonly ParticipantLink[];
+  linkStatus?: "linked" | "unlinked";
 }
 export interface RosterPage extends Page<RosterRow> {
   total: number;
@@ -47,8 +50,10 @@ export type RosterCommand =
   | { kind: "category"; category: Pick<GroupCategory, "id" | "name"> }
   | { kind: "membership"; id: string; groupIds: string[]; effective: DateKey };
 export type RosterResult =
-  | { state: "confirmed" | "unchanged"; value: RosterState; writes: number }
-  | { state: "conflict" | "rejected"; message: string };
+  | { state: "confirmed"; value: RosterState; writes: number }
+  | { state: "unchanged"; value: RosterState; writes: number }
+  | { state: "conflict"; message: string }
+  | { state: "rejected"; message: string };
 
 const clean = (name: string) => name.normalize("NFKC").trim().replace(/\s+/g, " ");
 function nameValue(value: string): string {
@@ -57,7 +62,7 @@ function nameValue(value: string): string {
   return name;
 }
 function identifier(value: string) {
-  if (!value || value.length > 150 || /[\s\x00-\x1f]/.test(value)) throw new Error("識別子を確認してください");
+  if (!value || value.length > 150 || (/\s/.test(value) || Array.from(value).some(c=>c.charCodeAt(0)<32))) throw new Error("識別子を確認してください");
   return value;
 }
 function day(value: DateKey) {
@@ -170,7 +175,8 @@ export function changeRoster(state: RosterState, operationId: string, expectedRe
           const person = participantOf(next, command.id);
           const input = validParticipantInput(command.input);
           const changed = { id: person.id, teamId: person.teamId, ...input };
-          if (!same(person, changed)) {
+          if (person.name!==changed.name || person.dateOfBirth!==changed.dateOfBirth
+            || person.manualGrade?.baseYear!==changed.manualGrade?.baseYear || person.manualGrade?.grade!==changed.manualGrade?.grade) {
             next.participants = next.participants.map(p => p.id === person.id && p.teamId === person.teamId ? changed : p);
             writes++;
           }
@@ -229,15 +235,26 @@ export function changeRoster(state: RosterState, operationId: string, expectedRe
 export function queryRoster(state: RosterState, q: RosterQuery): RosterPage {
   day(q.on);
   const query = clean(q.search ?? "").toLocaleLowerCase("ja");
+  const active = new Set(state.enrollments.filter(e=>e.teamId===state.team.id&&isActiveAt(e,q.on)).map(e=>e.participantId));
+  const groupIds = new Set(state.groups.filter(g=>g.teamId===state.team.id).map(g=>g.id));
+  const memberGroups = new Map<string,Set<string>>();
+  for(const membership of state.memberships) {
+    if(membership.teamId!==state.team.id||!groupIds.has(membership.groupId)||!isActiveAt(membership,q.on)) continue;
+    if(!memberGroups.has(membership.participantId)) memberGroups.set(membership.participantId,new Set());
+    memberGroups.get(membership.participantId)!.add(membership.groupId);
+  }
+  const linked = q.links && new Set(q.links.filter(link=>link.teamId===state.team.id&&link.status==="active").map(link=>link.participantId));
   const data = state.participants.filter(p => p.teamId === state.team.id).map(p => ({
     id: p.id, teamId: p.teamId, name: p.name,
     grade: state.team.gradeEnabled ? gradeAt(p, q.on) : undefined,
-    active: activeParticipant(state, p.id, q.on),
-    groupIds: activeGroups(state, p.id, q.on),
+    active: active.has(p.id),
+    groupIds: [...(memberGroups.get(p.id)??[])].sort(),
+    linked: linked?.has(p.id),
   })).filter(row => clean(row.name).toLocaleLowerCase("ja").includes(query)
     && (q.status === "all" || (q.status === "inactive" ? !row.active : row.active))
     && (q.grade === undefined || (q.grade === "unknown" ? row.grade === undefined : q.grade === row.grade))
-    && (!q.group || row.groupIds.includes(q.group)))
+    && (!q.group || row.groupIds.includes(q.group))
+    && (!q.linkStatus || (q.linkStatus==="linked"?row.linked===true:row.linked===false)))
     .sort((a,b) => a.name.localeCompare(b.name,"ja") || a.id.localeCompare(b.id));
   const limit = Math.max(1, Math.min(50, Math.trunc(q.limit ?? 50)));
   const offset = q.cursor ? Math.max(0, data.findIndex(row => row.id === q.cursor) + 1) : 0;
