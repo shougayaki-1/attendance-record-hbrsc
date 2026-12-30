@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { createClient } from "@/utils/supabase/server";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -40,7 +41,7 @@ export async function TeamEventList({ teamId, teamName, logoUrl, userRole }: Pro
         <Card className="lg:col-span-2 border-0 shadow-soft rounded-3xl overflow-hidden bg-white">
             <CardHeader className="border-b bg-slate-50/50 px-5 py-4">
                 <CardTitle className="text-lg font-bold flex items-center gap-2">
-                    <CalendarDays className="h-5 w-5 text-primary" /> Upcoming Events
+                    <CalendarDays className="h-5 w-5 text-primary" /> 次の予定
                 </CardTitle>
             </CardHeader>
             <CardContent className="p-4 md:p-6">
@@ -51,7 +52,7 @@ export async function TeamEventList({ teamId, teamName, logoUrl, userRole }: Pro
                             const hideTime = shouldHideTime(event.start_at, event.end_at);
 
                             return (
-                                <div key={event.id} className="flex gap-4 p-4 border rounded-2xl bg-white hover:border-primary/30 transition-all shadow-sm">
+                                <Link href={`/events/${event.id}`} key={event.id} className="flex gap-3 p-3 border-b bg-white hover:bg-slate-50">
                                     <div className="w-14 h-14 bg-primary-light rounded-xl flex flex-col items-center justify-center text-primary flex-shrink-0 border border-blue-100">
                                         <span className="text-sm font-bold leading-none">{formatJst(event.start_at, "M/d")}</span>
                                         <span className="text-[10px] font-bold opacity-70">{formatJst(event.start_at, "E")}</span>
@@ -73,7 +74,7 @@ export async function TeamEventList({ teamId, teamName, logoUrl, userRole }: Pro
                                             {event.location && <span className="truncate">📍 {event.location}</span>}
                                         </div>
                                     </div>
-                                </div>
+                                </Link>
                             );
                         })}
                     </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useOptimistic, startTransition } from "react";
+import React, { useState, useOptimistic, startTransition, useMemo } from "react";
 import { updateAttendance } from "@/actions/family-actions";
 import { TableHead, TableRow } from "@/components/ui/table";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -12,14 +12,16 @@ import { toast } from "sonner";
 import { TOAST } from "@/lib/messages";
 import { AttendanceSummary } from "./attendance-summary";
 import { AttendanceRow } from "./attendance-row";
-import { AttendanceStats } from "./attendance-stats";
+import dynamic from "next/dynamic";
 import { Attendance, MemberForList } from "@/types/app";
 import { Database } from "@/types/supabase";
 import { GradeConfig } from "@/lib/grade-logic";
-import { buildAttendanceCsvRows, filterMembersByStatus, sortMembersByGradeOrName, sanitizeFileName, triggerCsvDownload } from "@/lib/attendance-utils";
+import { buildAttendanceCsvRows, indexFirstAttendance, filterMembersByStatus, sortMembersByGradeOrName, sanitizeFileName, triggerCsvDownload } from "@/lib/attendance-utils";
 import { List, PieChart, Download, Loader2 } from "lucide-react";
 import { TableVirtuoso } from "react-virtuoso";
 import { format } from "date-fns";
+
+const AttendanceStats = dynamic(() => import("./attendance-stats").then((mod) => mod.AttendanceStats), { ssr: false, loading: () => <p role="status">集計を読み込み中…</p> });
 
 type AttendanceStatus = Database['public']['Enums']['attendance_status'];
 
@@ -37,6 +39,22 @@ type Props = {
     eventTitle?: string;
     eventDate?: string;
 };
+
+// Stable component types avoid remounting the virtual table on filter/answer updates.
+const VirtuosoTable = (props: React.TableHTMLAttributes<HTMLTableElement>) => <table {...props} className="w-full caption-bottom text-sm" style={{ minWidth: "800px" }} />;
+VirtuosoTable.displayName = 'VirtuosoTable';
+
+const VirtuosoTableHead = React.forwardRef<HTMLTableSectionElement, React.HTMLAttributes<HTMLTableSectionElement>>((props, ref) => <thead {...props} ref={ref} className="bg-slate-50/50 [&_tr]:border-b sticky top-0 z-10" />);
+VirtuosoTableHead.displayName = 'VirtuosoTableHead';
+
+const VirtuosoTableRow = (props: React.HTMLAttributes<HTMLTableRowElement>) => <tr {...props} className="border-b transition-colors hover:bg-muted/50 data-[state=selected]:bg-muted" />;
+VirtuosoTableRow.displayName = 'VirtuosoTableRow';
+
+const VirtuosoTableBody = React.forwardRef<HTMLTableSectionElement, React.HTMLAttributes<HTMLTableSectionElement>>((props, ref) => <tbody {...props} ref={ref} className="[&_tr:last-child]:border-0" />);
+VirtuosoTableBody.displayName = 'VirtuosoTableBody';
+
+
+const tableComponents = {Table:VirtuosoTable, TableHead:VirtuosoTableHead, TableRow:VirtuosoTableRow, TableBody:VirtuosoTableBody};
 
 export function AttendanceList({ eventId, members, attendances: initialAttendances, userRole, fMonth, fDay, gradeConfig, teamCategory, readMemberIds, responseDeadline, eventTitle, eventDate }: Props) {
     const [filterStatus, setFilterStatus] = useState("all");
@@ -85,6 +103,8 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
         }
     };
 
+    const attendanceIndex = useMemo(() => indexFirstAttendance(optimisticAttendances), [optimisticAttendances]);
+
     const handleDownloadCsv = async () => {
         setIsDownloading(true);
         try {
@@ -92,7 +112,7 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
 
             const csvData = buildAttendanceCsvRows(
                 members,
-                (m) => optimisticAttendances.find(a => a.member_id === m.id),
+                (m) => attendanceIndex.get(m.id),
                 { teamCategory, gradeConfig, fMonth, fDay }
             );
 
@@ -109,28 +129,14 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
         }
     };
 
-    const processedMembers = sortMembersByGradeOrName(
+    const processedMembers = useMemo(() => sortMembersByGradeOrName(
         filterMembersByStatus(
             members,
-            (m) => optimisticAttendances.find(a => a.member_id === m.id)?.status || ATTENDANCE_STATUS.UNDECIDED,
+            (m) => attendanceIndex.get(m.id)?.status || ATTENDANCE_STATUS.UNDECIDED,
             filterStatus
         ),
         sortOrder
-    );
-
-    // displayNameを追加するために外に出す
-    const VirtuosoTable = (props: React.TableHTMLAttributes<HTMLTableElement>) => <table {...props} className="w-full caption-bottom text-sm" style={{ minWidth: "800px" }} />;
-    VirtuosoTable.displayName = 'VirtuosoTable';
-
-    const VirtuosoTableHead = React.forwardRef<HTMLTableSectionElement, React.HTMLAttributes<HTMLTableSectionElement>>((props, ref) => <thead {...props} ref={ref} className="bg-slate-50/50 [&_tr]:border-b sticky top-0 z-10" />);
-    VirtuosoTableHead.displayName = 'VirtuosoTableHead';
-
-    const VirtuosoTableRow = (props: React.HTMLAttributes<HTMLTableRowElement>) => <tr {...props} className="border-b transition-colors hover:bg-muted/50 data-[state=selected]:bg-muted" />;
-    VirtuosoTableRow.displayName = 'VirtuosoTableRow';
-
-    const VirtuosoTableBody = React.forwardRef<HTMLTableSectionElement, React.HTMLAttributes<HTMLTableSectionElement>>((props, ref) => <tbody {...props} ref={ref} className="[&_tr:last-child]:border-0" />);
-    VirtuosoTableBody.displayName = 'VirtuosoTableBody';
-
+    ), [members, attendanceIndex, filterStatus, sortOrder]);
 
     return (
         <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
@@ -198,12 +204,8 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
                     <TableVirtuoso
                         style={{ height: 500 }}
                         data={processedMembers}
-                        components={{
-                            Table: VirtuosoTable,
-                            TableHead: VirtuosoTableHead,
-                            TableRow: VirtuosoTableRow,
-                            TableBody: VirtuosoTableBody,
-                        }}
+                        components={tableComponents}
+                        computeItemKey={(_, member) => member.id}
                         fixedHeaderContent={() => (
                             <TableRow>
                                 <TableHead className="pl-4 font-bold text-slate-600 w-[200px] bg-slate-50/50">名前</TableHead>
@@ -215,7 +217,7 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
                             </TableRow>
                         )}
                         itemContent={(index, m) => {
-                            const att = optimisticAttendances.find(a => a.member_id === m.id);
+                            const att = attendanceIndex.get(m.id);
                             return (
                                 <AttendanceRow
                                     key={m.id}
@@ -240,7 +242,7 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
             </TabsContent>
 
             <TabsContent value="stats">
-                <AttendanceStats
+                {activeTab === "stats" && <AttendanceStats
                     members={members}
                     attendances={optimisticAttendances}
                     fMonth={fMonth}
@@ -248,7 +250,7 @@ export function AttendanceList({ eventId, members, attendances: initialAttendanc
                     gradeConfig={gradeConfig}
                     teamCategory={teamCategory}
                     readMemberIds={readMemberIds}
-                />
+                />}
             </TabsContent>
         </Tabs>
     );

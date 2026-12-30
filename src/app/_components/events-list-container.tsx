@@ -1,3 +1,4 @@
+import { projectCalendarMarkers, projectScheduleRows } from "@/features/attendance-integration/product-schedule-display";
 import { createClient } from "@/utils/supabase/server";
 import { EventsClient } from "@/app/events/events-client";
 import { PaginationControls } from "@/components/ui/pagination-controls";
@@ -120,8 +121,8 @@ export async function EventsListContainer({ page, per_page }: Props) {
     return (
         <>
             <EventsClient
-                events={events}
-                calendarEvents={calendarEvents}
+                events={projectScheduleRows(events)}
+                calendarEvents={projectCalendarMarkers(calendarEvents)}
                 teams={myTeams}
             />
             <PaginationControls

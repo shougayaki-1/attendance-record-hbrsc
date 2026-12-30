@@ -67,10 +67,17 @@ export function getGradeLabel(
     startMonth: number = 4,
     startDay: number = 1
 ): string {
-    if (!graduationYear) return "";
+    return getGradeLabelForYear(graduationYear, getCurrentFiscalYear(startMonth, startDay), config);
+}
 
-    const currentFY = getCurrentFiscalYear(startMonth, startDay);
-    const diff = graduationYear - currentFY;
+/** Read-only year projection using the existing team’s saved graduation-year convention. */
+export function getGradeLabelForYear(
+    graduationYear: number | null,
+    fiscalYear: number,
+    config: GradeConfig[] = DEFAULT_GRADE_CONFIG
+): string {
+    if (!graduationYear) return "";
+    const diff = graduationYear - fiscalYear;
 
     const match = config.find((c) => c.offset === diff);
     if (match) return match.label;

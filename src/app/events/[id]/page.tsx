@@ -1,7 +1,7 @@
+import { Suspense } from "react";
+import { ListBackLink } from "@/features/attendance-navigation/list-back-link";
 import { createClient } from "@/utils/supabase/server";
 import { notFound, redirect } from "next/navigation";
-import { format } from "date-fns";
-import { ja } from "date-fns/locale";
 import { MapPin, Clock, Smile, AlertCircle, CalendarClock } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -18,7 +18,7 @@ import { AttachmentList } from "@/components/attachment-list";
 import { LocationMapPreview } from "@/components/location-picker";
 import { Team } from "@/types/app";
 import { cn } from "@/lib/utils";
-import { formatJst, shouldHideTime } from "@/lib/date-utils";
+import { eventDateDisplay } from "@/features/attendance-navigation/detail-datetime";
 
 export default async function EventDetailPage({ params }: { params: Promise<{ id: string }> }) {
     const { id } = await params;
@@ -62,7 +62,7 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
     const canAnswer = !isDeadlineExpired || eventRaw.allow_late_answer || false;
     const deadlineMessage = teamData.deadline_message || "回答期限を過ぎました。変更がある場合はコーチへ直接ご連絡ください。";
 
-    const hideTime = shouldHideTime(eventRaw.start_at, eventRaw.end_at);
+    const dateDisplay = eventDateDisplay(eventRaw);
 
     const [lt, dt, rawMembers, attendances, familyUser, eventReads] = await Promise.all([
         supabase.from("location_templates").select("*").eq("team_id", eventRaw.team_id),
@@ -173,6 +173,7 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
 
     return (
         <div className="max-w-3xl mx-auto space-y-8 pb-24 p-4 md:p-8 text-left">
+            <Suspense><ListBackLink kind="/events"/></Suspense>
             <MarkEventRead eventId={id} />
 
             <Card className="border-0 shadow-soft rounded-[2rem] overflow-hidden bg-white">
@@ -206,10 +207,10 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
                         <div className="flex items-center gap-4">
                             <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center text-blue-600 shrink-0"><Clock className="w-5 h-5" /></div>
                             <div>
-                                <p className="font-bold text-slate-800">{formatJst(eventRaw.start_at, "yyyy年M月d日 (E)")}</p>
-                                {!hideTime && (
+                                <p className="font-bold text-slate-800">{dateDisplay.date}</p>
+                                {dateDisplay.time && (
                                     <p className="text-slate-500 font-medium">
-                                        {formatJst(eventRaw.start_at, "HH:mm")} {eventRaw.end_at && `〜 ${formatJst(eventRaw.end_at, "HH:mm")}`}
+                                        {dateDisplay.time}
                                     </p>
                                 )}
                             </div>
@@ -243,7 +244,7 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
                                 <div>
                                     <p className={cn("font-bold text-xs", isDeadlineExpired ? "text-red-600" : "text-slate-500")}>回答期限</p>
                                     <p className={cn("font-bold", isDeadlineExpired ? "text-red-700" : "text-slate-800")}>
-                                        {format(deadline, "M月d日 (E) HH:mm", { locale: ja })}
+                                        {dateDisplay.deadline || "日時未設定"}
                                         {isDeadlineExpired && <span className="ml-2 text-xs text-red-500 font-normal">(終了)</span>}
                                     </p>
                                 </div>

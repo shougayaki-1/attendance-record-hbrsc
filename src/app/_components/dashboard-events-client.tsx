@@ -1,138 +1,57 @@
-"use client";
+'use client';
+import { memo,useEffect,useMemo,useState } from 'react';
+import Link from 'next/link';
+import dynamic from 'next/dynamic';
+import type { EventWithMyAttendance } from '@/types/app';
+import { projectHomeEvent,splitHomeRows,type HomeEventRow } from '@/features/attendance-navigation/home-display';
+const AttendanceToggle=dynamic(()=>import('@/components/attendance-toggle').then(m=>m.AttendanceToggle),{
+  loading:()=> <p className="min-h-11 text-sm text-slate-600" role="status">回答欄を準備中…</p>,
+});
 
-import { useState, useEffect } from "react";
-import Link from "next/link";
-import { Card } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Clock } from "lucide-react";
-import { formatJst, shouldHideTime } from "@/lib/date-utils";
-import { AttendanceToggle } from "@/components/attendance-toggle";
-import { EventWithTeam, EventWithMyAttendance } from "@/types/app";
+const HomeEventCard=memo(function HomeEventCard({event}:{event:HomeEventRow}) {
+  const title=<div className="min-w-0"><p className="text-sm text-slate-600">{event.dateLabel}{event.teamName&&` · ${event.teamName}`}</p>
+    <strong className="font-medium break-words">{event.title}{event.creating&&'（作成中）'}</strong>
+    {event.location&&<p className="text-sm text-slate-600 break-words">{event.location}</p>}</div>;
+  return <article className="border-b last:border-0 p-3 space-y-3">
+    {event.creating?title:<Link href={`/events/${encodeURIComponent(event.id)}`} className="block min-h-11" prefetch={false}>{title}</Link>}
+    <div className="space-y-3">
+      {!event.creating&&event.rows.map(row=><div key={row.id} className="space-y-1 border-t pt-2">
+        <p className="font-medium text-sm">{row.name}の出欠</p>
+        <AttendanceToggle eventId={event.id} memberId={row.id} initialStatus={row.status} initialNote={row.note}/>
+      </div>)}
+      {!event.creating&&!event.rows.length&&<p className="text-sm text-slate-600">回答対象なし</p>}
+    </div>
+  </article>;
+});
 
-type Props = {
-    events: EventWithTeam[];
-    currentUserId: string;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    familyMembers: any[];
-};
-
-export function DashboardEventsClient({ events: initialEvents, currentUserId: _currentUserId, familyMembers }: Props) {
-    const [optimisticEvents, setOptimisticEvents] = useState<EventWithTeam[]>([]);
-
-    useEffect(() => {
-        const handleAdd = (e: CustomEvent<EventWithMyAttendance>) => {
-            const now = new Date();
-            now.setHours(0, 0, 0, 0);
-            if (new Date(e.detail.start_at) >= now) {
-                setOptimisticEvents((prev) => [e.detail, ...prev]);
-            }
-        };
-
-        const handleRemove = (e: CustomEvent<string>) => {
-            setOptimisticEvents((prev) => prev.filter(item => item.id !== e.detail));
-        };
-
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        window.addEventListener('OPTIMISTIC_EVENT_ADD' as any, handleAdd as any);
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        window.addEventListener('OPTIMISTIC_EVENT_REMOVE' as any, handleRemove as any);
-
-        return () => {
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            window.removeEventListener('OPTIMISTIC_EVENT_ADD' as any, handleAdd as any);
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            window.removeEventListener('OPTIMISTIC_EVENT_REMOVE' as any, handleRemove as any);
-        };
-    }, []);
-
-    useEffect(() => {
-        setOptimisticEvents([]);
-    }, [initialEvents]);
-
-    const displayEvents = [...optimisticEvents, ...initialEvents]
-        .sort((a, b) => new Date(a.start_at).getTime() - new Date(b.start_at).getTime())
-        .slice(0, 5);
-
-    if (displayEvents.length === 0) {
-        return (
-            <div className="p-10 bg-white rounded-3xl border-2 border-dashed text-center text-slate-400">
-                予定はありません
-            </div>
-        );
-    }
-
-    return (
-        <div className="space-y-3">
-            {displayEvents.map((event) => {
-                const isOptimistic = event.id.startsWith("temp-");
-                const hideTime = shouldHideTime(event.start_at, event.end_at);
-
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                const targetChildren = familyMembers.filter((child: any) => {
-                    if (child.team_id !== event.team_id) return false;
-                    if ((!event.target_grad_years?.length) && (!event.target_group_ids?.length)) return true;
-                    const isGradMatch = event.target_grad_years?.includes(child.graduation_year || 0);
-                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                    const isGroupMatch = child.group_members?.some((gm: any) => event.target_group_ids?.includes(gm.group_id));
-                    return isGradMatch || isGroupMatch;
-                });
-
-                return (
-                    <Card key={event.id} className={`border-0 shadow-soft rounded-3xl overflow-hidden bg-white ${isOptimistic ? "opacity-70 border-dashed" : ""}`}>
-                        <Link
-                            href={isOptimistic ? "#" : `/events/${event.id}`}
-                            className={`block p-5 hover:bg-slate-50 transition-colors ${isOptimistic ? "pointer-events-none" : ""}`}
-                        >
-                            <div className="flex gap-4 items-start">
-                                <div className="w-14 h-14 bg-primary-light rounded-2xl flex flex-col items-center justify-center text-primary flex-shrink-0 border border-blue-100 mt-0.5">
-                                    <span className="text-sm font-bold">{formatJst(event.start_at, "M/d")}</span>
-                                    <span className="text-[10px] font-bold opacity-70">{formatJst(event.start_at, "E")}</span>
-                                </div>
-                                <div className="flex-1 min-w-0">
-                                    <div className="flex flex-col gap-1.5 mb-2">
-                                        <h3 className="font-bold text-slate-800 leading-snug break-words">
-                                            {event.title}
-                                            {isOptimistic && <span className="text-[9px] text-slate-400 ml-2 font-normal">(作成中)</span>}
-                                        </h3>
-                                        {event.teams?.name && (
-                                            <div className="flex flex-wrap">
-                                                <Badge variant="outline" className="text-[9px] font-bold h-auto py-0.5 bg-white text-slate-500 whitespace-normal">
-                                                    {event.teams.name}
-                                                </Badge>
-                                            </div>
-                                        )}
-                                    </div>
-                                    {!hideTime && (
-                                        <div className="text-xs text-slate-400">
-                                            <Clock size={12} className="inline mr-1" />
-                                            {formatJst(event.start_at, "HH:mm")}
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-                        </Link>
-                        {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
-                        {!isOptimistic && targetChildren.map((child: any) => {
-                            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                            const att = event.attendances?.find((a: any) => a.member_id === child.id);
-                            const status = att?.status || "undecided";
-                            const note = att?.note || "";
-
-                            return (
-                                <div key={child.id} className="bg-slate-50/80 p-4 border-t space-y-2">
-                                    <span className="text-xs font-bold text-slate-600">{child.name}の出欠</span>
-                                    <AttendanceToggle
-                                        eventId={event.id}
-                                        memberId={child.id}
-                                        initialStatus={status}
-                                        initialNote={note}
-                                    />
-                                </div>
-                            );
-                        })}
-                    </Card>
-                );
-            })}
-        </div>
-    );
+export function DashboardEventsClient({rows}:{rows:HomeEventRow[]}) {
+  const [transient,setTransient]=useState<HomeEventRow[]>([]);
+  const [limit,setLimit]=useState(5);
+  useEffect(()=>{
+    const add=(e:Event)=>{
+      const data=(e as CustomEvent<EventWithMyAttendance>).detail;
+      const now=new Date(),dayStart=new Date();dayStart.setHours(0,0,0,0);
+      // A transient row displays only its heading; it does not carry personal answer controls.
+      if(new Date(data.start_at)>=dayStart)setTransient(previous=>[projectHomeEvent(data,[],now),...previous]);
+    };
+    const remove=(e:Event)=>setTransient(previous=>previous.filter(row=>row.id!==(e as CustomEvent<string>).detail));
+    window.addEventListener('OPTIMISTIC_EVENT_ADD',add);
+    window.addEventListener('OPTIMISTIC_EVENT_REMOVE',remove);
+    return ()=>{
+      window.removeEventListener('OPTIMISTIC_EVENT_ADD',add);window.removeEventListener('OPTIMISTIC_EVENT_REMOVE',remove);
+    };
+  },[]);
+  useEffect(()=>setTransient([]),[rows]);
+  const {events,pending,upcoming,pendingCount}=useMemo(()=>splitHomeRows(rows,transient),[rows,transient]);
+  if(!events.length)return <p className="rounded-lg border bg-white p-4 text-sm text-slate-600">読み込んだ範囲に表示する予定はありません。</p>;
+  return <div className="space-y-5">
+    <section aria-label="回答が必要な予定">
+      <h3 className="mb-2 font-semibold">回答が必要 <span className="text-sm font-normal">（読み込み範囲内 {pendingCount}件）</span></h3>
+      {pending.length?<div className="rounded-lg border bg-white">{pending.slice(0,limit).map(event=><HomeEventCard key={event.id} event={event}/>)}</div>:
+        <p className="text-sm text-slate-600">読み込んだ範囲に未回答はありません。</p>}
+      {pending.length>limit&&<button type="button" className="min-h-11 px-2 text-sm font-medium text-primary" onClick={()=>setLimit(old=>old+5)}>さらに表示（{pending.length-limit}件）</button>}
+    </section>
+    {!!upcoming.length&&<section aria-label="次の予定"><h3 className="mb-2 font-semibold">次の予定</h3><div className="rounded-lg border bg-white">{upcoming.slice(0,5).map(event=><HomeEventCard key={event.id} event={event}/>)}</div></section>}
+    <p className="text-sm text-slate-600"><Link href="/events" className="text-primary underline-offset-4 hover:underline">すべての予定で確認</Link></p>
+  </div>;
 }

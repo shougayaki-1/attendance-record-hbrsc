@@ -7,7 +7,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { TableHead, TableRow, TableCell } from "@/components/ui/table";
 import { CheckCircle2, Edit2, Copy, Shield, Crown, Link as LinkIcon, Undo2 } from "lucide-react";
-import { GradeConfig, getGradeLabel } from "@/lib/grade-logic";
+import { GradeConfig, getCurrentFiscalYear } from "@/lib/grade-logic";
+import { rosterGradeLabel } from "@/lib/roster-view";
 import { TEAM_CATEGORY, MEMBER_STATUS } from "@/lib/constants";
 import { MemberDetailModal } from "@/components/member-detail-modal";
 import { Database } from "@/types/supabase";
@@ -42,6 +43,8 @@ export function MemberList({
     onQuickRestore
 }: Props) {
     const groupMap = new Map(groups.map(g => [g.id, g.name]));
+    const showGrade = teamCategory === TEAM_CATEGORY.SCHOOL;
+    const fiscalYear = getCurrentFiscalYear(fMonth, fDay);
 
     const copyCode = (code: string) => {
         navigator.clipboard.writeText(code);
@@ -133,25 +136,13 @@ export function MemberList({
                             )}
                         </TableCell>
 
-                        <TableCell className="text-xs text-slate-600 font-mono whitespace-nowrap">
-                            {m.birthday || "-"}
-                        </TableCell>
-
-                        <TableCell>
-                            {teamCategory === TEAM_CATEGORY.SCHOOL ? (
-                                <span className="text-xs font-bold text-slate-600 whitespace-nowrap">
-                                    {m.role && m.role !== 'general'
-                                        ? "スタッフ"
-                                        : getGradeLabel(m.graduation_year, gradeConfig, fMonth, fDay)
-                                    }
-                                </span>
-                            ) : <span className="text-xs text-slate-300">-</span>}
-                        </TableCell>
+                        <TableCell className="text-xs text-slate-600 font-mono whitespace-nowrap">{m.birthday || "未設定"}</TableCell>
+                        <TableCell><span className="text-xs font-bold text-slate-600 whitespace-nowrap">{showGrade ? rosterGradeLabel(m, fiscalYear, gradeConfig) : "-"}</span></TableCell>
 
                         <TableCell>
                             <div className="flex flex-wrap gap-1">
                                 {m.group_ids && m.group_ids.length > 0 ? (
-                                    m.group_ids.map(gid => (
+                                    [...new Set(m.group_ids)].filter(gid => groupMap.has(gid)).map(gid => (
                                         <span key={gid} className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-600 border border-slate-200 whitespace-nowrap">
                                             {groupMap.get(gid)}
                                         </span>

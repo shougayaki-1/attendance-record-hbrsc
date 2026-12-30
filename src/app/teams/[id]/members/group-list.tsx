@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { FolderOpen, Plus, Trash2, Archive, Settings, CornerDownRight, Search, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { matchesRosterSearch } from "@/lib/roster-search";
 import { toast } from "sonner";
 import { CsvGroupManager } from "@/components/csv-group-manager";
 import { GroupOptimisticAction } from "./types"; // ★ここからインポート
@@ -52,7 +53,7 @@ export function GroupList({
     const [isDeleting, setIsDeleting] = useState(false);
 
     const filteredGroups = groups.filter(g =>
-        g.name.toLowerCase().includes(searchQuery.toLowerCase())
+        matchesRosterSearch(g.name, searchQuery)
     );
 
     const handleDelete = async () => {

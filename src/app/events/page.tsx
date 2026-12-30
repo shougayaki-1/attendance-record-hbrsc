@@ -1,3 +1,4 @@
+import { projectCalendarMarkers, projectScheduleRows } from "@/features/attendance-integration/product-schedule-display";
 import { createClient } from "@/utils/supabase/server";
 import { redirect } from "next/navigation";
 import { EventsClient } from "./events-client";
@@ -183,14 +184,11 @@ export default async function EventsPage({
 
   return (
     <div className="max-w-5xl mx-auto space-y-6 pb-20 p-4 md:p-8">
-      <div className="bg-white p-6 rounded-2xl shadow-soft border-0">
-        <h1 className="text-2xl font-poppins font-extrabold text-slate-800">全ての予定</h1>
-        <p className="text-slate-500 text-sm mt-1">今後のスケジュール</p>
-      </div>
+      <h1 className="text-2xl font-semibold text-slate-800">予定</h1>
 
       <EventsClient
-        events={events}
-        calendarEvents={calendarEvents}
+        events={projectScheduleRows(events)}
+        calendarEvents={projectCalendarMarkers(calendarEvents)}
         teams={myTeams}
       />
 

@@ -26,9 +26,9 @@ export function PaginationControls({ hasNextPage, hasPrevPage, totalCount }: Pro
     };
 
     return (
-        <div className="flex items-center justify-between pt-6 border-t border-slate-100">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-4 border-t border-slate-100">
             <div className="text-xs text-slate-400 font-medium">
-                合計 <span className="text-slate-600 font-bold">{totalCount}</span> 件
+                取得対象合計 <span className="text-slate-600 font-bold">{totalCount}</span> 件
             </div>
 
             <div className="flex items-center gap-1">
@@ -37,12 +37,12 @@ export function PaginationControls({ hasNextPage, hasPrevPage, totalCount }: Pro
                     size="sm"
                     disabled={!hasPrevPage}
                     onClick={() => router.push(`${pathname}?${createQueryString(Number(page) - 1)}`)}
-                    className="rounded-xl h-9 px-3 border-slate-200"
+                    className="rounded-md min-h-11 px-3 border-slate-200"
                 >
-                    <ChevronLeft className="h-4 w-4 mr-1" /> Prev
+                    <ChevronLeft className="h-4 w-4 mr-1" /> 前へ
                 </Button>
 
-                <div className="flex items-center justify-center min-w-[2.5rem] h-9 text-sm font-bold text-primary bg-primary-light rounded-xl mx-1">
+                <div aria-label={`現在 ${page} ページ`} className="flex items-center justify-center min-w-10 h-11 text-sm font-medium rounded-md">
                     {page}
                 </div>
 
@@ -51,9 +51,9 @@ export function PaginationControls({ hasNextPage, hasPrevPage, totalCount }: Pro
                     size="sm"
                     disabled={!hasNextPage}
                     onClick={() => router.push(`${pathname}?${createQueryString(Number(page) + 1)}`)}
-                    className="rounded-xl h-9 px-3 border-slate-200"
+                    className="rounded-md min-h-11 px-3 border-slate-200"
                 >
-                    Next <ChevronRight className="h-4 w-4 ml-1" />
+                    次へ <ChevronRight className="h-4 w-4 ml-1" />
                 </Button>
             </div>
         </div>

@@ -16,6 +16,17 @@ export function parseTimeString(timeStr: string): { hours: number; minutes: numb
 
 export type MemberSortOrder = "name" | "grade";
 
+/** Index once for ordinary list filtering, rendering, and export. Preserve prior
+ * Array.find semantics (first matching record) and leave original rows unchanged. */
+export function indexFirstAttendance<T extends { member_id: string }>(rows: readonly T[]): ReadonlyMap<string, T> {
+    const indexed = new Map<string, T>();
+    for (const row of rows) {
+        if (!indexed.has(row.member_id)) indexed.set(row.member_id, row);
+    }
+    return indexed;
+}
+
+
 /**
  * メンバーを名前順（ja ロケール）または学年順（卒業年の昇順、未設定は末尾）で並べ替える。
  * 非破壊（新しい配列を返す）。

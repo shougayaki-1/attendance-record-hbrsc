@@ -1,11 +1,9 @@
-"use client";
-
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { LandingStartDialog } from "@/components/landing-start-dialog";
 import {
     CheckSquare,
     Mail,
@@ -28,57 +26,11 @@ import {
     Menu,
     TrendingUp,
     PieChart as PieIcon,
-    Smile,
-    UserPlus,
     FileText,
     Copy,
     CalendarClock,
     Bell // ここに追加
 } from "lucide-react";
-
-// スタートアップダイアログの内容コンポーネント
-function StartDialogContent() {
-    return (
-        <DialogContent className="sm:max-w-md p-6 rounded-2xl">
-            <DialogHeader className="mb-4">
-                <DialogTitle className="text-center text-xl font-bold text-slate-800">
-                    どちらで始めますか？
-                </DialogTitle>
-            </DialogHeader>
-            <div className="grid gap-4">
-                {/* 管理者向けリンク: ログイン後、チーム作成モードへ */}
-                <Link
-                    href="/login?next=/onboarding%3Fmode%3Dcreate"
-                    className="flex items-center gap-4 p-4 rounded-2xl border-2 border-slate-100 hover:border-blue-500 hover:bg-blue-50 transition-all group"
-                >
-                    <div className="p-3 bg-blue-100 text-blue-600 rounded-full group-hover:bg-blue-600 group-hover:text-white transition-colors shrink-0">
-                        <UserPlus className="h-6 w-6" />
-                    </div>
-                    <div>
-                        <div className="font-bold text-slate-800 text-lg group-hover:text-blue-700">チーム管理者</div>
-                        <div className="text-xs text-slate-500">新しくチームを作成・運営する</div>
-                    </div>
-                    <ArrowRight className="ml-auto text-slate-300 group-hover:text-blue-500" />
-                </Link>
-
-                {/* 保護者向けリンク: ログイン後、参加モードへ */}
-                <Link
-                    href="/login?next=/onboarding%3Fmode%3Djoin"
-                    className="flex items-center gap-4 p-4 rounded-2xl border-2 border-slate-100 hover:border-green-500 hover:bg-green-50 transition-all group"
-                >
-                    <div className="p-3 bg-green-100 text-green-600 rounded-full group-hover:bg-green-600 group-hover:text-white transition-colors shrink-0">
-                        <Smile className="h-6 w-6" />
-                    </div>
-                    <div>
-                        <div className="font-bold text-slate-800 text-lg group-hover:text-green-700">保護者・メンバー</div>
-                        <div className="text-xs text-slate-500">招待コードを入力して参加する</div>
-                    </div>
-                    <ArrowRight className="ml-auto text-slate-300 group-hover:text-green-500" />
-                </Link>
-            </div>
-        </DialogContent>
-    );
-}
 
 export function LandingPage() {
     return (
@@ -95,14 +47,11 @@ export function LandingPage() {
                             ログイン
                         </Link>
                         {/* ヘッダーのボタンもダイアログ起動に変更 */}
-                        <Dialog>
-                            <DialogTrigger asChild>
+                        <LandingStartDialog>
                                 <Button size="sm" className="hidden sm:inline-flex rounded-xl font-bold bg-blue-600 hover:bg-blue-700">
                                     はじめる
                                 </Button>
-                            </DialogTrigger>
-                            <StartDialogContent />
-                        </Dialog>
+                            </LandingStartDialog>
                     </nav>
                 </div>
             </header>
@@ -127,14 +76,11 @@ export function LandingPage() {
                             </p>
                             <div className="space-x-4 pt-4 animate-in fade-in zoom-in duration-700 delay-300">
                                 {/* メインCTAボタンの変更 */}
-                                <Dialog>
-                                    <DialogTrigger asChild>
+                                <LandingStartDialog>
                                         <Button className="h-14 px-10 rounded-full font-bold text-lg shadow-xl bg-blue-600 hover:bg-blue-700 transition-all hover:scale-105">
                                             はじめる <ArrowRight className="ml-2 h-5 w-5" />
                                         </Button>
-                                    </DialogTrigger>
-                                    <StartDialogContent />
-                                </Dialog>
+                                    </LandingStartDialog>
                             </div>
                         </div>
 
@@ -654,14 +600,11 @@ export function LandingPage() {
                             </p>
                             <div className="pt-4">
                                 {/* フッターCTAもダイアログ起動に変更 */}
-                                <Dialog>
-                                    <DialogTrigger asChild>
+                                <LandingStartDialog>
                                         <Button size="lg" className="h-16 px-10 rounded-full font-bold text-xl bg-white text-blue-600 hover:bg-blue-50 shadow-2xl transition-transform hover:scale-105">
                                             はじめる <ArrowRight className="ml-2 h-5 w-5" />
                                         </Button>
-                                    </DialogTrigger>
-                                    <StartDialogContent />
-                                </Dialog>
+                                    </LandingStartDialog>
                             </div>
                             <p className="text-sm text-blue-200 mt-4">
                                 ※ クレジットカード登録は不要です

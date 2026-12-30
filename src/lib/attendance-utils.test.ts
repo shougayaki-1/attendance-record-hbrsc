@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import fc from 'fast-check';
 import {
     parseTimeString,
+    indexFirstAttendance,
     sortMembersByGradeOrName,
     filterMembersByStatus,
     buildAttendanceCsvRows,
@@ -38,6 +39,31 @@ describe('出欠ユーティリティ (attendance-utils)', () => {
                     }
                 )
             );
+        });
+    });
+
+    describe('indexFirstAttendance', () => {
+        it('preserves the first matching row, unknown ids and row identity without mutation', () => {
+            const first={member_id:'a', status:'present'};
+            const duplicate={member_id:'a', status:'absent'};
+            const source=Object.freeze([first,duplicate,{member_id:'b',status:'late'}]);
+            const indexed=indexFirstAttendance(source);
+            expect(indexed.get('a')).toBe(first);
+            expect(indexed.get('missing')).toBeUndefined();
+            expect(indexed.size).toBe(2);
+            expect(source[1]).toBe(duplicate);
+        });
+        it('matches the original lookup and filtering for ordinary cohorts 20/80/300', () => {
+            for(const size of [20,80,300]) {
+                const members = Array.from({length:size},(_,i)=>({id:`member-${i}`,name:`参加者 ${i}`,graduation_year:i%6?2027+i%6:null}));
+                const rows = members.filter((_,i)=>i%3!==0).map((m,i)=>({member_id:m.id,status:[ATTENDANCE_STATUS.PRESENT,ATTENDANCE_STATUS.ABSENT,ATTENDANCE_STATUS.LATE][i%3]}));
+                const indexed=indexFirstAttendance(rows);
+                for(const status of ['all',...Object.values(ATTENDANCE_STATUS)]) {
+                    const old=filterMembersByStatus(members,m=>rows.find(a=>a.member_id===m.id)?.status||ATTENDANCE_STATUS.UNDECIDED,status);
+                    const next=filterMembersByStatus(members,m=>indexed.get(m.id)?.status||ATTENDANCE_STATUS.UNDECIDED,status);
+                    for(const order of ['grade','name'] as const) expect(sortMembersByGradeOrName(next,order)).toEqual(sortMembersByGradeOrName(old,order));
+                }
+            }
         });
     });
 
