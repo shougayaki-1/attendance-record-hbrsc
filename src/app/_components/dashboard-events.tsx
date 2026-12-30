@@ -4,6 +4,7 @@ import { CalendarDays, ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { getUserContext } from "@/lib/fetchers";
 import { hasRole } from "@/lib/permissions";
+import { projectHomeEvent } from "@/features/attendance-navigation/home-display";
 import { EventWithTeam } from "@/types/app";
 import { DashboardEventsClient } from "./dashboard-events-client";
 
@@ -18,7 +19,7 @@ export async function DashboardEvents() {
         );
     }
 
-    const { user, allTeamIds, manageableTeamIds, roleMap, familyMembers } = ctx;
+    const { allTeamIds, manageableTeamIds, roleMap, familyMembers } = ctx;
     const todayStart = new Date();
     todayStart.setHours(0, 0, 0, 0);
     const now = new Date();
@@ -74,21 +75,16 @@ export async function DashboardEvents() {
         .filter(e => {
             if (e.scheduled_at && new Date(e.scheduled_at) > now && !manageableTeamIds.has(e.team_id)) return false;
             return isTargetContent(e);
-        })
-        .slice(0, 5);
+        });
 
     return (
         <section className="space-y-4">
             <div className="flex items-center justify-between">
-                <h2 className="text-xl font-bold flex items-center gap-2"><CalendarDays className="text-primary" /> スケジュール</h2>
+                <h2 className="text-xl font-bold flex items-center gap-2"><CalendarDays className="text-primary" /> 予定</h2>
                 <Button variant="link" asChild className="text-primary font-bold"><Link href="/events">すべて見る <ArrowRight size={16} /></Link></Button>
             </div>
 
-            <DashboardEventsClient
-                events={events}
-                currentUserId={user.id}
-                familyMembers={familyMembers}
-            />
+            <DashboardEventsClient rows={events.map(event=>projectHomeEvent(event,familyMembers,now))} />
         </section>
     );
 }

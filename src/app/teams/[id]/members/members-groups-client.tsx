@@ -13,7 +13,8 @@ import { UserPlus, RefreshCw, FolderOpen, Filter, Menu } from "lucide-react";
 import { CsvManager } from "@/components/csv-manager";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { getGradeLabel, GradeConfig } from "@/lib/grade-logic";
+import { getCurrentFiscalYear, GradeConfig } from "@/lib/grade-logic";
+import { filterRosterView, nextYearGradePreview, rosterGroupCounts, UNKNOWN_GRADE_FILTER } from "@/lib/roster-view";
 import { Database } from "@/types/supabase";
 import { toast } from "sonner";
 import { syncAllTeamMembersGroups, unarchiveMember } from "./actions";
@@ -65,6 +66,8 @@ export function MembersGroupsClient({
     const [searchQuery, setSearchQuery] = useState("");
     const [filterGrade, setFilterGrade] = useState<string>("all");
     const [isSyncing, setIsSyncing] = useState(false);
+    const [showYearPreview, setShowYearPreview] = useState(false);
+    const currentFiscalYear = getCurrentFiscalYear(fMonth, fDay);
 
     const [isMemberDialogOpen, setIsMemberDialogOpen] = useState(false);
     const [editMember, setEditMember] = useState<UnifiedMember | null>(null);
@@ -122,47 +125,20 @@ export function MembersGroupsClient({
     };
     // --------------------
 
-    const groupCounts = useMemo(() => {
-        const counts: Record<string, number> = {};
-        optimisticGroups.forEach(g => counts[g.id] = 0);
-        optimisticMembers.forEach(m => {
-            if (m.status !== MEMBER_STATUS.ACTIVE) return;
-            m.group_ids?.forEach(gid => {
-                if (counts[gid] !== undefined) {
-                    counts[gid]++;
-                }
-            });
-        });
-        return counts;
-    }, [optimisticGroups, optimisticMembers]);
+    const groupCounts = useMemo(() =>
+        rosterGroupCounts(optimisticMembers, optimisticGroups.map(group => group.id)),
+    [optimisticGroups, optimisticMembers]);
 
-    const filteredMembers = useMemo(() => {
-        return optimisticMembers.filter((m) => {
-            if (showArchived) {
-                if (m.status !== MEMBER_STATUS.ARCHIVED) return false;
-            } else {
-                if (m.status === MEMBER_STATUS.ARCHIVED) return false;
-            }
+    const effectiveGrade = currentTab === "staff" || showArchived ? "all" : filterGrade;
+    const filteredMembers = useMemo(() => filterRosterView(optimisticMembers, {
+        archived: showArchived, search: searchQuery, groupId: selectedGroupId,
+        grade: effectiveGrade, role: currentTab
+    }, teamCategory, currentFiscalYear, gradeConfig),
+    [optimisticMembers, showArchived, searchQuery, selectedGroupId, effectiveGrade, currentTab, teamCategory, gradeConfig, currentFiscalYear]);
 
-            const matchSearch = m.name.toLowerCase().includes(searchQuery.toLowerCase());
-            const matchGroup = selectedGroupId ? m.group_ids.includes(selectedGroupId) : true;
-
-            let matchRole = true;
-            if (currentTab === "staff") {
-                matchRole = m.role !== 'general' && m.role !== null;
-            } else if (currentTab === "player") {
-                matchRole = m.role === 'general' || m.role === null;
-            }
-
-            let matchGrade = true;
-            if (filterGrade !== "all" && teamCategory === TEAM_CATEGORY.SCHOOL) {
-                const label = getGradeLabel(m.graduation_year, gradeConfig, fMonth, fDay);
-                matchGrade = label === filterGrade;
-            }
-
-            return matchSearch && matchGroup && matchRole && matchGrade;
-        });
-    }, [optimisticMembers, showArchived, searchQuery, selectedGroupId, filterGrade, currentTab, teamCategory, gradeConfig, fMonth, fDay]);
+    const yearPreview = useMemo(() => showYearPreview && teamCategory === TEAM_CATEGORY.SCHOOL
+        ? nextYearGradePreview(optimisticMembers, currentFiscalYear, gradeConfig) : null,
+    [showYearPreview, teamCategory, optimisticMembers, currentFiscalYear, gradeConfig]);
 
     const activeMembersCount = useMemo(() => {
         return optimisticMembers.filter(m => m.status !== MEMBER_STATUS.ARCHIVED).length;
@@ -217,7 +193,7 @@ export function MembersGroupsClient({
     };
 
     const selectedGroupName = selectedGroupId
-        ? optimisticGroups.find(g => g.id === selectedGroupId)?.name
+        ? optimisticGroups.find(g => g.id === selectedGroupId)?.name ?? "グループ"
         : "全員";
 
     const groupListProps = {
@@ -347,6 +323,7 @@ export function MembersGroupsClient({
                                             <SelectItem key={g.offset} value={g.label}>{g.label}</SelectItem>
                                         ))}
                                         <SelectItem value="OB/OG">OB/OG</SelectItem>
+                                        <SelectItem value={UNKNOWN_GRADE_FILTER}>未設定</SelectItem>
                                     </SelectContent>
                                 </Select>
                             )}
@@ -367,9 +344,40 @@ export function MembersGroupsClient({
                             teamCategory={teamCategory}
                             baseGraduationAge={baseGraduationAge}
                         />
+                        {teamCategory === TEAM_CATEGORY.SCHOOL && !showArchived && (
+                            <Button variant="outline" size="sm" className="h-10" aria-expanded={showYearPreview}
+                                aria-controls="roster-next-year" onClick={() => setShowYearPreview(value => !value)}>
+                                次年度の学年
+                            </Button>
+                        )}
                         <Button onClick={handleCreateMember} className="rounded-xl font-bold h-10 shadow-md whitespace-nowrap bg-primary hover:bg-primary/90">
                             <UserPlus size={16} className="mr-2" /> 追加
                         </Button>
+                    </div>
+                    {yearPreview && !showArchived && (
+                        <section id="roster-next-year" className="border rounded-lg p-3 space-y-2" aria-label="次年度の学年">
+                            <div className="flex justify-between flex-wrap gap-2 items-center">
+                                <h2 className="text-sm font-semibold">{yearPreview.currentYear}年度 → {yearPreview.nextYear}年度</h2>
+                                <Button variant="ghost" size="sm" onClick={() => setShowYearPreview(false)}>閉じる</Button>
+                            </div>
+                            <p className="text-xs text-muted-foreground">現行在籍の選手 {yearPreview.projections.length}名・学年未設定 {yearPreview.unknown}名。次年度の在籍や卒業を確定するものではありません。</p>
+                            <ul className="max-h-28 overflow-y-auto text-sm divide-y">
+                                {yearPreview.projections.map(row => (
+                                    <li key={row.id} className="flex justify-between gap-2 py-1">
+                                        <span className="truncate">{row.name}</span>
+                                        <span className="shrink-0">{row.current} → {row.next}</span>
+                                    </li>
+                                ))}
+                            </ul>
+                        </section>
+                    )}
+                    <div className="flex justify-between items-center text-xs text-muted-foreground">
+                        <span role="status">{filteredMembers.length}名を表示</span>
+                        {(searchQuery || filterGrade !== "all" || selectedGroupId) && (
+                            <Button variant="ghost" size="sm" className="h-7" onClick={() => {
+                                setSearchQuery(""); setSelectedGroupId(null); setFilterGrade("all");
+                            }}>絞り込みを解除</Button>
+                        )}
                     </div>
                 </div>
 

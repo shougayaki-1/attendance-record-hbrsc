@@ -1,5 +1,6 @@
 "use client";
 
+import { mergeDisplayRows } from "@/features/attendance-navigation/presentation";
 import { useState, useEffect } from "react";
 import { AnnouncementCard } from "@/components/announcement-card";
 import { AnnouncementWithTeam } from "@/types/app";
@@ -41,13 +42,13 @@ export function DashboardAnnouncementsClient({ announcements: initialAnnouncemen
     }, [initialAnnouncements]);
 
     // 作成日時順（新しい順）
-    const displayList = [...optimisticAnnouncements, ...initialAnnouncements]
+    const displayList = mergeDisplayRows(optimisticAnnouncements,initialAnnouncements)
         .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
         .slice(0, 5);
 
     if (displayList.length === 0) {
         return (
-            <div className="p-10 bg-white rounded-3xl border-2 border-dashed text-center text-slate-400">
+            <div className="p-4 bg-white rounded-lg border text-sm text-center text-slate-600">
                 新しいお知らせはありません
             </div>
         );

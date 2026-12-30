@@ -49,7 +49,7 @@ export async function TeamMemberList({ teamId, teamCategory, gradeConfig, fMonth
         <Card className="lg:col-span-1 border-0 shadow-soft rounded-3xl overflow-hidden bg-white h-fit">
             <CardHeader className="flex flex-row items-center justify-between border-b bg-slate-50/50 px-5 py-4">
                 <CardTitle className="text-lg font-bold flex items-center gap-2">
-                    <UsersIcon className="h-5 w-5 text-primary" /> Members
+                    <UsersIcon className="h-5 w-5 text-primary" /> メンバー
                 </CardTitle>
                 {hasRole(userRole, 'admin') && (
                     <MemberDialog

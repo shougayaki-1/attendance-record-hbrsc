@@ -1,3 +1,4 @@
+import { projectCalendarMarkers, projectScheduleRows } from "@/features/attendance-integration/product-schedule-display";
 import { createClient } from "@/utils/supabase/server";
 import { EventsClient } from "@/app/events/events-client";
 import { PaginationControls } from "@/components/ui/pagination-controls";
@@ -98,8 +99,8 @@ export default async function TeamSchedulePage({
     return (
         <div className="space-y-6">
             <EventsClient
-                events={events} // 型一致により as any 不要
-                calendarEvents={calendarEvents}
+                events={projectScheduleRows(events)}
+                calendarEvents={projectCalendarMarkers(calendarEvents)}
                 teams={[]} // チームコンテキスト内なので空でOK
                 isTeamContext={true}
             />

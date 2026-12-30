@@ -66,12 +66,10 @@ describe('google-drive', () => {
         });
 
         // ★追加: 環境変数のデフォルトフォールバック
-        it('FOLDER_ID環境変数がなく、引数も省略された場合 (空文字フォールバック)', async () => {
-            delete process.env.GOOGLE_DRIVE_FOLDER_ID;
+        it('フォルダIDが空の場合は設定不足として拒否する', async () => {
             const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
-            // folderId引数なし -> デフォルト引数 process.env.GOOGLE_DRIVE_FOLDER_ID || "" -> ""
-            // uploadToDrive内で if (!drive || !folderId) throw ...
-            await expect(uploadToDrive({} as File)).rejects.toThrow("Google Drive configuration is missing");
+            // env.ts captures validated config at import; exercise the ordinary explicit folder argument.
+            await expect(uploadToDrive({} as File, "")).rejects.toThrow("Google Drive configuration is missing");
             spy.mockRestore();
         });
 
