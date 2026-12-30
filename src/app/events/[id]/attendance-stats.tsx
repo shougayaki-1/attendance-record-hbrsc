@@ -4,6 +4,8 @@ import { useMemo, useState } from "react";
 import { MemberForList, Attendance } from "@/types/app";
 import { ATTENDANCE_STATUS, TEAM_CATEGORY } from "@/lib/constants";
 import { getGradeLabel, GradeConfig } from "@/lib/grade-logic";
+import { indexFirstAttendance } from "@/lib/attendance-utils";
+import { summarizeIndexedResults } from "@/features/attendance-navigation/ordinary-result-display";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from "recharts";
@@ -30,24 +32,16 @@ const COLORS = {
     undecided: "#78909C"    // Blue Grey 400 (未回答)
 };
 
-type StatusKey = 'present' | 'absent' | 'late' | 'early_leave' | 'undecided';
-
 export function AttendanceStats({ members, attendances, fMonth, fDay, gradeConfig, teamCategory, readMemberIds }: Props) {
     // ドリルダウン用のState
     const [selectedSegment, setSelectedSegment] = useState<{ label: string, members: MemberForList[], statusType?: string } | null>(null);
 
     const stats = useMemo(() => {
-        // ステータスごとの初期化
-        const total = members.length;
-        const counts = {
-            present: 0,
-            absent: 0,
-            late: 0,
-            early_leave: 0,
-            undecided: 0
-        };
-
-        const attendanceMap = new Map(attendances.map(a => [a.member_id, a.status]));
+        const attendanceIndex = indexFirstAttendance(attendances);
+        const result = summarizeIndexedResults(members, attendanceIndex);
+        const total = result.target;
+        const counts = {...result.counts, early_leave:result.counts['early-leave']};
+        const attendanceMap = new Map(Array.from(attendanceIndex.entries(), ([id,row])=>[id,row.status]));
 
         // グループ分け用データ
         // 修正: 文字列キーのRecordではなく、ソート順を保持できるMap/Array構造に変更
@@ -55,8 +49,6 @@ export function AttendanceStats({ members, attendances, fMonth, fDay, gradeConfi
         const groupMap: Record<string, MemberForList[]> = {};
 
         members.forEach(member => {
-            const status = (attendanceMap.get(member.id) || ATTENDANCE_STATUS.UNDECIDED) as StatusKey;
-            counts[status]++;
 
             // 学年ごとのメンバーリスト作成
             if (teamCategory === TEAM_CATEGORY.SCHOOL) {
@@ -97,20 +89,14 @@ export function AttendanceStats({ members, attendances, fMonth, fDay, gradeConfi
             { name: "未回答", value: counts.undecided, color: COLORS.undecided, type: 'undecided' },
         ].filter(d => d.value > 0);
 
-        return { total, counts, sortedGradeGroups, groupMap, pieData, attendanceMap };
+        return { total, counts, sortedGradeGroups, groupMap, pieData, attendanceMap, attendanceIndex, result };
     }, [members, attendances, fMonth, fDay, gradeConfig, teamCategory]);
 
     // プログレスバーの計算ヘルパー
     const calculateStats = (memberList: MemberForList[]) => {
-        const localCounts = { present: 0, late: 0, absent: 0, undecided: 0, total: memberList.length };
-        memberList.forEach(m => {
-            const s = stats.attendanceMap.get(m.id) || ATTENDANCE_STATUS.UNDECIDED;
-            if (s === 'present') localCounts.present++;
-            else if (s === 'late' || s === 'early_leave') localCounts.late++;
-            else if (s === 'absent') localCounts.absent++;
-            else localCounts.undecided++;
-        });
-        return localCounts;
+        const result = summarizeIndexedResults(memberList, stats.attendanceIndex);
+        return {present:result.counts.present,late:result.counts.late+result.counts['early-leave'],
+            absent:result.counts.absent,undecided:result.unanswered,total:result.target};
     };
 
     const renderProgressBar = (data: { present: number, late: number, total: number }) => {
@@ -158,6 +144,7 @@ export function AttendanceStats({ members, attendances, fMonth, fDay, gradeConfi
 
     return (
         <div className="space-y-6 animate-in fade-in zoom-in-95 duration-300">
+            <p className="text-sm text-slate-600">現在の一覧と取得済み回答で集計。参加予定 {stats.result.plannedPresent}/{stats.total}人。開催時の確定版・実際の参加実績は未集計です。</p>
             {/* サマリーカード */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                 <Card className="border-0 shadow-sm bg-blue-50">

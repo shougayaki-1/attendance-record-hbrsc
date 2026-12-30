@@ -7,7 +7,7 @@ import {
 } from "recharts";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { format } from "date-fns";
+import { formatJst } from "@/lib/date-utils";
 import { getGradeLabel } from "@/lib/grade-logic";
 import { Filter, TrendingUp, Users, PieChart as PieIcon, Loader2 } from "lucide-react";
 import { EventForStats, Member } from "@/types/app";
@@ -53,10 +53,10 @@ export function ChartsClient({ category, events, members }: Props) {
     const { eventTrendData, attendanceData, eventTypeData } = useMemo(() => {
         // 1. 出席率推移
         const trend = events.map(e => {
-            if (targetMemberIds.length === 0) return { date: format(new Date(e.start_at), "M/d"), rate: 0 };
+            if (targetMemberIds.length === 0) return { date: formatJst(e.start_at, "M/d"), rate: 0 };
             const presentCount = e.attendances.filter((a) => targetMemberIds.includes(a.member_id) && a.status === 'present').length;
             const rate = Math.round((presentCount / targetMemberIds.length) * 100);
-            return { date: format(new Date(e.start_at), "M/d"), rate, name: e.title };
+            return { date: formatJst(e.start_at, "M/d"), rate, name: e.title };
         });
 
         // 2. 個人別ランキング
@@ -94,6 +94,7 @@ export function ChartsClient({ category, events, members }: Props) {
 
     return (
         <div className="space-y-6 pb-24">
+            <p className="text-sm text-slate-600">現在の名簿と取得済み回答の参考集計です。開催時の対象者を確定した履歴や実際の参加実績は未接続です。</p>
             <Card className="border-0 shadow-soft rounded-2xl bg-white">
                 <CardContent className="p-4 flex flex-col sm:flex-row gap-4 items-center">
                     <div className="flex items-center gap-2 text-slate-700 font-bold min-w-fit w-full sm:w-auto">
@@ -128,9 +129,9 @@ export function ChartsClient({ category, events, members }: Props) {
                 <Card className="lg:col-span-2 border-0 shadow-soft rounded-2xl overflow-hidden">
                     <CardHeader>
                         <CardTitle className="flex items-center gap-2 text-lg">
-                            <TrendingUp className="h-5 w-5 text-blue-500" /> 出席率の推移
+                            <TrendingUp className="h-5 w-5 text-blue-500" /> 出席回答率の推移（参考）
                         </CardTitle>
-                        <CardDescription>直近のイベントごとの出席率（%）</CardDescription>
+                        <CardDescription>現在の選択名簿を分母とした出席回答の割合（%）</CardDescription>
                     </CardHeader>
                     <CardContent className="h-[300px]">
                         <ResponsiveContainer width="100%" height="100%">
@@ -170,7 +171,7 @@ export function ChartsClient({ category, events, members }: Props) {
                 <Card className="lg:col-span-3 border-0 shadow-soft rounded-2xl overflow-hidden">
                     <CardHeader>
                         <CardTitle className="flex items-center gap-2 text-lg">
-                            <Users className="h-5 w-5 text-orange-500" /> 出席数ランキング (TOP 10)
+                            <Users className="h-5 w-5 text-orange-500" /> 出席回答数（上位10人・参考）
                         </CardTitle>
                     </CardHeader>
                     <CardContent className="h-[350px] pb-8">

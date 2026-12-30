@@ -4,8 +4,7 @@ import { CalendarDays, ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { getUserContext } from "@/lib/fetchers";
 import { hasRole } from "@/lib/permissions";
-import { projectHomeEvent } from "@/features/attendance-navigation/home-display";
-import { EventWithTeam } from "@/types/app";
+import { projectHomeEvent, homeResponseMemberIds, HOME_EVENT_COLUMNS, HOME_EVENT_WITH_ANSWERS, type HomeCandidate } from "@/features/attendance-navigation/home-display";
 import { DashboardEventsClient } from "./dashboard-events-client";
 
 export async function DashboardEvents() {
@@ -24,17 +23,24 @@ export async function DashboardEvents() {
     todayStart.setHours(0, 0, 0, 0);
     const now = new Date();
 
-    const { data: rawEvents } = await supabase
-        .from("events")
-        .select(`
-            *,
-            teams(name, logo_url),
-            attendances(status, note, member_id)
-        `)
-        .in("team_id", allTeamIds)
-        .gte("start_at", todayStart.toISOString())
-        .order("start_at", { ascending: true })
-        .limit(20);
+    // Home displays answers only for participants supplied by the existing context.
+    // The parent event query, ordering and limit stay unchanged. A left embedded relation
+    // narrows answer rows without excluding a parent event with no answer yet.
+    const responseMemberIds = homeResponseMemberIds(familyMembers);
+    const rawEvents = responseMemberIds.length > 0
+        ? (await supabase.from("events")
+            .select(HOME_EVENT_WITH_ANSWERS)
+            .in("team_id", allTeamIds)
+            .gte("start_at", todayStart.toISOString())
+            .order("start_at", { ascending: true })
+            .limit(20)
+            .in("attendances.member_id", responseMemberIds)).data
+        : (await supabase.from("events")
+            .select(HOME_EVENT_COLUMNS)
+            .in("team_id", allTeamIds)
+            .gte("start_at", todayStart.toISOString())
+            .order("start_at", { ascending: true })
+            .limit(20)).data?.map(event => ({ ...event, attendances: [] }));
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const isTargetContent = (item: any) => {
@@ -62,15 +68,14 @@ export async function DashboardEvents() {
         });
     };
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const events: EventWithTeam[] = (rawEvents || [])
-        .map((e: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+    const events: HomeCandidate[] = (rawEvents || [])
+        .map(e => {
             const teamData = Array.isArray(e.teams) ? e.teams[0] : e.teams;
             return {
                 ...e,
-                teams: teamData ? { name: teamData.name, logo_url: teamData.logo_url } : null,
+                teams: teamData ? { name: teamData.name } : null,
                 attendances: e.attendances || []
-            } as EventWithTeam;
+            };
         })
         .filter(e => {
             if (e.scheduled_at && new Date(e.scheduled_at) > now && !manageableTeamIds.has(e.team_id)) return false;
