@@ -17,7 +17,7 @@ import { FormError } from "@/components/ui/form-error";
 import { cn } from "@/lib/utils";
 import { AnyTemplate } from "@/types/app";
 import { useMediaQuery } from "@/hooks/use-media-query";
-import { LocationPickerDialog, type LocationValue } from "@/components/location-picker";
+import { LocationPickerDialog, type LocationValue } from "@/components/lazy-location-picker";
 
 type TemplateItemProps = {
     item: AnyTemplate;

@@ -9,7 +9,10 @@
     "lint": "next lint",
     "docs": "npx supabase db dump > supabase/schema.sql && node create_docs.js",
     "test": "vitest",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "test:synthetic": "node scripts/perf/run-local.mjs test",
+    "perf:assets": "node scripts/perf/assets.mjs",
+    "perf:fixture": "node scripts/perf/fixture-test.mjs"
   },
   "dependencies": {
     "@ducanh2912/next-pwa": "^10.2.9",
@@ -85,6 +88,7 @@
     "eslint-config-next": "^15.0.3",
     "fast-check": "^4.5.3",
     "glob": "^13.0.0",
+    "playwright-core": "1.64.1",
     "postcss": "^8.5.6",
     "supabase": "^2.70.5",
     "tailwindcss": "^3.4.19",

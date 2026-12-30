@@ -1,16 +1,48 @@
 import { withSentryConfig } from "@sentry/nextjs";
 import type { NextConfig } from "next";
 import withPWAInit from "@ducanh2912/next-pwa";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const offlineAssets = ["public/offline-shell.html", "manifest.json", "icon-192x192.png", "icon-512x512.png"];
 
 const withPWA = withPWAInit({
   dest: "public",
-  cacheOnFrontEndNav: true,
-  aggressiveFrontEndNavCaching: true,
-  reloadOnOnline: true,
+  cacheStartUrl: false,
+  dynamicStartUrl: false,
+  cacheOnFrontEndNav: false,
+  aggressiveFrontEndNavCaching: false,
+  reloadOnOnline: false,
+  extendDefaultRuntimeCaching: false,
   disable: process.env.NODE_ENV === "development",
   workboxOptions: {
     disableDevLogs: true,
     importScripts: ["/sw-logic.js"],
+    // A small offline document and app icons; all feature chunks and fonts load when needed.
+    additionalManifestEntries: offlineAssets.map((file) => ({
+      url: "/" + file,
+      revision: createHash("sha256").update(readFileSync(join(process.cwd(), "public", file))).digest("hex"),
+    })),
+    manifestTransforms: [
+      async () => ({ manifest: [], warnings: [] }),
+    ],
+    runtimeCaching: [
+      {
+        urlPattern: ({ request, sameOrigin }) => sameOrigin && request.mode === "navigate",
+        handler: "NetworkOnly",
+        options: { precacheFallback: { fallbackURL: "/public/offline-shell.html" } },
+      },
+      {
+        urlPattern: ({ url, sameOrigin }) => sameOrigin && url.pathname.startsWith("/_next/static/"),
+        handler: "CacheFirst",
+        options: {
+          cacheName: "attendance-build-assets",
+          expiration: { maxEntries: 64, maxAgeSeconds: 7 * 24 * 60 * 60 },
+          cacheableResponse: { statuses: [200] },
+        },
+      },
+    ],
   },
 });
 
@@ -40,6 +72,7 @@ const nextConfig: NextConfig = {
 export default withSentryConfig(withPWA(nextConfig), {
   org: "setb",
   project: "javascript-nextjs",
+  telemetry: false,
 
   // Only print logs for uploading source maps in CI
   silent: !process.env.CI,

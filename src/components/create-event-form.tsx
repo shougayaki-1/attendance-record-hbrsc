@@ -24,7 +24,7 @@ import { GroupTreeSelect } from "@/components/group-tree-select";
 import { FileUpload } from "@/components/ui/file-upload";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { safeParseGradeConfig } from "@/lib/type-guards";
-import { LocationPickerDialog, type LocationValue } from "@/components/location-picker";
+import { LocationPickerDialog, type LocationValue } from "@/components/lazy-location-picker";
 
 // 15分刻みの時間オプション生成
 const TIME_OPTIONS = Array.from({ length: 96 }, (_, i) => {

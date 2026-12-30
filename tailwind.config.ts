@@ -58,8 +58,8 @@ const config: Config = {
                 sm: "calc(var(--radius) - 4px)",
             },
             fontFamily: {
-                sans: ["var(--font-inter)", "var(--font-noto-sans-jp)", "sans-serif"],
-                display: ["var(--font-poppins)", "sans-serif"],
+                sans: ["system-ui", "Hiragino Sans", "Yu Gothic", "Meiryo", "sans-serif"],
+                display: ["system-ui", "Hiragino Sans", "Yu Gothic", "sans-serif"],
             },
         }
     },

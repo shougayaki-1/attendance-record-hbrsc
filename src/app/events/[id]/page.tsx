@@ -15,7 +15,7 @@ import { Role } from "@/lib/permissions";
 import { safeParseGradeConfig } from "@/lib/type-guards";
 import { MarkEventRead } from "@/components/mark-event-read";
 import { AttachmentList } from "@/components/attachment-list";
-import { LocationMapPreview } from "@/components/location-picker";
+import { LocationMapPreview } from "@/components/lazy-location-picker";
 import { Team } from "@/types/app";
 import { cn } from "@/lib/utils";
 import { formatJst, shouldHideTime } from "@/lib/date-utils";

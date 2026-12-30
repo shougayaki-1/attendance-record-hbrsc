@@ -1,13 +1,17 @@
 "use client";
 
+import dynamic from "next/dynamic";
+
 import { useState, useEffect, useTransition } from "react";
 import { useParams } from "next/navigation";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Plus, CalendarPlus, Loader2 } from "lucide-react";
-import { CreateEventForm } from "@/components/create-event-form";
+
 import { GlobalData } from "@/types/app";
 import { fetchTeamResources } from "@/actions/common-actions";
+
+const CreateEventForm = dynamic(() => import("@/components/create-event-form").then((mod) => mod.CreateEventForm), { ssr: false, loading: () => <p role="status" className="text-sm">フォームを読み込み中…</p> });
 
 type Props = {
   teams: GlobalData['teams'];
