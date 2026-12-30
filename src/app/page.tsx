@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { createClient } from "@/utils/supabase/server";
 import { LandingPage } from "@/components/landing-page";
 import { Suspense } from "react";
@@ -30,6 +31,9 @@ export default async function Page() {
         <ConnectActionDialog familyId={familyUser?.family_id} />
       </div>
 
+      <Link href="/attendance-next" className="block rounded-xl border bg-white p-4 font-semibold text-blue-800 hover:underline">
+        新しいチームで出欠を管理する
+      </Link>
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
         <Suspense fallback={<DashboardListSkeleton />}>
           <DashboardEvents />
