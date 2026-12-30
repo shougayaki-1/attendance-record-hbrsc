@@ -14,7 +14,7 @@ export function NextRosterPage({ page, onLoadMore, loading, failed }: {
     if (page.state==="unconfirmed") return <p role="status" className="p-4 text-sm text-muted-foreground">名簿の取得結果を確認できません。</p>;
     return <section aria-label="名簿" className="space-y-3">
         <p className="text-sm text-muted-foreground" role="status">{page.date}時点・取得済み{page.pageSize}名中{page.rows.length}名を表示</p>
-        {page.rows.length===0 ? <p className="text-sm">取得済みの範囲に表示対象はありません。</p> :
+        {page.rows.length===0 ? <p className="text-sm">{page.hasMore ? "取得済みの範囲に表示対象はありません。" : "まだメンバーがいません。"}</p> :
             <ul className="divide-y border-y">
                 {page.rows.map(row=><li key={row.id} className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm">
                     <div className="min-w-0"><p className="font-medium break-words">{row.name}</p>

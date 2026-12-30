@@ -2,7 +2,10 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import type { Team as NextTeam } from "@/app/attendance-next/actions";
+import type { ReadResult } from "@/lib/attendance-next/data-port";
+import { createTeamReturnPath } from "@/lib/attendance-next/creation-route";
+import { usePathname, useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -23,6 +26,7 @@ type Props = {
     unreadCount?: number;
     teams?: Pick<Team, 'id' | 'name' | 'logo_url'>[];
     globalData: GlobalData;
+    nextTeams?: ReadResult<NextTeam[]>;
     onNavClick?: () => void;
 };
 
@@ -54,8 +58,9 @@ const NavItem = ({ href, icon: Icon, label, badgeCount, isActive, onClick }: { h
     );
 };
 
-export function SidebarContent({ email, permissions, unreadCount = 0, teams = [], globalData, onNavClick }: Props) {
+export function SidebarContent({ email, permissions, unreadCount = 0, teams = [], globalData, nextTeams, onNavClick }: Props) {
     const pathname = usePathname();
+    const router = useRouter();
     const [isMenuOpen, setIsMenuOpen] = useState(true);
     const [isTeamsOpen, setIsTeamsOpen] = useState(true);
 
@@ -130,6 +135,14 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
 
                         {isTeamsOpen && (
                             <div className="space-y-1 animate-in slide-in-from-top-1 duration-200">
+                                {nextTeams?.state==="ready" ? <>
+                                    {nextTeams.value.map(team=><Button key={team.id} variant="ghost" asChild className="w-full justify-start h-11" onClick={onNavClick}>
+                                        <Link href={"/attendance-next?teamId="+encodeURIComponent(team.id)} className="min-w-0 truncate" title={team.name}>{team.name}</Link>
+                                    </Button>)}
+                                    {nextTeams.value.length===0 && teams.length===0 && <p className="px-2 py-2 text-sm text-slate-500">チームがありません</p>}
+                                    {teams.length>0 && nextTeams.value.length>0 && <p className="px-2 text-xs text-slate-500">以前のチーム</p>}
+                                </> : nextTeams && <p role="status" className="px-2 text-sm text-slate-500">新しいチーム一覧を確認できません。</p>}
+
                                 {teams.length > 0 ? (
                                     teams.map((team) => {
                                         const isTeamActive = pathname.startsWith(`/teams/${team.id}`);
@@ -164,7 +177,7 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                                         );
                                     })
                                 ) : (
-                                    <div className="px-2 text-xs text-slate-400 py-2">チームがありません</div>
+                                    nextTeams ? null : <div className="px-2 text-xs text-slate-400 py-2">チームがありません</div>
                                 )}
 
                                 <Button
@@ -173,7 +186,13 @@ export function SidebarContent({ email, permissions, unreadCount = 0, teams = []
                                     asChild
                                     onClick={onNavClick}
                                 >
-                                    <Link href="/teams/create">
+                                    <Link href="/teams/create" onClick={event=>{
+                                        if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey) return;
+                                        event.preventDefault();
+                                        const returnTo=createTeamReturnPath(pathname+window.location.search);
+                                        router.push("/teams/create"+(returnTo?"?returnTo="+encodeURIComponent(returnTo):""));
+                                        onNavClick?.();
+                                    }}>
                                         <div className="w-8 h-8 rounded-full border-2 border-dashed border-slate-300 flex items-center justify-center flex-shrink-0">
                                             <PlusCircle className="h-4 w-4" />
                                         </div>

@@ -95,7 +95,10 @@ export default function LoginPage() {
         } else if (res?.success) {
             toast.success(type === 'login' ? "ログインしました" : "登録しました。メールを確認してください。");
             if (type === 'login') {
-                router.push("/");
+                // Preserve the explicit ordinary start intent after successful email login.
+                // Use one fixed destination; arbitrary query destinations are not followed.
+                const intent = new URLSearchParams(window.location.search).get("next");
+                router.push(intent === "/onboarding?mode=create" ? "/teams/create?from=onboarding" : "/");
                 router.refresh();
             }
         }

@@ -2,8 +2,8 @@
 
 import { useState, useEffect, Suspense } from "react";
 import { Button } from "@/components/ui/button";
-import { Mail, CheckCircle2, Loader2, ArrowLeft } from "lucide-react";
-import { CreateTeamWizard } from "./create-team-wizard";
+import { Mail, CheckCircle2, Loader2 } from "lucide-react";
+import Link from "next/link";
 import { JoinTeamForm } from "./join-team-form";
 import { getMyInvitations } from "@/actions/user-actions";
 import { acceptMemberInvite } from "@/actions/member-invite-actions";
@@ -21,10 +21,9 @@ function OnboardingContent() {
     // monthParam -> pinParam へ変更
     const pinParam = searchParams.get("pin");
 
-    // 初期モードの設定: URLパラメータで create が指定されていなければ join (連携入力)
-    const [mode, setMode] = useState<"create" | "join">(
-        modeParam === "create" ? "create" : "join"
-    );
+    useEffect(() => {
+        if (modeParam === "create") router.replace("/teams/create?from=onboarding");
+    }, [modeParam, router]);
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const [invitations, setInvitations] = useState<any[]>([]);
@@ -99,17 +98,7 @@ function OnboardingContent() {
         );
     };
 
-    // チーム作成モード
-    if (mode === "create") {
-        return (
-            <div className="max-w-lg w-full animate-in slide-in-from-right-4 fade-in duration-300">
-                <Button variant="ghost" onClick={() => setMode("join")} className="mb-4 text-slate-400 hover:text-slate-600 hover:bg-transparent pl-0">
-                    <ArrowLeft className="mr-2 h-4 w-4" /> チーム参加・連携に戻る
-                </Button>
-                <CreateTeamWizard />
-            </div>
-        );
-    }
+    if (modeParam === "create") return <p role="status">チーム作成画面を開いています…</p>;
 
     // チーム参加モード (デフォルト)
     return (
@@ -128,10 +117,10 @@ function OnboardingContent() {
                 <p className="text-xs text-slate-400 font-bold">監督・コーチ・代表者の方はこちら</p>
                 <Button
                     variant="ghost"
-                    onClick={() => setMode("create")}
+                    asChild
                     className="text-slate-500 hover:text-primary underline decoration-slate-300 hover:decoration-primary underline-offset-4"
                 >
-                    または、チームを新しく作成する
+                    <Link href="/teams/create?from=onboarding">または、チームを新しく作成する</Link>
                 </Button>
             </div>
         </div>
