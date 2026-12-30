@@ -1,13 +1,13 @@
+import { Suspense } from "react";
+import { ListBackLink } from "@/features/attendance-navigation/list-back-link";
 import { createClient } from "@/utils/supabase/server";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { notFound, redirect } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle, CardFooter } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import Link from "next/link";
 import { format } from "date-fns";
 import { ja } from "date-fns/locale";
-import { ArrowLeft, CalendarClock, AlertCircle } from "lucide-react";
+import { CalendarClock, AlertCircle } from "lucide-react";
 import { MarkReadTrigger } from "./mark-read-trigger";
 import { DeleteAnnouncementButton } from "./delete-button";
 import { EditAnnouncementDialog } from "./edit-announcement-dialog";
@@ -137,9 +137,7 @@ export default async function InformationDetailPage({
             <MarkReadTrigger id={id} />
 
             <div className="flex justify-between items-center">
-                <Button variant="ghost" asChild className="-ml-2 text-slate-500 hover:text-primary rounded-xl">
-                    <Link href="/information"><ArrowLeft className="h-4 w-4 mr-1" /> 一覧に戻る</Link>
-                </Button>
+                <Suspense><ListBackLink kind="/information" /></Suspense>
                 {canManage && (
                     <div className="flex gap-2">
                         <EditAnnouncementDialog announcement={announcementForEdit} />

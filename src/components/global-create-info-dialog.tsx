@@ -11,10 +11,12 @@ import { fetchTeamResources } from "@/actions/common-actions";
 
 type Props = {
     teams: GlobalData['teams'];
+    autoOpen?: boolean;
+    onClosed?: () => void;
 };
 
-export function GlobalCreateInfoDialog({ teams }: Props) {
-    const [open, setOpen] = useState(false);
+export function GlobalCreateInfoDialog({ teams, autoOpen=false, onClosed }: Props) {
+    const [open, setOpen] = useState(autoOpen);
     const params = useParams();
     const contextTeamId = params?.id as string;
     const formKey = open ? `info-open-${contextTeamId || 'default'}` : "closed";
@@ -42,13 +44,13 @@ export function GlobalCreateInfoDialog({ teams }: Props) {
     if (teams.length === 0) return null;
 
     return (
-        <Dialog open={open} onOpenChange={setOpen}>
-            <DialogTrigger asChild>
+        <Dialog open={open} onOpenChange={(next)=>{if(!next && autoOpen && !window.confirm("編集を終了しますか？ 保存していない入力は破棄されます。")) return; setOpen(next); if(!next) onClosed?.();}}>
+            {!autoOpen && <DialogTrigger asChild>
                 <Button variant="outline" className="w-full gap-2 border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-primary h-12 rounded-xl text-base font-bold transition-all">
                     <Bell className="h-5 w-5" />
                     お知らせ配信
                 </Button>
-            </DialogTrigger>
+            </DialogTrigger>}
             <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto p-6">
                 <DialogHeader className="pb-4 border-b mb-4">
                     <DialogTitle className="flex items-center gap-2 text-xl">
@@ -73,7 +75,7 @@ export function GlobalCreateInfoDialog({ teams }: Props) {
                         groups={resources.groups}
                         defaultTeamId={contextTeamId}
                         announcementTemplates={resources.announcementTemplates}
-                        onSuccess={() => setOpen(false)}
+                        onSuccess={() => {setOpen(false); onClosed?.();}}
                     />
                 )}
             </DialogContent>

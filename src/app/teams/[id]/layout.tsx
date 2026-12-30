@@ -2,7 +2,7 @@ import { createClient } from "@/utils/supabase/server";
 import { notFound, redirect } from "next/navigation";
 import { TeamNav } from "@/components/team-nav";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
+import { Suspense } from "react";
 import { Role } from "@/lib/permissions";
 import { ROLES } from "@/lib/constants";
 
@@ -57,18 +57,12 @@ export default async function TeamLayout({
                                 <h1 className="text-lg md:text-2xl font-extrabold text-slate-800 truncate leading-tight">
                                     {team.name}
                                 </h1>
-                                {team.category === 'school' && (
-                                    <Badge variant="secondary" className="text-[10px] flex-shrink-0">学校・部活</Badge>
-                                )}
                             </div>
-                            <p className="text-[10px] md:text-xs text-slate-400 font-medium truncate">
-                                Team ID: {team.id}
-                            </p>
                         </div>
                     </div>
                 </div>
 
-                <TeamNav teamId={id} role={role} />
+                <Suspense fallback={null}><TeamNav teamId={id} role={role} /></Suspense>
             </div>
 
             {/* パディング調整: ヘッダーとナビが幅いっぱいに広がるように、コンテンツのラッパーでパディングを管理 */}

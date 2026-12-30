@@ -85,7 +85,7 @@ export default async function SettingsPage() {
 
     return (
         <div className="max-w-4xl mx-auto p-4 md:p-8 space-y-6 pb-24">
-            <h1 className="text-2xl font-bold text-slate-800 mb-6">設定</h1>
+            <h1 className="text-2xl font-bold text-slate-800 mb-6">自分・家族</h1>
             
             <SettingsClient
                 user={user}

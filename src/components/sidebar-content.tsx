@@ -1,222 +1,35 @@
-"use client";
+'use client';
+import Link from 'next/link';
+import { usePathname, useSearchParams } from 'next/navigation';
+import { LayoutDashboard, CalendarDays, Bell, Users, Settings2, User, LogOut, Plus } from 'lucide-react';
+import { cn } from '@/lib/utils';
+import { signOut } from '@/actions/auth-actions';
+import type { GlobalData, Team, UserPermissions } from '@/types/app';
+import { currentDestination, destinations, isStaffRole, teamIdFromPath } from '@/features/attendance-navigation/navigation';
 
-import { useState } from "react";
-import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { cn } from "@/lib/utils";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { OptimizedAvatar } from "@/components/optimized-avatar";
-import {
-    LayoutDashboard, Calendar, Bell, Settings,
-    LogOut, PlusCircle, Shield, ChevronDown, ChevronRight
-} from "lucide-react";
-import { signOut } from "@/actions/auth-actions";
-import { GlobalCreateEventDialog } from "./global-create-event-dialog";
-import { GlobalCreateInfoDialog } from "./global-create-info-dialog";
-import { PushNotificationManager } from "./push-notification-manager";
-import { GlobalData, UserPermissions, Team } from "@/types/app";
-
-type Props = {
-    email: string;
-    permissions: UserPermissions;
-    unreadCount?: number;
-    teams?: Pick<Team, 'id' | 'name' | 'logo_url'>[];
-    globalData: GlobalData;
-    onNavClick?: () => void;
-};
-
-// NavItemコンポーネント
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const NavItem = ({ href, icon: Icon, label, badgeCount, isActive, onClick }: { href: string; icon: any; label: string; badgeCount?: number; isActive: boolean; onClick?: () => void }) => {
-    return (
-        <Button
-            variant="ghost"
-            className={cn(
-                "w-full justify-start gap-3 mb-1 font-medium h-10 rounded-lg transition-all",
-                isActive
-                    ? "bg-primary-light text-primary hover:bg-primary-light"
-                    : "text-text-main hover:bg-slate-50"
-            )}
-            asChild
-            onClick={onClick}
-        >
-            <Link href={href}>
-                <Icon className={cn("h-5 w-5", isActive ? "text-primary" : "text-slate-400")} />
-                <span className="flex-1">{label}</span>
-                {badgeCount !== undefined && badgeCount > 0 && (
-                    <Badge variant="destructive" className="h-5 px-1.5 text-[10px] rounded-full">
-                        {badgeCount > 99 ? '99+' : badgeCount}
-                    </Badge>
-                )}
-            </Link>
-        </Button>
-    );
-};
-
-export function SidebarContent({ email, permissions, unreadCount = 0, teams = [], globalData, onNavClick }: Props) {
-    const pathname = usePathname();
-    const [isMenuOpen, setIsMenuOpen] = useState(true);
-    const [isTeamsOpen, setIsTeamsOpen] = useState(true);
-
-    const isActive = (path: string) => pathname === path || pathname.startsWith(path + "/");
-
-    const manageableTeams = globalData.teams.filter((t) => {
-        const role = globalData.userRolesMap[t.id];
-        return role === 'owner' || role === 'admin' || role === 'manager';
-    });
-
-    const canCreate = manageableTeams.length > 0;
-
-    // ロール表示ラベルの決定 (最強権限を表示)
-    let roleLabel = "Member";
-    if (permissions.isOwner) roleLabel = "Owner";
-    else if (permissions.isAdmin) roleLabel = "Admin";
-    else if (permissions.isManager) roleLabel = "Manager";
-    else if (permissions.isCoach) roleLabel = "Coach";
-
-    return (
-        <div className="flex h-full flex-col bg-white overflow-hidden">
-            <div className="flex-none h-16 flex items-center px-8 border-b bg-white z-10">
-                <Link href="/" className="font-display font-bold text-xl tracking-tight text-primary flex items-center gap-2" onClick={onNavClick}>
-                    <div className="w-8 h-8 bg-primary rounded-lg flex items-center justify-center text-white">
-                        A
-                    </div>
-                    <span>Attendance</span>
-                </Link>
-            </div>
-
-            <div className="flex-1 overflow-y-auto">
-                <div className="px-6 py-6 space-y-6">
-
-                    {canCreate && (
-                        <div className="space-y-3 pb-2">
-                            <GlobalCreateEventDialog teams={manageableTeams} />
-                            <GlobalCreateInfoDialog teams={manageableTeams} />
-                        </div>
-                    )}
-
-                    <div>
-                        <button
-                            onClick={() => setIsMenuOpen(!isMenuOpen)}
-                            className="w-full flex items-center justify-between mb-2 px-2 py-1 text-[11px] font-bold text-slate-400 uppercase tracking-wider font-display hover:text-slate-600 transition-colors"
-                        >
-                            <span>メニュー</span>
-                            {isMenuOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-                        </button>
-
-                        {isMenuOpen && (
-                            <div className="space-y-0.5 animate-in slide-in-from-top-1 duration-200">
-                                <NavItem href="/" icon={LayoutDashboard} label="ホーム" isActive={pathname === "/"} onClick={onNavClick} />
-                                <NavItem href="/events" icon={Calendar} label="カレンダー" isActive={isActive("/events")} onClick={onNavClick} />
-                                <NavItem href="/information" icon={Bell} label="お知らせ" badgeCount={unreadCount} isActive={isActive("/information")} onClick={onNavClick} />
-                                <NavItem href="/settings" icon={Settings} label="設定" isActive={isActive("/settings")} onClick={onNavClick} />
-
-                                <div className="pt-2 px-1">
-                                    <PushNotificationManager hideIfSubscribed={true} />
-                                </div>
-                            </div>
-                        )}
-                    </div>
-
-                    <div>
-                        <button
-                            onClick={() => setIsTeamsOpen(!isTeamsOpen)}
-                            className="w-full flex items-center justify-between mb-2 px-2 py-1 text-[11px] font-bold text-slate-400 uppercase tracking-wider font-display hover:text-slate-600 transition-colors border-t border-slate-100/50 pt-4"
-                        >
-                            <span>参加チーム</span>
-                            {isTeamsOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-                        </button>
-
-                        {isTeamsOpen && (
-                            <div className="space-y-1 animate-in slide-in-from-top-1 duration-200">
-                                {teams.length > 0 ? (
-                                    teams.map((team) => {
-                                        const isTeamActive = pathname.startsWith(`/teams/${team.id}`);
-                                        return (
-                                            <Button
-                                                key={team.id}
-                                                variant="ghost"
-                                                className={cn(
-                                                    "w-full justify-start gap-3 h-auto py-2 rounded-xl transition-all",
-                                                    isTeamActive ? "bg-primary-light border border-blue-100" : "hover:bg-slate-50 border border-transparent"
-                                                )}
-                                                asChild
-                                                onClick={onNavClick}
-                                            >
-                                                <Link href={`/teams/${team.id}/dashboard`} title={team.name} className="flex items-center w-full">
-                                                    <OptimizedAvatar
-                                                        src={team.logo_url}
-                                                        fallback={team.name.slice(0, 1)}
-                                                        className={cn(
-                                                            "!w-8 !h-8 mr-3 border border-white shadow-sm flex-shrink-0",
-                                                            isTeamActive && "ring-2 ring-primary/20"
-                                                        )}
-                                                        size={64}
-                                                    />
-                                                    <div className="flex-1 overflow-hidden text-left">
-                                                        <div className={cn("truncate font-bold text-sm", isTeamActive ? "text-primary" : "text-text-main")}>
-                                                            {team.name}
-                                                        </div>
-                                                    </div>
-                                                </Link>
-                                            </Button>
-                                        );
-                                    })
-                                ) : (
-                                    <div className="px-2 text-xs text-slate-400 py-2">チームがありません</div>
-                                )}
-
-                                <Button
-                                    variant="ghost"
-                                    className="w-full justify-start gap-3 text-slate-500 hover:text-primary mt-2 h-10"
-                                    asChild
-                                    onClick={onNavClick}
-                                >
-                                    <Link href="/teams/create">
-                                        <div className="w-8 h-8 rounded-full border-2 border-dashed border-slate-300 flex items-center justify-center flex-shrink-0">
-                                            <PlusCircle className="h-4 w-4" />
-                                        </div>
-                                        <span className="text-sm font-medium">チームを作成</span>
-                                    </Link>
-                                </Button>
-                            </div>
-                        )}
-                    </div>
-
-                    <div className="h-6" />
-                </div>
-            </div>
-
-            <div className="flex-none p-6 border-t bg-slate-50/50 z-10">
-                <div className="flex items-center gap-3 mb-3 px-2">
-                    <OptimizedAvatar
-                        src={globalData.userAvatarUrl}
-                        fallback={email?.[0]?.toUpperCase() ?? "U"}
-                        className="!w-8 !h-8 border border-white shadow-md flex-shrink-0"
-                        size={64}
-                    />
-
-                    <div className="flex-1 overflow-hidden">
-                        <p className="truncate text-xs font-bold text-text-main">
-                            {globalData.userName || email}
-                        </p>
-                        <div className="flex items-center gap-1 text-[10px] text-text-sub">
-                            <Shield className="h-3 w-3" />
-                            {roleLabel}
-                        </div>
-                    </div>
-                </div>
-                <Button
-                    variant="outline"
-                    size="sm"
-                    className="w-full gap-2 text-text-sub hover:text-red-600 hover:bg-red-50 border-slate-200"
-                    onClick={() => signOut()}
-                >
-                    <LogOut className="h-3 w-3" />
-                    ログアウト
-                </Button>
-            </div>
-        </div>
-    );
+export type NavigationProps = { email:string; permissions:UserPermissions; unreadCount?:number; teams?:Pick<Team,'id'|'name'|'logo_url'>[]; globalData:GlobalData; onNavClick?:()=>void };
+const icons = {home:LayoutDashboard, events:CalendarDays, information:Bell, family:Users, management:Settings2};
+export function NavLinks({globalData, teams=[], unreadCount=0, onNavClick, mobile=false}: NavigationProps & {mobile?:boolean}) {
+  const path=usePathname(); const search=useSearchParams();
+  const query=new URLSearchParams(search.toString());
+  const active=currentDestination(path,query);
+  const staff=teams.filter(t=>isStaffRole(globalData.userRolesMap[t.id]));
+  const current=staff.find(t=>t.id===teamIdFromPath(path));
+  const managementHref=current ? `/teams/${current.id}/dashboard` : staff.length === 1 ? `/teams/${staff[0]!.id}/dashboard` : '/teams';
+  const nav=[...destinations, ...(staff.length>0 ? [{key:'management' as const,label:'管理',href:managementHref}] : [])];
+  return <nav aria-label="主なナビゲーション" className={mobile ? 'flex min-h-16 items-stretch justify-around' : 'space-y-1'}>{nav.map(item=>{
+    const Icon=icons[item.key]; return <Link key={item.key} href={item.href} onClick={onNavClick} aria-current={active===item.key?'page':undefined} className={cn(mobile ? 'flex flex-1 min-w-0 flex-col items-center justify-center gap-1 px-1 py-2 text-xs' : 'flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium', active===item.key?'bg-primary-light text-primary font-semibold':'text-slate-700 hover:bg-slate-100')}><Icon className="size-5 shrink-0" aria-hidden/><span className="text-center">{item.label}</span>{item.key==='information'&&unreadCount>0&&<span className={cn('rounded bg-slate-100 px-1.5 text-xs text-slate-700',mobile&&'sr-only')}>{unreadCount>99?'99+':unreadCount}<span className="sr-only">件未読</span></span>}</Link>;
+  })}</nav>;
+}
+export function SidebarContent(props:NavigationProps) {
+  const {email,globalData,onNavClick}=props;
+  return <div className="flex h-full min-h-0 flex-col bg-white">
+    <Link href="/" onClick={onNavClick} className="px-5 py-5 text-xl font-semibold tracking-tight">Attendance</Link>
+    <div className="flex-1 overflow-y-auto px-3 py-2"><NavLinks {...props}/></div>
+    <div className="space-y-1 border-t p-3">
+      <Link className="flex min-h-11 items-center gap-2 rounded-md px-2 py-2 hover:bg-slate-100 text-sm" href="/teams/create" onClick={onNavClick}><Plus className="size-4" aria-hidden/>チームを作成</Link>
+      <Link className="flex min-h-11 items-center gap-2 rounded-md px-2 py-2 hover:bg-slate-100 text-sm" href="/settings" onClick={onNavClick}><User className="size-5 shrink-0" aria-hidden/><span className="min-w-0"><span className="block truncate text-xs font-medium text-slate-600">{globalData.userName||email}</span><span>自分の設定</span></span></Link>
+      <button onClick={()=>signOut()} type="button" className="flex min-h-11 w-full items-center gap-2 rounded-md px-2 py-2 text-sm text-slate-700 hover:bg-slate-100"><LogOut className="size-4" aria-hidden/>ログアウト</button>
+    </div>
+  </div>;
 }
