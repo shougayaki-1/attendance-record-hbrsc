@@ -22,12 +22,15 @@ export interface PlanOccurrence extends Occurrence {
   capacity?: number;
   /** Explicit initial confirmation of the current year's target is required. */
   publicationAt?: string;
+  /** Original conditions describe body visibility independently of the frozen participation set. */
+  publishedTargetRule?: ResponseTargetPlan;
 }
 export type TargetSlot = OccurrenceParticipant & { addedAfterPublication: boolean; participantName: string };
 export interface ScheduleAudit {
   at: string;
   action: "publish" | "change" | "cancel" | "finalize" | "correct" | "target-change" | "request-again";
   detail: string;
+  actorLabel?: string;
 }
 export interface AnswerEntry extends Response {
   arrivalAt?: string;
@@ -37,6 +40,7 @@ export interface AnswerHistory extends Omit<ResponseRevision, "response"> {
   response: AnswerEntry;
   actionAt: string;
   detail?: string;
+  actorLabel?: string;
 }
 export interface EventRecord {
   occurrence: PlanOccurrence;
@@ -131,7 +135,7 @@ export function publishDraft(draft: PlanOccurrence, now: string, project: Projec
   }
   const o: PlanOccurrence = { ...draft, title: draft.title.trim(),
     targetPlan: draft.targetMode === "fixed" ? { mode: "fixed", participantIds: people.map(p => p.id) } : draft.targetPlan,
-    status: "published", publicationAt: now, revision: draft.revision + 1 };
+    status: "published", publicationAt: now, publishedTargetRule: draft.targetPlan, revision: draft.revision + 1 };
   if (o.capacity !== undefined && people.length > o.capacity) return fail("定員を超えています。対象を確認してください。");
   return success({ occurrence: o, slots: people.map(p => toSlot(o, p, now, false)),
     currentAnswers: [], answerHistory: [], requiresAnswerAgain: [], audit: [{ at: now, action: "publish", detail: "公開" }] });
@@ -240,7 +244,7 @@ export function saveAnswer(record: EventRecord, input: AnswerInput, now: string)
   if (reason) return fail(reason);
   return saveConfirmedAnswer(record, input, now, false);
 }
-function saveConfirmedAnswer(record: EventRecord, input: AnswerInput, now: string, correction: boolean, detail?: string): Result<EventRecord> {
+function saveConfirmedAnswer(record: EventRecord, input: AnswerInput, now: string, correction: boolean, detail?: string, actorLabel?: string): Result<EventRecord> {
   const old = record.currentAnswers.find(a => a.participantId === input.participantId);
   if (input.expectedRevision !== undefined && input.expectedRevision !== (old?.revision ?? 0)) {
     return fail("回答が更新されました。最新の回答を確認してください。");
@@ -256,16 +260,16 @@ function saveConfirmedAnswer(record: EventRecord, input: AnswerInput, now: strin
   const response: AnswerEntry = { teamId: o.teamId, occurrenceId: o.id, participantId: input.participantId, ...normalized, revision, updatedAt: now };
   return success({ ...record, currentAnswers: [...record.currentAnswers.filter(a => a.participantId !== input.participantId), response],
     requiresAnswerAgain: record.requiresAnswerAgain.filter(id => id !== input.participantId),
-    answerHistory: [...record.answerHistory, { response, reason: correction ? "correction" : old ? "change" : "answer", actionAt: now, detail }],
-    audit: correction ? [...record.audit, { at: now, action: "correct", detail: detail ?? "" }] : record.audit });
+    answerHistory: [...record.answerHistory, { response, reason: correction ? "correction" : old ? "change" : "answer", actionAt: now, detail, actorLabel }],
+    audit: correction ? [...record.audit, { at: now, action: "correct", detail: detail ?? "", actorLabel }] : record.audit });
 }
-export function correctAnswer(record: EventRecord, input: AnswerInput, reason: string, now: string): Result<EventRecord> {
+export function correctAnswer(record: EventRecord, input: AnswerInput, reason: string, now: string, actorLabel?: string): Result<EventRecord> {
   if (record.occurrence.status !== "finalized") return fail("開催後の訂正を選択してください。");
   if (!reason.trim()) return fail("訂正理由を入力してください。");
   if (!record.slots.some(s => s.participantId === input.participantId && s.state === "active")) return fail("開催時の対象を確認してください。");
   const error = validateAnswer(record.occurrence, input);
   if (error) return fail(error);
-  return saveConfirmedAnswer(record, input, now, true, reason.trim());
+  return saveConfirmedAnswer(record, input, now, true, reason.trim(), actorLabel?.trim()||undefined);
 }
 /** Change only the selected occurrence. Past answers are retained; a request for re-answer changes current answer status. */
 export function amendEvent(record: EventRecord, patch: Partial<Pick<PlanOccurrence, "title"|"startsAt"|"endsAt"|"meetingAt"|"location"|"deadlineAt"|"audience"|"targetPlan"|"targetMode"|"capacity"|"lateNewTarget">>,
@@ -283,6 +287,7 @@ export function amendEvent(record: EventRecord, patch: Partial<Pick<PlanOccurren
   if (!selection.ok) return selection;
   if (o.capacity !== undefined && selection.value.length > o.capacity) return fail("定員を超えています。");
   if (!selection.value.length && !(o.targetMode === "dynamic" && fiscalYear(o.startsAt) > fiscalYear(now))) return fail("参加対象が0人です。対象を確認してください。");
+  if (!fixedUnchanged) o.publishedTargetRule = o.targetPlan;
   if (o.targetMode === "fixed") o.targetPlan = { mode: "fixed", participantIds: selection.value.map(p => p.id) };
   let next = applyTargetSet({ ...record, occurrence: o }, selection.value, now);
   next = { ...next, audit: [...next.audit, { at: now, action: "change", detail: "予定変更" }] };
@@ -301,7 +306,7 @@ export function duplicateEvent(record: EventRecord, id: string, startsAt: string
   const o = record.occurrence;
   const shift = (time?: string) => time ? new Date(ms(startsAt) + ms(time) - ms(o.startsAt)).toISOString() : undefined;
   return { ...o, id, seriesId: undefined, status: "draft", startsAt, meetingAt: shift(o.meetingAt), endsAt: shift(o.endsAt),
-    deadlineAt: shift(o.deadlineAt), publicationAt: undefined, revision: 0,
+    deadlineAt: shift(o.deadlineAt), publicationAt: undefined, publishedTargetRule: undefined, revision: 0,
     targetPlan: { mode: "unselected" } };
 }
 export function seriesDrafts(draft: PlanOccurrence, seriesId: string, dates: string[], excludeDates: string[] = [],
@@ -315,7 +320,7 @@ export function seriesDrafts(draft: PlanOccurrence, seriesId: string, dates: str
     const offset = ms(date) - ms(baseDate);
     const shift = (instant?: string) => instant ? new Date(ms(instant) + offset).toISOString() : undefined;
     return { ...draft, id: `${seriesId}:${date}`, seriesId, status: "draft" as const,
-      publicationAt: undefined, revision: 0, startsAt: shift(draft.startsAt)!, endsAt: shift(draft.endsAt),
+      publicationAt: undefined, publishedTargetRule: undefined, revision: 0, startsAt: shift(draft.startsAt)!, endsAt: shift(draft.endsAt),
       meetingAt: shift(draft.meetingAt), deadlineAt: shift(draft.deadlineAt), location: locationOverrides[date] ?? draft.location };
   }));
 }
