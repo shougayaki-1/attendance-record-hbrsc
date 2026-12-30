@@ -27,6 +27,20 @@ export type Panel = "roster" | "group" | "settings" | "year" | "csv";
 type PersonForm = {id?:string; name:string; birthday:string; manual:string; baseYear:string; groups:string[]; mode:"auto"|"manual"; date:DateKey; continuous:boolean;groupsEdited:boolean};
 const emptyPerson=(on:DateKey):PersonForm=>({name:"",birthday:"",manual:"",baseYear:String(academicYear(on)),groups:[],mode:"auto",date:on,continuous:false,groupsEdited:false});
 
+function commitChange(request:RosterCommitRequest,state:RosterState|undefined,controlled:boolean,onCommit:RosterWorkspaceProps["onCommit"]):RosterResult {
+  if(onCommit)return onCommit(request);
+  if(controlled)return {state:"rejected",message:"共通の保存先を接続してください"};
+  if(request.kind==="create")return {state:"confirmed",value:newRoster(request.id,request.name),writes:1};
+  if(!state)return {state:"rejected",message:"チームを作成してください"};
+  return changeRoster(state,request.operationId,request.expectedRevision,request.commands);
+}
+function dirtyForm(input:{person:unknown;period:unknown;groupName:string;category:string;settings:Team|undefined;
+  team?:Team;name:string;panel:Panel;csv:CsvPreview|undefined;csvText:string}):boolean {
+  if(input.person||input.period||input.groupName.trim()||input.category.trim())return true;
+  if(input.panel==="settings"&&input.team&&input.settings)return JSON.stringify(input.team)!==JSON.stringify(input.settings);
+  if(input.panel==="csv")return !!input.csv||input.csvText!=="氏名\n";
+  return !input.team&&Boolean(input.name.trim());
+}
 export function RosterWorkspace({initialState,controlledState,onCommit,onDirtyChange,initialPanel="roster",on=SAMPLE_DAY,onChange,links}:RosterWorkspaceProps) {
   const [localState,setState]=useState<RosterState|undefined>(initialState);
   const state=controlledState===undefined?localState:controlledState??undefined;
@@ -52,9 +66,8 @@ export function RosterWorkspace({initialState,controlledState,onCommit,onDirtyCh
   const [csv,setCsv]=useState<CsvPreview>();
   const [busy,setBusy]=useState(false);
   const [period,setPeriod]=useState<{id:string;action:"leave"|"enroll";date:DateKey}>();
-  const dirty=Boolean(person||period||groupEdit.name.trim()||category.trim()||
-    (panel==="settings"&&state&&teamSettings&&JSON.stringify(state.team)!==JSON.stringify(teamSettings))||
-    (panel==="csv"&&(csv||csvText!=="氏名\n"))||(!state&&teamName.trim()));
+  const dirty=dirtyForm({person,period,groupName:groupEdit.name,category,settings:teamSettings,
+    team:state?.team,name:teamName,panel,csv,csvText});
   useEffect(()=>{onDirtyChange?.(dirty);},[onDirtyChange,dirty]);
   const page=useMemo(()=>state?queryRoster(state,{on,search,grade,group,status,cursor,links,linkStatus}):undefined,[state,on,search,grade,group,status,cursor,links,linkStatus]);
   const year=useMemo(()=> {try {return state?previewYear(state,on,yearDate):undefined;} catch {return undefined;}},[state,on,yearDate]);
@@ -62,9 +75,7 @@ export function RosterWorkspace({initialState,controlledState,onCommit,onDirtyCh
   function apply(commands:RosterCommand[],success:string) {
     if(!state)return false;
     const operationId=identify("operation");
-    const next=onCommit?onCommit({kind:"change",operationId,expectedRevision:state.revision,commands})
-      :controlledState!==undefined?{state:"rejected" as const,message:"共通の保存先を接続してください"}
-      :changeRoster(state,operationId,state.revision,commands);
+    const next=commitChange({kind:"change",operationId,expectedRevision:state.revision,commands},state,controlledState!==undefined,onCommit);
     if(next.state==="conflict"||next.state==="rejected"){setError(next.message);setNotice("");return false;}
     setConfirmed(next.value);setError("");setNotice(next.state==="unchanged"?"変更はありません":success);return true;
   }
@@ -73,9 +84,7 @@ export function RosterWorkspace({initialState,controlledState,onCommit,onDirtyCh
     e.preventDefault();
     try {
       const id=identify("team");
-      const next=onCommit?onCommit({kind:"create",operationId:identify("operation"),id,name:teamName})
-        :controlledState!==undefined?{state:"rejected" as const,message:"共通の保存先を接続してください"}
-        :{state:"confirmed" as const,value:newRoster(id,teamName),writes:1};
+      const next=commitChange({kind:"create",operationId:identify("operation"),id,name:teamName},state,controlledState!==undefined,onCommit);
       if(next.state==="rejected"||next.state==="conflict"){setError(next.message);setNotice("");return;}
       setConfirmed(next.value);setNotice("チームを作成しました");setError("");
     }catch(err){setError(err instanceof Error?err.message:"作成できませんでした");}
@@ -104,8 +113,7 @@ export function RosterWorkspace({initialState,controlledState,onCommit,onDirtyCh
   async function saveCsv(){if(!state||!csv)return;setBusy(true);try{const mod=await import("./csv");
     const checked=mod.applyCsv(state,csv);
     const result=checked.state==="rejected"||checked.state==="conflict"?checked:
-      onCommit?onCommit({kind:"change",operationId:csv.operationId,expectedRevision:csv.revision,commands:csv.rows.flatMap(row=>row.command??[])}):
-      controlledState!==undefined?{state:"rejected" as const,message:"共通の保存先を接続してください"}:checked;
+      commitChange({kind:"change",operationId:csv.operationId,expectedRevision:csv.revision,commands:csv.rows.flatMap(row=>row.command??[])},state,controlledState!==undefined,onCommit);
     if(result.state==="confirmed"||result.state==="unchanged"){setConfirmed(result.value);setNotice(result.state==="unchanged"?"変更はありません":"CSVの登録を完了しました");setError("");setCsv(undefined);setCsvText("氏名\n");resetPage();}else{setError(result.message);}
   }catch{setError("結果を確認できませんでした");}finally{setBusy(false);}}
   async function exportCsv(){if(!state)return;try{const mod=await import("./csv");const url=URL.createObjectURL(new Blob([mod.exportRosterCsv(state,on)],{type:"text/csv;charset=utf-8"}));const anchor=document.createElement("a");anchor.href=url;anchor.download="attendance-roster.csv";anchor.click();URL.revokeObjectURL(url);}catch{setError("CSVを出力できませんでした");}}
