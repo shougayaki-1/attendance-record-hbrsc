@@ -5,6 +5,7 @@ import { workspaceAttendanceModel } from '@/features/attendance-integration/work
 import { S01_ACCOUNTS } from '@/features/attendance-integration/s01';
 import { applyRosterToStore } from '@/features/attendance-roster/persisted';
 import { RosterWorkspace } from '@/features/attendance-roster/roster-workspace';
+import { correctPersistedHistory } from '@/features/attendance-roster/persisted-history';
 import { type EventRecord, type PlanOccurrence, type Result, japanDate, makeDraft } from '@/features/attendance-preview/events/model';
 import { SAMPLE_NOW, SAMPLE_START } from '@/features/attendance-preview/events/fixtures';
 import { EventAnswerRow, RESPONSE_LABELS } from '@/features/attendance-preview/events/answer-row';
@@ -14,6 +15,7 @@ import styles from './workspace.module.css';
 
 const Family = lazy(() => import('@/features/attendance-preview/family/PersistedFamilyScreen').then(m=>({default:m.PersistedFamilyScreen})));
 const EventEditor = lazy(() => import('@/features/attendance-preview/events/occurrence-editor').then(m=>({default:m.OccurrenceEditor})));
+const History = lazy(() => import('@/features/attendance-roster/persisted-history-workspace').then(m=>({default:m.PersistedHistoryWorkspace})));
 const Staff = lazy(() => import('@/features/attendance-preview/team-staff/TeamStaffEditor').then(m=>({default:m.TeamStaffEditor})));
 
 const navigation = [
@@ -46,6 +48,7 @@ export function Workspace({store}:{store:WorkspaceStore}) {
   const [editingExisting,setEditingExisting]=useState(false);
   const [review,setReview]=useState(false);
   const [cancelConfirm,setCancelConfirm]=useState(false);
+  const [clockInput,setClockInput]=useState('');
   const [dirtyAnswers,setDirtyAnswers]=useState<Set<string>>(()=>new Set());
   const [readback,setReadback]=useState<{
     eventId:string; target:number; answered:number; unanswered:number; plannedPresent:number;
@@ -152,7 +155,7 @@ export function Workspace({store}:{store:WorkspaceStore}) {
       <header className={styles.header}><span className={styles.context}>{team?.name??'チーム未作成'}</span><button className={styles.mobileAccount} onClick={()=>changePage('account')} aria-label="自分の設定"><UserRound size={20} aria-hidden/></button></header>
       <div className={styles.fixture}>
         <span>ローカル合成データ · 実サービス未接続</span>
-        <details><summary>検証設定</summary><label>確認する架空の利用者 <select value={route.exampleAccount} onChange={e=>routeTo(moveTo(route,'home',{exampleAccount:e.target.value}))}>{S01_ACCOUNTS.map(a=><option key={a.id} value={a.id}>{a.displayName}</option>)}</select></label></details>
+        <details><summary>検証設定</summary><label>確認する架空の利用者 <select value={route.exampleAccount} onChange={e=>routeTo(moveTo(route,'home',{exampleAccount:e.target.value}))}>{S01_ACCOUNTS.map(a=><option key={a.id} value={a.id}>{a.displayName}</option>)}</select></label>{isOperator&&<form className={styles.controls} onSubmit={e=>{e.preventDefault();if(clockInput&&!hasUnsaved){eventCommand({kind:'clock',now:new Date(clockInput+':00+09:00').toISOString()},'合成確認時刻を更新しました。');setClockInput('');}}}><label>合成確認時刻（日本時間） <input type="datetime-local" value={clockInput} onChange={e=>setClockInput(e.target.value)}/></label><button disabled={!clockInput||hasUnsaved}>時刻を進める</button></form>}</details>
       </div>
       {problem&&<div className={styles.error} role="alert">{problem} <button onClick={()=>{const result=storageChanged(store.reload());if(result.ok){setProblem('');setNotice('保存済みの状態を確認しました。');}else setProblem(result.message);}}>保存済み状態を確認</button></div>}
       {notice&&<p className={styles.message} role="status">{notice}</p>}
@@ -182,6 +185,7 @@ export function Workspace({store}:{store:WorkspaceStore}) {
                 <h2>出欠確認</h2><dl className={styles.metrics}>{([['対象',detail.counts.target],['回答済み',detail.counts.answered],['未回答',detail.counts.unanswered],['参加予定',detail.counts.plannedPresent]] as const).map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}人</dd></div>)}</dl>
                 <button aria-expanded={review} onClick={()=>setReview(!review)}>{review?'名簿を閉じる':'名簿を見る'}</button>
                 {review&&(readback?.eventId===detail.record.occurrence.id?<><p className={styles.subtle}>保存済みの回答を読戻し：{readback.answered}/{readback.target}人</p><ul className={styles.list}>{readback.rows.map(r=><li className={styles.row} key={r.id}><span>{r.name}</span><span>{r.status}</span></li>)}</ul></>:<p>集計を読込中…</p>)}
+                {detail.record.occurrence.status==='finalized'&&<Suspense fallback={<p>確定履歴を読込中…</p>}><History event={detail.record} now={now} onCorrect={input=>correctPersistedHistory(store,input)} onDirtyChange={setDirty}/></Suspense>}
                 {detail.record.occurrence.status==='published'&&<div className={styles.controls}><button onClick={()=>{setForm(detail.record.occurrence);setEditingExisting(true);}}>予定を変更</button><button onClick={()=>setCancelConfirm(!cancelConfirm)}>開催を中止</button></div>}
                 {cancelConfirm&&<div className={styles.confirm}><p>この開催回を中止します。回答履歴は保持します。</p><button className={styles.danger} onClick={()=>{if(eventCommand({kind:'cancel',occurrenceId:detail.record.occurrence.id},'開催回を中止しました。').ok)setCancelConfirm(false);}}>中止を確定</button> <button onClick={()=>setCancelConfirm(false)}>戻る</button></div>}
               </section>}
