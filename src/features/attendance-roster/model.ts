@@ -49,6 +49,9 @@ export type RosterCommand =
   | { kind: "group"; group: Pick<Group, "id" | "name" | "categoryId"> }
   | { kind: "category"; category: Pick<GroupCategory, "id" | "name"> }
   | { kind: "membership"; id: string; groupIds: string[]; effective: DateKey };
+export type RosterCommitRequest =
+  | {kind:"create";operationId:string;id:string;name:string}
+  | {kind:"change";operationId:string;expectedRevision:number;commands:RosterCommand[]};
 export type RosterResult =
   | { state: "confirmed"; value: RosterState; writes: number }
   | { state: "unchanged"; value: RosterState; writes: number }

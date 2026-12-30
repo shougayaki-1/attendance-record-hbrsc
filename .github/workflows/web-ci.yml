@@ -26,6 +26,16 @@ jobs:
           name: synthetic-asset-budget
           path: asset-budget.json
       - run: npx --no-install playwright-core install --with-deps chromium
+      - name: Integrated synthetic workspace persistence and performance
+        run: |
+          node scripts/attendance-preview/persistence/check-reopen.mjs
+          node scripts/perf/verify-workspace.mjs > workspace-performance.log 2>&1 || { cat workspace-performance.log; exit 1; }
+          cat workspace-performance.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: synthetic-workspace-performance
+          path: workspace-performance.log
       - name: Local synthetic public entry smoke
         run: |
           node scripts/perf/run-local.mjs serve > /tmp/attendance-web-ci.log 2>&1 &

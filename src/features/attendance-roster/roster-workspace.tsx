@@ -1,9 +1,9 @@
 "use client";
 
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { DateKey, Team, ParticipantLink } from "@/lib/attendance-web/contracts";
 import { academicYear, gradeLabel, gradeAt } from "./grade";
-import { activeGroups, changeRoster, newRoster, previewYear, queryRoster, type ParticipantInput, type RosterCommand, type RosterState } from "./model";
+import { activeGroups, changeRoster, newRoster, previewYear, queryRoster, type ParticipantInput, type RosterCommand, type RosterCommitRequest, type RosterResult, type RosterState } from "./model";
 import type { CsvPreview } from "./csv";
 import { SAMPLE_DAY } from "./fixtures";
 
@@ -15,18 +15,38 @@ const gradeChoices = Array.from({length:16},(_,i)=>i+1);
 function identify(prefix:string) { return prefix+":"+crypto.randomUUID(); }
 export interface RosterWorkspaceProps {
   initialState?: RosterState;
+  controlledState?: RosterState | null;
+  onCommit?: (request: RosterCommitRequest) => RosterResult;
+  onDirtyChange?: (dirty:boolean) => void;
+  initialPanel?: Panel;
   on?: DateKey;
   onChange?: (state: RosterState) => void;
   links?: readonly ParticipantLink[];
 }
-type Panel = "roster" | "group" | "settings" | "year" | "csv";
+export type Panel = "roster" | "group" | "settings" | "year" | "csv";
 type PersonForm = {id?:string; name:string; birthday:string; manual:string; baseYear:string; groups:string[]; mode:"auto"|"manual"; date:DateKey; continuous:boolean;groupsEdited:boolean};
 const emptyPerson=(on:DateKey):PersonForm=>({name:"",birthday:"",manual:"",baseYear:String(academicYear(on)),groups:[],mode:"auto",date:on,continuous:false,groupsEdited:false});
 
-export function RosterWorkspace({initialState,on=SAMPLE_DAY,onChange,links}:RosterWorkspaceProps) {
-  const [state,setState]=useState<RosterState|undefined>(initialState);
+function commitChange(request:RosterCommitRequest,state:RosterState|undefined,controlled:boolean,onCommit:RosterWorkspaceProps["onCommit"]):RosterResult {
+  if(onCommit)return onCommit(request);
+  if(controlled)return {state:"rejected",message:"共通の保存先を接続してください"};
+  if(request.kind==="create")return {state:"confirmed",value:newRoster(request.id,request.name),writes:1};
+  if(!state)return {state:"rejected",message:"チームを作成してください"};
+  return changeRoster(state,request.operationId,request.expectedRevision,request.commands);
+}
+function dirtyForm(input:{person:unknown;period:unknown;groupName:string;category:string;settings:Team|undefined;
+  team?:Team;name:string;panel:Panel;csv:CsvPreview|undefined;csvText:string}):boolean {
+  if(input.person||input.period||input.groupName.trim()||input.category.trim())return true;
+  if(input.panel==="settings"&&input.team&&input.settings)return JSON.stringify(input.team)!==JSON.stringify(input.settings);
+  if(input.panel==="csv")return !!input.csv||input.csvText!=="氏名\n";
+  return !input.team&&Boolean(input.name.trim());
+}
+export function RosterWorkspace({initialState,controlledState,onCommit,onDirtyChange,initialPanel="roster",on=SAMPLE_DAY,onChange,links}:RosterWorkspaceProps) {
+  const [localState,setState]=useState<RosterState|undefined>(initialState);
+  const state=controlledState===undefined?localState:controlledState??undefined;
+  const setConfirmed=(next:RosterState)=>{if(controlledState===undefined)setState(next);onChange?.(next);};
   const [teamName,setTeamName]=useState(initialState?.team.name??"");
-  const [panel,setPanel]=useState<Panel>("roster");
+  const [panel,setPanel]=useState<Panel>(initialPanel);
   const [search,setSearch]=useState("");
   const [grade,setGrade]=useState<number|"unknown"|undefined>();
   const [linkStatus,setLinkStatus]=useState<"linked"|"unlinked"|undefined>();
@@ -46,17 +66,29 @@ export function RosterWorkspace({initialState,on=SAMPLE_DAY,onChange,links}:Rost
   const [csv,setCsv]=useState<CsvPreview>();
   const [busy,setBusy]=useState(false);
   const [period,setPeriod]=useState<{id:string;action:"leave"|"enroll";date:DateKey}>();
+  const dirty=dirtyForm({person,period,groupName:groupEdit.name,category,settings:teamSettings,
+    team:state?.team,name:teamName,panel,csv,csvText});
+  useEffect(()=>{onDirtyChange?.(dirty);},[onDirtyChange,dirty]);
   const page=useMemo(()=>state?queryRoster(state,{on,search,grade,group,status,cursor,links,linkStatus}):undefined,[state,on,search,grade,group,status,cursor,links,linkStatus]);
   const year=useMemo(()=> {try {return state?previewYear(state,on,yearDate):undefined;} catch {return undefined;}},[state,on,yearDate]);
 
   function apply(commands:RosterCommand[],success:string) {
     if(!state)return false;
-    const next=changeRoster(state,identify("operation"),state.revision,commands);
+    const operationId=identify("operation");
+    const next=commitChange({kind:"change",operationId,expectedRevision:state.revision,commands},state,controlledState!==undefined,onCommit);
     if(next.state==="conflict"||next.state==="rejected"){setError(next.message);setNotice("");return false;}
-    setState(next.value);onChange?.(next.value);setError("");setNotice(next.state==="unchanged"?"変更はありません":success);return true;
+    setConfirmed(next.value);setError("");setNotice(next.state==="unchanged"?"変更はありません":success);return true;
   }
   function resetPage(){setCursor(null);setCursorHistory([]);}
-  function teamCreate(e:FormEvent){e.preventDefault();try{const next=newRoster(identify("team"),teamName);setState(next);onChange?.(next);setNotice("チームを作成しました");setError("");}catch(err){setError(err instanceof Error?err.message:"作成できませんでした");}}
+  function teamCreate(e:FormEvent){
+    e.preventDefault();
+    try {
+      const id=identify("team");
+      const next=commitChange({kind:"create",operationId:identify("operation"),id,name:teamName},state,controlledState!==undefined,onCommit);
+      if(next.state==="rejected"||next.state==="conflict"){setError(next.message);setNotice("");return;}
+      setConfirmed(next.value);setNotice("チームを作成しました");setError("");
+    }catch(err){setError(err instanceof Error?err.message:"作成できませんでした");}
+  }
   function edit(id:string){if(!state)return;const p=state.participants.find(p=>p.id===id);if(!p)return;
     setPerson({...emptyPerson(on),id:p.id,name:p.name,birthday:p.dateOfBirth??"",manual:p.manualGrade?String(p.manualGrade.grade):"",baseYear:p.manualGrade?String(p.manualGrade.baseYear):String(academicYear(on)),mode:p.manualGrade?"manual":"auto",groups:activeGroups(state,id,on)});
   }
@@ -78,8 +110,11 @@ export function RosterWorkspace({initialState,on=SAMPLE_DAY,onChange,links}:Rost
   }
   function openSettings(){if(!state)return;setTeamSettings({...state.team});setPanel("settings");}
   async function inspect(){if(!state)return;setBusy(true);setError("");setCsv(undefined);try{const mod=await import("./csv");setCsv(await mod.inspectCsv(state,csvText,on,identify("import")));}catch{setError("CSVを確認できませんでした");}finally{setBusy(false);}}
-  async function saveCsv(){if(!state||!csv)return;setBusy(true);try{const mod=await import("./csv");const result=mod.applyCsv(state,csv);
-    if(result.state==="confirmed"||result.state==="unchanged"){setState(result.value);onChange?.(result.value);setNotice(result.state==="unchanged"?"変更はありません":"CSVの登録を完了しました");setError("");setCsv(undefined);resetPage();}else{setError(result.message);}
+  async function saveCsv(){if(!state||!csv)return;setBusy(true);try{const mod=await import("./csv");
+    const checked=mod.applyCsv(state,csv);
+    const result=checked.state==="rejected"||checked.state==="conflict"?checked:
+      commitChange({kind:"change",operationId:csv.operationId,expectedRevision:csv.revision,commands:csv.rows.flatMap(row=>row.command??[])},state,controlledState!==undefined,onCommit);
+    if(result.state==="confirmed"||result.state==="unchanged"){setConfirmed(result.value);setNotice(result.state==="unchanged"?"変更はありません":"CSVの登録を完了しました");setError("");setCsv(undefined);setCsvText("氏名\n");resetPage();}else{setError(result.message);}
   }catch{setError("結果を確認できませんでした");}finally{setBusy(false);}}
   async function exportCsv(){if(!state)return;try{const mod=await import("./csv");const url=URL.createObjectURL(new Blob([mod.exportRosterCsv(state,on)],{type:"text/csv;charset=utf-8"}));const anchor=document.createElement("a");anchor.href=url;anchor.download="attendance-roster.csv";anchor.click();URL.revokeObjectURL(url);}catch{setError("CSVを出力できませんでした");}}
 
