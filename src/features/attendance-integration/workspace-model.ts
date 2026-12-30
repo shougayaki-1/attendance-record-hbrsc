@@ -34,7 +34,7 @@ export function workspaceAttendanceModel(store: WorkspaceStore): AttendanceReadM
     const result = await action(modelFor(current));
     if (result.state === 'rejected' || result.state === 'unknown') return result;
     if (result.state === 'conflict') return { state: 'conflict', current: versionStaff(result.current ?? null, current.revision) ?? undefined };
-    const update = store.update(revision, state => ({
+    const update = store.update(revision, state => result.state === 'unchanged' ? state : ({
       ...state,
       staff: [
         ...state.staff.filter(entry => entry.teamId !== teamId),
