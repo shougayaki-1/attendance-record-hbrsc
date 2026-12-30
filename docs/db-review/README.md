@@ -1,0 +1,18 @@
+# Attendance V2 ordinary data migration review candidate
+
+The [isolated PostgreSQL follow-up](../verification/attendance-local-postgres-s01.md) used this unchanged DDL in disposable empty databases with synthetic rows. Its supplementary SQL belongs only to the local test harness. The production handoff below remains open.
+
+Base main: `5c79847307576b2914a360170005a5d395f61495`. Fixed design: `5f78c74`. Data contract: `adba260` (review documentation and ordinary event values). The production Supabase sources have no changes from the `adba260` base in this candidate. Static review only; no real database connection or apply.
+
+`attendance-v2-core.sql` is a standalone executable DDL proposal rather than an automatically applied migration. It creates new ordinary-data tables and indexes in a new namespace, with no insert/copy/drop/update of existing data, no old-schema modification, no auth/role/permission/policy configuration, no application or public API connection. It does not create family links, accounts, invitation tokens, notifications, or expose the namespace. The namespace name is review-only; its actual protection and intended connection must be approved and verified separately. Default behavior of any target environment must not be assumed. **Do not apply yet.**
+
+Ordinary structure: team/participant/enrollment/grade policy and anchor, groups/periods, event series/occurrence, target plans and conditions, publication versions, target membership history, one current answer plus history, formal record versions/participants, re-answer state. Every same-team relationship has a composite reference; answers have one current row per team/occurrence/participant, history sequences independent of answer revisions. The formal-record member rows refer to exact target/answer history sequences rather than today's roster. Names are never used to establish identity.
+
+Static verification checks that the document contains only the expected additive statements, that all foreign key targets are declared primary/unique keys with the same number of columns, and that named columns and indexes exist. This is not validation by PostgreSQL, not a guarantee all transaction or business constraints are complete, and not evidence of existing runtime schema or protection. Interval overlap, immutable append history, consistent current generation vs selected historical rows, complete target rules and atomic publish/answer/record transitions still require the reviewed normal business transaction implementation. The candidate does not include shared notes/limited information, roles, actual participant links or delivery.
+
+## Production handoff required
+
+1. Keep existing database/records/schema; no historical import is requested. Choose a new empty destination or separate approved namespace; confirm the real environment and protection without exposing the new records. Do not run this file automatically or connect app users to it as a shortcut.
+2. Review these ordinary data shapes, remaining business integrity contracts, and the existing service's legitimate protection/connection requirements with the responsible deployment/DB maintainer. Approve the final migration and rollback/old-service continuity plan.
+3. Use the normal authorized migration workflow only after all of the new model's actual data and protection contracts are complete. Wire product server read/save paths to the real authorized data source. Initial Home may not pass the entire data model to the browser.
+4. Verify the formal product's ordinary flows, durable readback, 23 acceptance cases, supported browsers/PWA, operations and rollback readiness. Only then switch or deploy. This file is not a product readiness or release approval.

@@ -1015,6 +1015,7 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      attendance_next_workspace: { Args: { op: string; payload: Json }; Returns: Json }
       create_team_with_defaults: {
         Args: {
           p_owner_id: string

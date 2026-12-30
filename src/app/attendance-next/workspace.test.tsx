@@ -1,0 +1,192 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ConfirmProvider } from '@/components/confirm-dialog';
+import type { AnswerRead, ScheduleRead } from '@/lib/attendance-next/data-port';
+import { loadWorkspace, publishEvent, readSchedule, registerTeam, saveAnswer, type Workspace } from './actions';
+import { AttendanceWorkspace } from './workspace';
+
+vi.mock('./actions', () => ({
+  loadWorkspace: vi.fn(), registerTeam: vi.fn(), publishEvent: vi.fn(),
+  readAnswer: vi.fn(), saveAnswer: vi.fn(), readSchedule: vi.fn(),
+}));
+
+const team = {id: 'B', name: '架空サークル', participantId: 'P2'};
+const names = Array.from({length: 10}, (_, i) => '架空参加者' + (i + 1));
+const missing = {state: 'unavailable' as const, message: '未取得'};
+const empty: Workspace = {teams: [], teamId: null, roster: missing, schedule: missing, answers: []};
+const ready = <T,>(value: T) => ({state: 'ready' as const, value});
+const roster = ready({
+  teamId: team.id, onDate: '2098-12-30', nextCursor: null,
+  rows: names.map((name, i) => ({name, participantId: 'P' + (i + 1), groupIds: []})),
+});
+const occurrence = {
+  occurrenceId: 'O1', title: '架空練習', startsAt: '2099-01-07T09:00:00+09:00', endsAt: '2099-01-07T11:00:00+09:00',
+};
+const schedule = (answered: number, plannedPresent: number) => ready<ScheduleRead>({
+  teamId: team.id, nextCursor: null, rows: [
+    {...occurrence, responseCounts: {target: 10, answered, plannedPresent, unanswered: 10 - answered}},
+  ],
+});
+const initial: AnswerRead = {
+  occurrenceId: occurrence.occurrenceId, participantId: team.participantId,
+  generation: 1, revision: 0, value: null, awaitingNewAnswer: false,
+};
+const present: AnswerRead = {...initial, revision: 1, value: {status: 'present'}};
+const registered: Workspace = {
+  teams: [team], teamId: team.id, roster, schedule: ready({teamId: team.id, rows: [], nextCursor: null}), answers: [],
+};
+const published: Workspace = {...registered, schedule: schedule(0, 0), answers: [initial]};
+
+describe('new team workspace with synthetic action results', () => {
+  let root: Root, container: HTMLDivElement;
+  beforeEach(() => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.resetAllMocks();
+    container = document.body.appendChild(document.createElement('div'));
+    root = createRoot(container);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  });
+  const render = (value: Workspace) => act(() => root.render(
+    <ConfirmProvider><AttendanceWorkspace initial={value}/></ConfirmProvider>,
+  ));
+  const button = (label: string) => [...container.querySelectorAll('button')].find(item => item.textContent === label)!;
+  const click = (label: string) => act(async () => button(label).click());
+  function input(selector: string, value: string) {
+    const element = container.querySelector(selector)!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), 'value')!.set!.call(element, value);
+      element.dispatchEvent(new Event(element instanceof HTMLSelectElement ? 'change' : 'input', {bubbles: true}));
+    });
+  }
+  function fillRoster() {
+    input('form input', team.name);
+    input('textarea', names.join('\n'));
+    input('form select', '1');
+    act(() => container.querySelector<HTMLInputElement>('input[type=checkbox]')!.click());
+  }
+
+  it('registers a self-selected row among ten names and publishes a single event in JST', async () => {
+    vi.mocked(registerTeam).mockResolvedValue({id: team.id});
+    vi.mocked(publishEvent).mockResolvedValue({id: occurrence.occurrenceId});
+    vi.mocked(loadWorkspace).mockResolvedValueOnce(registered).mockResolvedValueOnce(published);
+    render(empty);
+    fillRoster();
+    expect(container.textContent).toContain('ほかの参加者への招待や通知は送られません');
+    expect(container.textContent).not.toMatch(/生年月日|学年|家族/);
+    await click('自分を連携してチームを作成');
+    expect(registerTeam).toHaveBeenCalledExactlyOnceWith(team.name, names, 1);
+    expect(loadWorkspace).toHaveBeenCalledWith(team.id);
+    expect(container.querySelectorAll('li')).toHaveLength(10);
+    expect(container.querySelector('form select')).toBeNull();
+    await click('予定を作成');
+    expect(container.textContent).toContain('回答できるのはチーム作成者本人だけ');
+    input('[name=title]', occurrence.title);
+    input('[name=date]', '2099-01-07');
+    input('[name=start]', '09:00');
+    input('[name=end]', '08:00');
+    await click('予定を公開');
+    expect(publishEvent).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('終了は開始より後');
+    input('[name=end]', '11:00');
+    await click('予定を公開');
+    expect(publishEvent).toHaveBeenCalledExactlyOnceWith(team.id, occurrence.title, occurrence.startsAt, occurrence.endsAt);
+    expect(container.textContent).toContain('09:00〜11:00');
+    expect(container.textContent).toContain('架空参加者2の出欠');
+    expect(container.querySelectorAll('[aria-label="出欠回答"]')).toHaveLength(1);
+  });
+
+  it('invalidates self confirmation after any roster edit and rejects oversized lists', () => {
+    render(empty);
+    fillRoster();
+    const submit = button('自分を連携してチームを作成');
+    expect(submit.disabled).toBe(false);
+    input('textarea', [...names].reverse().join('\n'));
+    expect(container.querySelector<HTMLSelectElement>('form select')?.value).toBe('');
+    expect(container.querySelector('input[type=checkbox]')).toBeNull();
+    expect(submit.disabled).toBe(true);
+    input('textarea', Array(31).fill('架空参加者').join('\n'));
+    expect(container.querySelector('[role=alert]')?.textContent).toContain('30人まで');
+    expect(registerTeam).not.toHaveBeenCalled();
+  });
+
+  it('requires a read after an uncertain registration, without resubmitting it', async () => {
+    vi.mocked(registerTeam).mockResolvedValue({error: '登録結果は未確認です。', unknown: true});
+    vi.mocked(loadWorkspace).mockResolvedValue(registered);
+    render(empty);
+    fillRoster();
+    await click('自分を連携してチームを作成');
+    expect(button('自分を連携してチームを作成').disabled).toBe(true);
+    await click('再読み込み');
+    expect(registerTeam).toHaveBeenCalledTimes(1);
+    expect(container.querySelectorAll('li')).toHaveLength(10);
+  });
+
+  it('uses confirmed counts, preserves the answer if counts fail and restores both on reload', async () => {
+    const absent: AnswerRead = {...present, revision: 2, value: {status: 'absent'}};
+    vi.mocked(saveAnswer).mockResolvedValueOnce({state: 'confirmed', value: present})
+      .mockResolvedValueOnce({state: 'confirmed', value: absent});
+    vi.mocked(readSchedule).mockResolvedValueOnce(schedule(2, 2)).mockResolvedValueOnce(missing);
+    vi.mocked(loadWorkspace).mockResolvedValue({...published, schedule: schedule(2, 1), answers: [absent]});
+    render(published);
+    await click('出席');
+    expect(saveAnswer).toHaveBeenCalledWith({
+      teamId: team.id, occurrenceId: occurrence.occurrenceId, participantId: team.participantId,
+      generation: 1, expectedRevision: 0, value: {status: 'present'},
+    });
+    expect(container.textContent).toContain('回答 2/10人');
+    expect(container.textContent).toContain('参加予定 2人');
+    expect(container.textContent).toContain('保存済み：出席');
+    await click('欠席');
+    expect(saveAnswer).toHaveBeenCalledTimes(1);
+    await click('回答を保存');
+    expect(saveAnswer).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toContain('保存済み：欠席');
+    expect(container.textContent).toContain('最新の集計を取得できません');
+    expect(container.textContent).not.toContain('参加予定 2人');
+    expect(loadWorkspace).not.toHaveBeenCalled();
+    await click('再読み込み');
+    expect(loadWorkspace).toHaveBeenCalledWith(team.id);
+    expect(container.textContent).toContain('保存済み：欠席');
+    expect(container.textContent).toContain('参加予定 1人');
+  });
+
+  it('shows an initial error instead of an empty team or schedule', () => {
+    render({...empty, error: '情報を取得できません。'});
+    expect(container.querySelector('[role=alert]')?.textContent).toContain('取得できません');
+    expect(container.querySelector('form')).toBeNull();
+    expect(container.textContent).not.toContain('予定はありません');
+  });
+
+  it('ignores a delayed totals refresh when the selected team has changed', async () => {
+    const second = {id: 'C', name: '別の架空チーム', participantId: 'C1'};
+    const teams = [team, second];
+    const switched: Workspace = {
+      teams, teamId: second.id, answers: [],
+      roster: ready({teamId: second.id, onDate: roster.value.onDate, nextCursor: null,
+        rows: [{participantId: second.participantId, name: '別の参加者', groupIds: []}]}),
+      schedule: ready({teamId: second.id, rows: [], nextCursor: null}),
+    };
+    let finish!: () => void;
+    vi.mocked(saveAnswer).mockResolvedValue({state: 'confirmed', value: present});
+    vi.mocked(readSchedule).mockImplementation(() => new Promise(resolve => {
+      finish = () => resolve(schedule(1, 1));
+    }));
+    vi.mocked(loadWorkspace).mockResolvedValue(switched);
+    render({...published, teams});
+    await click('出席');
+    expect(container.textContent).toContain('集計を更新中');
+    await act(async () => input('[aria-label="表示するチーム"]', second.id));
+    expect(loadWorkspace).toHaveBeenCalledExactlyOnceWith(second.id);
+    await act(async () => finish());
+    expect(container.textContent).toContain('別の参加者');
+    expect(container.textContent).toContain('今日以降の予定はありません');
+    expect(container.textContent).not.toContain(occurrence.title);
+    expect(container.querySelector('[role=alert]')).toBeNull();
+  });
+});

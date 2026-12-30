@@ -26,6 +26,7 @@ import { GroupDialog } from "./group-dialog";
 import { InvitationManagerDialog } from "./invitation-manager-dialog";
 import { InvitationData } from "@/actions/member-invite-actions";
 import { MemberOptimisticAction, GroupOptimisticAction } from "./types";
+import { RosterConnectedView, type SuppliedNextRoster } from "@/components/attendance-next/roster-connected-view";
 
 type Group = Database['public']['Tables']['groups']['Row'];
 
@@ -40,9 +41,23 @@ type Props = {
     fDay: number;
     baseGraduationAge?: number;
     invitations: InvitationData[];
+    nextRoster?: SuppliedNextRoster;
 };
 
-export function MembersGroupsClient({
+/** The normal route keeps its existing members/actions unless its approved upstream source
+ * supplies a separate next-model result. Never combine new row IDs with legacy writes. */
+export function MembersGroupsClient(props:Props) {
+    if (props.nextRoster) {
+        const {result} = props.nextRoster;
+        if (result.state === "ready" && result.value.teamId !== props.teamId) {
+            return <p role="status">このチームの名簿はまだ取得できていません。</p>;
+        }
+        return <RosterConnectedView roster={props.nextRoster}/>;
+    }
+    return <CurrentMembersGroupsClient {...props}/>;
+}
+
+function CurrentMembersGroupsClient({
     teamId,
     teamName,
     initialGroups,
