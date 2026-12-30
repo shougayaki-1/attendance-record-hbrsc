@@ -44,3 +44,9 @@ Playwright が既に用意された隔離環境では `PLAYWRIGHT_MODULE=/path/t
 - TypeScript 全体の型検査合格。追加単体16件合格。追加ファイル ESLint 合格。独立Vite build 合格（gzip: JS 53.78 KiB、CSS 1.47 KiB。製品画面の性能測定とは別）。
 - Mac Chromiumのローカル操作確認：一括招待と任意承認、P6依頼と相手承諾、閲覧不要時の回答区分、単発回答と画面をまたぐ読戻し、変更保存、配送失敗の再試行を確認。4画面×320/390/768/1440pxの横溢れなし、ページエラー0、外部通信0。
 - 現行の全Vitestを秘密設定なしで実行した結果、125件合格、既存3 suite（Google Drive、メール、Push）は環境設定不足で開始前に停止。#3の合成CI基盤を統合した後に全体再検証が必要。
+
+## 後続の合成縦スライスとの統合点
+
+- 共通型 `src/lib/attendance-web/contracts.ts` の先行契約 a026b17 を同一パッチとして取り込んだ。#8の後続 af60e82 の `createSyntheticAttendanceModel(seed)` が提供する `navigation(accountId)`, `roster(query)`, `schedule(query)`, `responseRoster({teamId, occurrenceId})` は将来の合成一覧・詳細の受入投影に利用できる。同じ `SyntheticAttendanceSeed` の `participants`, `accounts`, `links`, `occurrences`, `occurrenceParticipants`, `responses` を参照する（リアルなアクセス判定の根拠にはしない）。
+- S01は #25 の `makeTenPersonRoster().participants` を上記の `makeSampleLinks` に入力して P1本人・P2共同管理者2人の関連を表せる。合成データを統合する際に別の参加者IDを生成しない。#7/#18/#10担当の `EventRecord.occurrence`, `slots`, `currentAnswers` はこの表示状態の Occurrence、OccurrenceParticipant、Response へ射影可能。回答件数の型は共通 `ResponseCounts` に揃える。実際の予定変更・回答の確定/読み戻しはイベント担当の合成モデル `saveAnswer`, `counts`, `viewForPerspective` に統一する後工程とし、この家族画面固有の fixture による回答を製品の別保存経路にはしない。
+- 共有・通知の UI 状態と予定の公開確定は別。#14の合成リンク、#17の表示用配送記録を別の契約として接続する。将来の正式契約に従う統合は未実施。現在のプレビューには別パッケージへの実行時依存はない。
