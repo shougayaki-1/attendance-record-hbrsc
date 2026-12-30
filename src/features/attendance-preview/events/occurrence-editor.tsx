@@ -9,12 +9,11 @@ import type { RosterState } from "@/features/attendance-roster/model";
 import { gradeLabel } from "@/features/attendance-roster/grade";
 import { describeAudience, japanDate, previewTargets, seriesDrafts, type PlanOccurrence, type Result } from "./model";
 import { projectDatedRoster } from "./fixtures";
+import { fromJstInput } from "./dates";
+export { fromJstInput } from "./dates";
 
 function jstInput(value?: string) {
   return value ? new Date(Date.parse(value) + 9 * 60 * 60 * 1000).toISOString().slice(0, 16) : "";
-}
-export function fromJstInput(value: string) {
-  return value ? new Date(value + ":00+09:00").toISOString() : undefined;
 }
 function toggle<T>(values: T[], item: T): T[] { return values.includes(item) ? values.filter(value => value !== item) : [...values, item]; }
 function planKind(plan: ResponseTargetPlan) {
@@ -77,7 +76,7 @@ export function OccurrenceEditor({roster, draft, now, onSave, onCancel, onSaveDr
         {(["meetingAt","startsAt","endsAt"] as const).map((field,i)=><div className="space-y-2" key={field}>
           <Label htmlFor={field}>{["集合（任意）","開始","終了（任意）"][i]}・日本時間</Label>
           <Input id={field} required={field==="startsAt"} type="datetime-local" value={jstInput(form[field])}
-            onChange={e=>{if(field==="startsAt"&&!e.target.value)return;update({[field]:fromJstInput(e.target.value)});}}/>
+            onChange={e=>{const next=fromJstInput(e.target.value);if(field==="startsAt"&&!next)return;update({[field]:next});}}/>
         </div>)}
         <div className="space-y-2"><Label htmlFor="venue">場所</Label>
           <Input id="venue" value={form.location??""} onChange={e=>update({location:e.target.value})} />

@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { ResponseStatus } from "@/lib/attendance-web/contracts";
 import { type AnswerInput, type EventRecord, type Result, responseAvailability } from "./model";
-import { fromJstInput } from "./occurrence-editor";
+import { fromJstInput } from "./dates";
 
 export const RESPONSE_LABELS: Record<ResponseStatus,string> = {present:"出席",absent:"欠席",late:"遅刻","early-leave":"早退"};
 export interface EventAnswerRowProps {
