@@ -46,13 +46,14 @@ export function Workspace({store}:{store:WorkspaceStore}) {
   const [editingExisting,setEditingExisting]=useState(false);
   const [review,setReview]=useState(false);
   const [cancelConfirm,setCancelConfirm]=useState(false);
-  const [accountId,setAccountId]=useState('s01-self');
+  const [dirtyAnswers,setDirtyAnswers]=useState<Set<string>>(()=>new Set());
   const [readback,setReadback]=useState<{
     eventId:string; target:number; answered:number; unanswered:number; plannedPresent:number;
     rows:{id:string; name:string; status:string}[];
   }>();
-  const currentAccount=S01_ACCOUNTS.find(a=>a.id===accountId)??S01_ACCOUNTS[0]!;
+  const currentAccount=S01_ACCOUNTS.find(a=>a.id===route.exampleAccount)??S01_ACCOUNTS[0]!;
   const now=state.simulationNow||SAMPLE_NOW;
+  const hasUnsaved=dirty||Boolean(form)||dirtyAnswers.size>0;
   const roster=state.roster;
   const team=roster?.team;
   // These are explicit, fictional perspectives in an isolated development tool.
@@ -67,19 +68,19 @@ export function Workspace({store}:{store:WorkspaceStore}) {
 
   useEffect(()=>{
     const onBack=()=>{
-      if((dirty||form)&&!window.confirm('保存していない入力があります。画面を移動しますか？')){
+      if(hasUnsaved&&!window.confirm('保存していない入力があります。画面を移動しますか？')){
         history.pushState(null,'',workspaceHash(route));return;
       }
-      setRoute(parseWorkspaceRoute(location.hash));setForm(undefined);setDirty(false);setReview(false);setEditingExisting(false);setCancelConfirm(false);
+      setRoute(parseWorkspaceRoute(location.hash));setForm(undefined);setDirty(false);setDirtyAnswers(new Set());setReview(false);setEditingExisting(false);setCancelConfirm(false);
     };
     addEventListener('popstate',onBack);
     return ()=>removeEventListener('popstate',onBack);
-  },[dirty,form,route]);
+  },[hasUnsaved,route]);
   useEffect(()=>{
-    if(!dirty&&!form)return;
+    if(!hasUnsaved)return;
     const onClose=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue='';};
     window.addEventListener('beforeunload',onClose);return ()=>window.removeEventListener('beforeunload',onClose);
-  },[dirty,form]);
+  },[hasUnsaved]);
   useEffect(()=>{
     if(!detail||!review||!isOperator){setReadback(undefined);return;}
     let active=true;
@@ -95,8 +96,8 @@ export function Workspace({store}:{store:WorkspaceStore}) {
   },[state.revision,detail?.record.occurrence.id,review,isOperator,model]); // explicit readback of the persisted snapshot
 
   function routeTo(next:WorkspaceRoute, force=false) {
-    if(!force&&(dirty||form)&&!window.confirm('保存していない入力があります。画面を移動しますか？'))return;
-    setDirty(false);setForm(undefined);setEditingExisting(false);setReview(false);setCancelConfirm(false);
+    if(!force&&hasUnsaved&&!window.confirm('保存していない入力があります。画面を移動しますか？'))return;
+    setDirty(false);setDirtyAnswers(new Set());setForm(undefined);setEditingExisting(false);setReview(false);setCancelConfirm(false);
     setProblem('');setRoute(next);history.pushState(null,'',workspaceHash(next));
   }
   function changePage(page:WorkspacePage) {routeTo(moveTo(route,page));}
@@ -131,7 +132,7 @@ export function Workspace({store}:{store:WorkspaceStore}) {
   function answerRows(v:EventView, onlyPending=false) {
     const ids=onlyPending?v.view.unfinishedIds:v.view.responseIds;
     return ids.map(id=><EventAnswerRow key={v.record.occurrence.id+':'+id} record={v.record} participantId={id} participantName={displayName(id)} now={now}
-      onDirtyChange={setDirty} onAnswer={input=>eventCommand({kind:'answer',occurrenceId:v.record.occurrence.id,input},'回答を保存しました。')}/>);
+      onDirtyChange={value=>setDirtyAnswers(prev=>{const next=new Set(prev);const key=v.record.occurrence.id+':'+id;if(value)next.add(key);else next.delete(key);return next;})} onAnswer={input=>eventCommand({kind:'answer',occurrenceId:v.record.occurrence.id,input},'回答を保存しました。')}/>);
   }
   function row(v:EventView){
     const {record,view,counts}=v;
@@ -151,9 +152,9 @@ export function Workspace({store}:{store:WorkspaceStore}) {
       <header className={styles.header}><span className={styles.context}>{team?.name??'チーム未作成'}</span><button className={styles.mobileAccount} onClick={()=>changePage('account')} aria-label="自分の設定"><UserRound size={20} aria-hidden/></button></header>
       <div className={styles.fixture}>
         <span>ローカル合成データ · 実サービス未接続</span>
-        <details><summary>検証設定</summary><label>確認する架空の利用者 <select value={accountId} onChange={e=>{if((dirty||form)&&!window.confirm('保存していない入力を破棄しますか？'))return;setAccountId(e.target.value);setForm(undefined);setDirty(false);setEditingExisting(false);setReview(false);setCancelConfirm(false);setRoute(moveTo(route,'home'));history.pushState(null,'',workspaceHash(moveTo(route,'home')));}}>{S01_ACCOUNTS.map(a=><option key={a.id} value={a.id}>{a.displayName}</option>)}</select></label></details>
+        <details><summary>検証設定</summary><label>確認する架空の利用者 <select value={route.exampleAccount} onChange={e=>routeTo(moveTo(route,'home',{exampleAccount:e.target.value}))}>{S01_ACCOUNTS.map(a=><option key={a.id} value={a.id}>{a.displayName}</option>)}</select></label></details>
       </div>
-      {problem&&<p className={styles.error} role="alert">{problem}</p>}
+      {problem&&<div className={styles.error} role="alert">{problem} <button onClick={()=>{const result=storageChanged(store.reload());if(result.ok){setProblem('');setNotice('保存済みの状態を確認しました。');}else setProblem(result.message);}}>保存済み状態を確認</button></div>}
       {notice&&<p className={styles.message} role="status">{notice}</p>}
       {!roster&&route.page!=='account'&&route.page!=='roster'&&<section className={styles.panel}><h1>チームを始める</h1><p>名前を決めて、名簿を登録してください。</p><button className={styles.primary} onClick={()=>changePage('roster')}>チームを作成</button></section>}
       {route.page==='roster'&&(!roster||isOperator)&&<><button className={styles.back} onClick={()=>changePage('manage')}><ChevronLeft size={18} aria-hidden/>管理へ戻る</button><RosterWorkspace key={team?.id??'new'} controlledState={roster} on={japanDate(now)} links={state.links} onDirtyChange={setDirty} onCommit={input=>applyRosterToStore(store,input)}/></>}
@@ -187,7 +188,7 @@ export function Workspace({store}:{store:WorkspaceStore}) {
             </article></>:
           <><div className={styles.heading}><h1>予定</h1>{isOperator&&<button className={styles.primary} onClick={startNew}>予定を作成</button>}</div>
             <div className={styles.controls}><label>日付 <input type="date" value={route.date} onChange={e=>{if(e.target.value)patchRoute({date:e.target.value});}}/></label><div className={styles.segment}><button aria-pressed={route.scheduleView==='list'} onClick={()=>patchRoute({scheduleView:'list'})}>一覧</button><button aria-pressed={route.scheduleView==='calendar'} onClick={()=>patchRoute({scheduleView:'calendar'})}>カレンダー</button></div></div>
-            {route.scheduleView==='calendar'&&<div className={styles.panel}><div className={styles.heading}><button aria-label="前の月" onClick={()=>patchRoute({date:moveMonth(route.date,-1)})}><ChevronLeft aria-hidden size={18}/></button><strong>{route.date.slice(0,7).replace('-','年')}月</strong><button aria-label="次の月" onClick={()=>patchRoute({date:moveMonth(route.date,1)})}><ChevronRight aria-hidden size={18}/></button></div><div className={styles.calendar}>{monthDates(route.date).map(date=><button key={date} aria-pressed={date===route.date} aria-label={date} onClick={()=>patchRoute({date})}>{Number(date.slice(-2))}{views.some(v=>japanDate(v.record.occurrence.startsAt)===date)&&<span className={styles.dot} aria-label="予定あり"/>}</button>)}</div></div>}
+            {route.scheduleView==='calendar'&&<div className={styles.panel}><div className={styles.heading}><button aria-label="前の月" onClick={()=>patchRoute({date:moveMonth(route.date,-1)})}><ChevronLeft aria-hidden size={18}/></button><strong>{route.date.slice(0,7).replace('-','年')}月</strong><button aria-label="次の月" onClick={()=>patchRoute({date:moveMonth(route.date,1)})}><ChevronRight aria-hidden size={18}/></button></div><div className={styles.calendar}>{['日','月','火','水','木','金','土'].map(day=><span key={day} className={styles.calendarLabel}>{day}</span>)}{Array.from({length:new Date(route.date.slice(0,7)+'-01T00:00:00Z').getUTCDay()},(_,i)=><span key={'gap'+i}/>)}{monthDates(route.date).map(date=><button key={date} aria-pressed={date===route.date} aria-label={date} onClick={()=>patchRoute({date})}>{Number(date.slice(-2))}{views.some(v=>japanDate(v.record.occurrence.startsAt)===date)&&<span className={styles.dot} aria-label="予定あり"/>}</button>)}</div></div>}
             {isOperator&&state.drafts.length>0&&<section><h2>下書き</h2><ul className={styles.list}>{state.drafts.map(draft=><li className={styles.row} key={draft.id}><span>{draft.title||'名称未入力'}</span><button onClick={()=>{setForm(draft);setEditingExisting(false);}}>再開する</button></li>)}</ul></section>}
             {scheduleRows.length?<ul className={styles.list}>{scheduleRows.map(row)}</ul>:<p className={styles.empty}>この日の予定はありません。</p>}
           </>}

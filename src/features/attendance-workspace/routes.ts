@@ -7,10 +7,10 @@ export interface WorkspaceRoute {
   date: string;
   scheduleView: ScheduleView;
   detailId: string | null;
-  editorId: string | null;
+  exampleAccount: string;
   noticeFilter: 'all' | 'unread' | 'important';
 }
-export const defaultWorkspaceRoute: WorkspaceRoute = { page: 'home', date: '2027-01-07', scheduleView: 'list', detailId: null, editorId: null, noticeFilter: 'all' };
+export const defaultWorkspaceRoute: WorkspaceRoute = { page: 'home', date: '2027-01-07', scheduleView: 'list', detailId: null, exampleAccount: 's01-self', noticeFilter: 'all' };
 const dateValid = (x: string) => /^\d{4}-\d{2}-\d{2}$/.test(x) && !Number.isNaN(Date.parse(x)) && new Date(x).toISOString().slice(0,10) === x;
 export function parseWorkspaceRoute(hash: string): WorkspaceRoute {
   const p = new URLSearchParams(hash.replace(/^#/, ''));
@@ -21,18 +21,17 @@ export function parseWorkspaceRoute(hash: string): WorkspaceRoute {
     page, date: dateValid(date) ? date : defaultWorkspaceRoute.date,
     scheduleView: p.get('view') === 'calendar' ? 'calendar' : 'list',
     detailId: page === 'schedule' ? p.get('detail') || null : null,
-    editorId: page === 'schedule' ? p.get('editor') || null : null,
+    exampleAccount: ['s01-self','s01-parent','s01-co-parent'].includes(p.get('example')??'')?p.get('example')!:'s01-self',
     noticeFilter: noticeFilter === 'unread' || noticeFilter === 'important' ? noticeFilter : 'all',
   };
 }
 export function workspaceHash(route: WorkspaceRoute) {
-  const p = new URLSearchParams({ page: route.page, date: route.date, view: route.scheduleView, noticeFilter: route.noticeFilter });
+  const p = new URLSearchParams({ page: route.page, date: route.date, view: route.scheduleView, noticeFilter: route.noticeFilter, example: route.exampleAccount });
   if (route.page === 'schedule' && route.detailId) p.set('detail', route.detailId);
-  if (route.page === 'schedule' && route.editorId) p.set('editor', route.editorId);
   return '#' + p.toString();
 }
 export function moveTo(route: WorkspaceRoute, page: WorkspacePage, options?: Partial<WorkspaceRoute>): WorkspaceRoute {
-  return { ...route, page, detailId: null, editorId: null, ...options };
+  return { ...route, page, detailId: null, ...options };
 }
 export function monthDates(date: string): string[] {
   const first = new Date(date.slice(0,7)+'-01T00:00:00Z');

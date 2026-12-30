@@ -62,3 +62,4 @@
   .metrics{grid-template-columns:repeat(2,minmax(0,1fr));}
   .panel{padding:12px}
 }
+.calendarLabel{text-align:center;font-size:12px;color:#596675;}
