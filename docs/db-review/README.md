@@ -1,5 +1,7 @@
 # Attendance V2 ordinary data migration review candidate
 
+The [isolated PostgreSQL follow-up](../verification/attendance-local-postgres-s01.md) used this unchanged DDL in disposable empty databases with synthetic rows. Its supplementary SQL belongs only to the local test harness. The production handoff below remains open.
+
 Base main: `5c79847307576b2914a360170005a5d395f61495`. Fixed design: `5f78c74`. Data contract: `adba260` (review documentation and ordinary event values). The production Supabase sources have no changes from the `adba260` base in this candidate. Static review only; no real database connection or apply.
 
 `attendance-v2-core.sql` is a standalone executable DDL proposal rather than an automatically applied migration. It creates new ordinary-data tables and indexes in a new namespace, with no insert/copy/drop/update of existing data, no old-schema modification, no auth/role/permission/policy configuration, no application or public API connection. It does not create family links, accounts, invitation tokens, notifications, or expose the namespace. The namespace name is review-only; its actual protection and intended connection must be approved and verified separately. Default behavior of any target environment must not be assumed. **Do not apply yet.**

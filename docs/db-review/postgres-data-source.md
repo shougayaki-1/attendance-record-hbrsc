@@ -1,5 +1,7 @@
 # Concrete ordinary source adapter and remaining implementation gate
 
+`18d5d89` の後、[隔離PostgreSQLでの検証](../verification/attendance-local-postgres-s01.md) で3つの読取と回答・履歴・集計の一括保存を実装した。[読取の共通処理](../../src/lib/attendance-next/postgres-source.ts) をサーバー側アダプターと合成試験で共有する。以下は製品側の未接続状態と当初の契約を記したもの。製品の接続先や公開APIに変更はない。
+
 `src/server/attendance-next-postgres.ts` uses the application's existing Supabase-client interface to issue three typed ordinary result requests through a caller-supplied product client. It neither creates nor changes the current client or auth, routes, policy, schema visibility, or service-role configuration. These future request names do not already exist in the current generated database type. The new read procedures must be implemented and reviewed in the formal data service before the adapter can be used; publishing them would require the completed legitimate data boundary. No runtime route calls this file.
 
 - `attendance_next_roster_read`: date, selected team, ordinary participant cursor, maximum 51 supplied rows; first 50 plus next cursor. Return only confirmed active enrollment, ordinary participant name, optional birthdate/grade and groups for that date, using actual period/policy data. Existing Supabase read source must establish the intended access before supplying these rows. A partial source must fail rather than call the part a complete roster.
