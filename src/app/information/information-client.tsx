@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo } from "react";
 import { format, isSameDay, parseISO } from "date-fns";
+import { useListState } from "@/features/attendance-navigation/use-list-state";
 import { ja } from "date-fns/locale";
 import { Calendar } from "@/components/ui/calendar";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -17,9 +18,10 @@ type Props = {
 };
 
 export function InformationClient({ announcements, teams, currentUserId }: Props) {
-  const [filterTeamId, setFilterTeamId] = useState<string>("all");
-  const [viewMode, setViewMode] = useState<"list" | "calendar">("list");
-  const [selectedDate, setSelectedDate] = useState<Date | undefined>(new Date());
+  const {state, update}=useListState(teams.map(t=>t.id));
+  const filterTeamId=state.team;
+  const viewMode=state.view;
+  const selectedDate=parseISO(state.date);
 
   // --- Optimistic UI ---
   const [optimisticList, setOptimisticList] = useState<AnnouncementWithTeam[]>([]);
@@ -60,8 +62,10 @@ export function InformationClient({ announcements, teams, currentUserId }: Props
   // --------------------
 
   const filteredList = mergedList.filter((info) => {
-    if (filterTeamId === "all") return true;
-    return info.team_id === filterTeamId;
+    if (filterTeamId !== "all" && info.team_id !== filterTeamId) return false;
+    if (state.filter === "important") return info.importance === "high";
+    if (state.filter === "unread") return !info.announcement_reads.some(r=>r.user_id===currentUserId);
+    return true;
   });
 
   const activeDays = filteredList.map((info) => parseISO(info.created_at || new Date().toISOString()));
@@ -74,9 +78,9 @@ export function InformationClient({ announcements, teams, currentUserId }: Props
   return (
     <div className="space-y-6 pb-20 w-full overflow-x-hidden">
       {/* flex-wrap で折り返しを許可し、モバイルでのレイアウト崩れを防ぐ */}
-      <div className="flex flex-wrap justify-between items-center gap-4 bg-white p-4 rounded-2xl border border-slate-100 shadow-soft sticky top-0 z-10 w-full">
-        <div className="w-full sm:w-[200px]">
-          <Select value={filterTeamId} onValueChange={setFilterTeamId}>
+      <div className="flex flex-wrap items-center gap-3 py-2">
+        {teams.length>1&&<div className="w-full sm:w-[200px]">
+          <Select value={filterTeamId} onValueChange={team=>update({team})}>
             <SelectTrigger className="rounded-xl border-slate-200 w-full"><SelectValue placeholder="全てのチーム" /></SelectTrigger>
             <SelectContent>
               <SelectItem value="all">全てのチーム</SelectItem>
@@ -85,12 +89,14 @@ export function InformationClient({ announcements, teams, currentUserId }: Props
               ))}
             </SelectContent>
           </Select>
+        </div>}
+        <div className="flex flex-wrap gap-1" role="group" aria-label="お知らせの絞り込み">
+          {([['all','すべて'],['important','重要'],['unread','未読']] as const).map(([filter,label])=><button key={filter} type="button" aria-pressed={state.filter===filter} onClick={()=>update({filter})} className={`min-h-11 rounded-md border px-3 text-sm ${state.filter===filter?'border-primary font-medium text-primary':'border-slate-200 bg-white text-slate-700'}`}>{label}</button>)}
         </div>
-
-        <Tabs value={viewMode} onValueChange={(v: string) => setViewMode(v as "list" | "calendar")} className="w-full sm:w-auto">
+        <Tabs value={viewMode} onValueChange={(v: string) => update({view:v as "list" | "calendar"})} className="w-full sm:w-auto">
           <TabsList className="bg-slate-100 rounded-xl w-full sm:w-auto grid grid-cols-2 sm:flex">
             <TabsTrigger value="list" className="rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-sm flex items-center gap-2 justify-center">
-              <List className="h-4 w-4" /> <span className="">リスト</span>
+              <List className="h-4 w-4" /> <span className="">一覧</span>
             </TabsTrigger>
             <TabsTrigger value="calendar" className="rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-sm flex items-center gap-2 justify-center">
               <CalendarDays className="h-4 w-4" /> <span className="">カレンダー</span>
@@ -100,7 +106,7 @@ export function InformationClient({ announcements, teams, currentUserId }: Props
       </div>
 
       {viewMode === "list" ? (
-        <div className="space-y-4">
+        <div className="overflow-hidden rounded-lg border bg-white">
           {filteredList.length > 0 ? (
             filteredList.map((info) => (
               <div key={info.id} className={info.id.startsWith("temp-") ? "opacity-70 pointer-events-none" : ""}>
@@ -110,7 +116,7 @@ export function InformationClient({ announcements, teams, currentUserId }: Props
           ) : (
             <div className="p-10 text-center bg-white rounded-2xl border-2 border-dashed border-slate-200 text-slate-400">
               <Bell className="h-10 w-10 mx-auto mb-2 opacity-20" />
-              お知らせはありません
+              この表示範囲のお知らせはありません
             </div>
           )}
         </div>
@@ -120,7 +126,7 @@ export function InformationClient({ announcements, teams, currentUserId }: Props
             <Calendar
               mode="single"
               selected={selectedDate}
-              onSelect={setSelectedDate}
+              onSelect={date=>date&&update({date:format(date,"yyyy-MM-dd")})} month={selectedDate} onMonthChange={date=>update({date:format(date,"yyyy-MM-dd")})}
               locale={ja}
               className="rounded-xl w-full"
               modifiers={{ hasEvent: activeDays }}
@@ -140,7 +146,7 @@ export function InformationClient({ announcements, teams, currentUserId }: Props
                 ))}
               </div>
             ) : (
-              <p className="text-slate-400 text-sm py-4">この日のお知らせはありません。</p>
+              <p className="text-slate-400 text-sm py-4">この日のこの表示範囲のお知らせはありません。</p>
             )}
           </div>
         </div>

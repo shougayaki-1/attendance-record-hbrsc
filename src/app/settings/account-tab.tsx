@@ -171,17 +171,11 @@ export function AccountTab({ user, profile, linkedProviders }: Props) {
     };
 
     return (
-        <div className="space-y-6">
-            {/* ログイン情報表示 */}
-            <div className="flex items-center gap-2 text-xs text-slate-500 bg-slate-50 p-3 rounded-xl border border-slate-100">
-                <ShieldCheck className="h-4 w-4 text-green-600" />
-                <span>
-                    連携アカウント: <span className="font-bold">{linkedProviders.join(", ")}</span>
-                </span>
-            </div>
-
+        <div className="space-y-3">
+            {/* ログイン情報はプロフィール以外の用途で確認する */}
             {/* プロフィール設定 */}
-            <Card className="border-0 shadow-soft rounded-2xl">
+            <details className="rounded-lg border bg-white" open><summary className="min-h-11 cursor-pointer px-4 py-3 text-base font-medium">プロフィール</summary>
+<Card className="border-0 shadow-none">
                 <CardHeader>
                     <CardTitle className="text-lg flex items-center gap-2"><User className="h-5 w-5 text-primary" /> 基本情報</CardTitle>
                 </CardHeader>
@@ -208,10 +202,11 @@ export function AccountTab({ user, profile, linkedProviders }: Props) {
                         {saving ? "保存中..." : "保存"}
                     </Button>
                 </CardFooter>
-            </Card>
+            </Card></details>
 
             {/* 通知設定 */}
-            <Card className="border-0 shadow-soft rounded-2xl">
+            <details className="rounded-lg border bg-white"><summary className="min-h-11 cursor-pointer px-4 py-3 text-base font-medium">この端末の通知</summary>
+<Card className="border-0 shadow-none">
                 <CardHeader>
                     <CardTitle className="text-lg flex items-center gap-2"><Bell className="h-5 w-5 text-primary" /> 通知設定</CardTitle>
                     <CardDescription>この端末でのプッシュ通知設定です。</CardDescription>
@@ -219,15 +214,23 @@ export function AccountTab({ user, profile, linkedProviders }: Props) {
                 <CardContent>
                     <PushNotificationManager className="bg-white border-0 p-0 shadow-none" />
                 </CardContent>
-            </Card>
+            </Card></details>
 
             {/* セキュリティ */}
-            <Card className="border-0 shadow-soft rounded-2xl">
+            <details className="rounded-lg border bg-white"><summary className="min-h-11 cursor-pointer px-4 py-3 text-base font-medium">ログイン方法</summary>
+<Card className="border-0 shadow-none">
                 <CardHeader>
                     <CardTitle className="text-lg flex items-center gap-2"><Lock className="h-5 w-5 text-primary" /> セキュリティ</CardTitle>
                     <CardDescription>メールアドレスやパスワードを変更できます。</CardDescription>
                 </CardHeader>
-                <CardContent className="space-y-4">
+                <CardContent className="space-y-4">            <div className="flex items-center gap-2 text-xs text-slate-500 bg-slate-50 p-3 rounded-xl border border-slate-100">
+                <ShieldCheck className="h-4 w-4 text-green-600" />
+                <span>
+                    連携アカウント: <span className="font-bold">{linkedProviders.join(", ")}</span>
+                </span>
+            </div>
+
+
                     {canChangeSecurity ? (
                         <>
                             <div className="grid gap-2">
@@ -262,11 +265,12 @@ export function AccountTab({ user, profile, linkedProviders }: Props) {
                         </Button>
                     </CardFooter>
                 )}
-            </Card>
+            </Card></details>
 
             {/* カレンダー連携 */}
             {/* 修正: border-0 を削除 */}
-            <Card className="shadow-soft rounded-2xl bg-blue-50/30 border-2 border-blue-100">
+            <details className="rounded-lg border bg-white"><summary className="min-h-11 cursor-pointer px-4 py-3 text-base font-medium">カレンダー連携</summary>
+<Card className="border-0 shadow-none">
                 <CardHeader>
                     <div className="flex justify-between items-start">
                         <div>
@@ -326,7 +330,7 @@ export function AccountTab({ user, profile, linkedProviders }: Props) {
                         </div>
                     </div>
                 </CardContent>
-            </Card>
+            </Card></details>
 
             {/* ログアウト */}
             <div className="flex justify-center pt-4">
@@ -337,11 +341,12 @@ export function AccountTab({ user, profile, linkedProviders }: Props) {
             </div>
 
             {/* Danger Zone: アカウント削除 */}
-            <Card className="border border-red-100 bg-red-50/30 rounded-2xl shadow-none mt-12">
+            <details className="rounded-lg border bg-white"><summary className="min-h-11 cursor-pointer px-4 py-3 text-base font-medium">アカウント削除</summary>
+<Card className="border-0 shadow-none">
                 <CardHeader>
                     <div className="flex items-center gap-2 text-red-600">
                         <AlertTriangle className="h-5 w-5" />
-                        <CardTitle className="text-lg">Danger Zone</CardTitle>
+                        <CardTitle className="text-lg">アカウント削除</CardTitle>
                     </div>
                     <CardDescription>
                         アカウント削除に関する設定です。この操作は取り消せません。
@@ -377,7 +382,7 @@ export function AccountTab({ user, profile, linkedProviders }: Props) {
                         </DialogContent>
                     </Dialog>
                 </CardFooter>
-            </Card>
+            </Card></details>
         </div>
     );
 }

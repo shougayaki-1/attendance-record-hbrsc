@@ -1,104 +1,17 @@
 "use client";
-
 import Link from "next/link";
-import { format } from "date-fns";
-import { ja } from "date-fns/locale";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent } from "@/components/ui/card";
-import { CheckCircle2, AlertCircle, ChevronRight, Bell, CalendarClock } from "lucide-react";
-import { OptimizedAvatar } from "@/components/optimized-avatar";
-import { AnnouncementWithTeam } from "@/types/app";
-
-type Props = {
-    announcement: AnnouncementWithTeam;
-    currentUserId: string;
-};
-
-export function AnnouncementCard({ announcement: info, currentUserId }: Props) {
-    // サーバーからのデータのみで判定する（クリック時の即時反映は行わず、遷移を優先）
-    const isRead = info.announcement_reads?.some((r) => r.user_id === currentUserId);
-
-    const isImportant = info.importance === "high";
-    const now = new Date();
-    const scheduledDate = info.scheduled_at ? new Date(info.scheduled_at) : new Date(info.created_at || now);
-    const isScheduled = scheduledDate > now;
-
-    const borderClass = isScheduled
-        ? "border-l-4 border-l-slate-300 bg-slate-50 opacity-70"
-        : isImportant
-            ? "border-l-4 border-l-red-500 bg-red-50/10"
-            : isRead
-                ? "border-l-4 border-l-slate-200 opacity-80"
-                : "border-l-4 border-l-primary bg-white";
-
-    return (
-        <Link
-            href={`/information/${info.id}`}
-            className="block group w-full"
-            prefetch={true}
-        >
-            <Card className={`border-0 shadow-soft rounded-xl transition-all hover:shadow-md active:scale-[0.99] overflow-hidden ${borderClass} w-full`}>
-                <CardContent className="p-4 flex gap-4 items-start w-full">
-                    <div className={`mt-1 p-2 rounded-full flex-shrink-0 ${isScheduled ? 'bg-slate-200 text-slate-500' :
-                        isImportant ? 'bg-red-100 text-red-600' :
-                            isRead ? 'bg-slate-100 text-slate-400' :
-                                'bg-primary-light text-primary'
-                        }`}>
-                        {isScheduled ? <CalendarClock size={20} /> :
-                            isImportant ? <AlertCircle size={20} /> :
-                                <Bell size={20} />}
-                    </div>
-
-                    <div className="space-y-1 flex-1 min-w-0">
-                        <div className="flex flex-wrap items-center gap-2 mb-1">
-                            <div className="flex items-center gap-1.5 px-2 py-0.5 bg-slate-50 rounded-full border border-slate-100 max-w-[120px]">
-                                <OptimizedAvatar
-                                    src={info.teams?.logo_url}
-                                    fallback={info.teams?.name?.[0] || "T"}
-                                    className="w-4 h-4 flex-shrink-0"
-                                    size={32}
-                                />
-                                <span className="text-[10px] font-bold text-slate-600 truncate">
-                                    {info.teams?.name}
-                                </span>
-                            </div>
-
-                            <span className="text-xs text-slate-400 font-mono whitespace-nowrap">
-                                {format(scheduledDate, "M/d HH:mm", { locale: ja })}
-                            </span>
-
-                            {isScheduled && (
-                                <Badge variant="outline" className="text-[9px] h-5 px-1.5 border-slate-400 text-slate-500 flex-shrink-0">
-                                    予約済み
-                                </Badge>
-                            )}
-
-                            {!isRead && !isScheduled && (
-                                <Badge className="text-[9px] h-5 px-1.5 bg-primary hover:bg-primary border-none shadow-none flex-shrink-0">
-                                    NEW
-                                </Badge>
-                            )}
-                        </div>
-
-                        <div>
-                            <h3 className={`text-sm md:text-base font-bold leading-tight mb-1 truncate ${isRead || isScheduled ? "text-slate-600" : "text-slate-900"}`}>
-                                {info.title}
-                            </h3>
-                            <p className="text-xs text-slate-500 line-clamp-1 break-all">
-                                {info.content}
-                            </p>
-                        </div>
-                    </div>
-
-                    <div className="flex-shrink-0 self-center">
-                        {isRead ? (
-                            <CheckCircle2 className="h-5 w-5 text-slate-300" />
-                        ) : (
-                            <ChevronRight className="h-5 w-5 text-slate-300 group-hover:text-primary transition-colors" />
-                        )}
-                    </div>
-                </CardContent>
-            </Card>
-        </Link>
-    );
+import { usePathname,useSearchParams } from "next/navigation";
+import { ChevronRight } from "lucide-react";
+import { formatJst } from "@/lib/date-utils";
+import type { AnnouncementWithTeam } from "@/types/app";
+import { detailHref } from "@/features/attendance-navigation/navigation";
+export function AnnouncementCard({announcement:info,currentUserId}:{announcement:AnnouncementWithTeam;currentUserId:string}) {
+  const path=usePathname();const search=useSearchParams();
+  const read=info.announcement_reads?.some(r=>r.user_id===currentUserId);
+  const date=info.scheduled_at||info.created_at;
+  const scheduled=Boolean(date&&new Date(date)>new Date());
+  const state=info.id.startsWith('temp-')?'作成中':scheduled?'予約済み':read?'':'未読';
+  const content=<><div className="min-w-0 space-y-1"><div className="text-sm text-slate-600">{formatJst(date,'M/d HH:mm')}{info.teams?.name&&` · ${info.teams.name}`}</div><div className="break-words font-medium">{info.importance==='high'&&<span className="mr-2 text-sm font-medium">重要</span>}{info.title}</div></div><div className="flex shrink-0 items-center gap-2 text-sm text-slate-600">{state}<ChevronRight className="size-4" aria-hidden/></div></>;
+  const cls="flex min-h-14 flex-wrap items-center justify-between gap-3 border-b py-3 px-3 last:border-b-0 hover:bg-slate-50";
+  return info.id.startsWith('temp-')?<div className={cls}>{content}</div>:<Link href={detailHref(info.id,'/information',path,new URLSearchParams(search.toString()))} className={cls} prefetch={false}>{content}</Link>;
 }

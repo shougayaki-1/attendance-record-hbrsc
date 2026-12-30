@@ -6,6 +6,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { User, Share2 } from "lucide-react";
 import { AccountTab } from "./account-tab";
 import { FamilyTab } from "./family-tab";
+import dynamic from "next/dynamic";
+import Link from "next/link";
+const ConnectActionDialog = dynamic(()=>import("@/components/connect-action-dialog").then(m=>m.ConnectActionDialog),{ssr:false});
 
 type Props = {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -34,9 +37,7 @@ export function SettingsClient({ user, profile, familyData, linkedProviders }: P
 
     useEffect(() => {
         const tab = searchParams.get("tab");
-        if (tab === "family" || tab === "account") {
-            setActiveTab(tab);
-        }
+        setActiveTab(tab === "family" ? "family" : "account");
     }, [searchParams]);
 
     return (
@@ -48,14 +49,14 @@ export function SettingsClient({ user, profile, familyData, linkedProviders }: P
                         className="rounded-lg text-sm font-bold data-[state=active]:bg-primary data-[state=active]:text-white gap-2 transition-all"
                     >
                         <User className="h-4 w-4" />
-                        アカウント
+                        自分の設定
                     </TabsTrigger>
                     <TabsTrigger 
                         value="family" 
                         className="rounded-lg text-sm font-bold data-[state=active]:bg-primary data-[state=active]:text-white gap-2 transition-all"
                     >
                         <Share2 className="h-4 w-4" />
-                        通知・共有
+                        家族
                     </TabsTrigger>
                 </TabsList>
             </div>
@@ -70,6 +71,11 @@ export function SettingsClient({ user, profile, familyData, linkedProviders }: P
                 </TabsContent>
 
                 <TabsContent value="family" className="m-0 space-y-6 focus-visible:outline-none animate-in fade-in slide-in-from-right-4 duration-300">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <Link href="/teams" className="min-h-11 content-center text-primary hover:underline text-sm">参加チーム</Link>
+                        <Link href="/teams/create" className="min-h-11 content-center text-primary hover:underline text-sm">チームを作成</Link>
+                        <ConnectActionDialog familyId={familyData?.id} />
+                    </div>
                     <FamilyTab 
                         userId={user.id}
                         familyData={familyData}

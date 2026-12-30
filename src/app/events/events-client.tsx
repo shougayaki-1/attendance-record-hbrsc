@@ -3,14 +3,14 @@
 import { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { Calendar } from "@/components/ui/calendar";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { CalendarDays, List, MapPin, Clock, CheckCircle2, AlertCircle } from "lucide-react";
+import { CalendarDays, List, ChevronRight } from "lucide-react";
 import { formatJst, isSameDayJst, toJstDate, shouldHideTime } from "@/lib/date-utils";
 import { ja } from "date-fns/locale";
-import { format as fnsFormat } from "date-fns";
+import { format as fnsFormat, parseISO } from "date-fns";
+import { useListState } from "@/features/attendance-navigation/use-list-state";
+import { detailHref } from "@/features/attendance-navigation/navigation";
 import { EventWithTeam, EventWithMyAttendance } from "@/types/app";
 
 type Props = {
@@ -21,9 +21,10 @@ type Props = {
 };
 
 export function EventsClient({ events, calendarEvents = [], teams, isTeamContext = false }: Props) {
-    const [filterTeamId, setFilterTeamId] = useState<string>("all");
-    const [viewMode, setViewMode] = useState<"list" | "calendar">("list");
-    const [selectedDate, setSelectedDate] = useState<Date | undefined>(new Date());
+    const {pathname,state,query,update}=useListState(teams.map(t=>t.id));
+    const filterTeamId = state.team;
+    const viewMode = state.view;
+    const selectedDate = parseISO(state.date);
 
     const [optimisticEvents, setOptimisticEvents] = useState<EventWithMyAttendance[]>([]);
 
@@ -67,98 +68,39 @@ export function EventsClient({ events, calendarEvents = [], teams, isTeamContext
 
     const selectedDayEvents = filteredEvents.filter(e => isSameDayJst(e.start_at, selectedDate));
 
-    const EventCard = ({ event }: { event: EventWithMyAttendance }) => {
-        const isOptimistic = event.id.startsWith("temp-");
-        // ★追加: 時間非表示判定
-        const hideTime = shouldHideTime(event.start_at, event.end_at);
-
-        let statusBadge = null;
-        if (!isOptimistic && event.myAttendance && event.myAttendance.required > 0) {
-            const { required, completed } = event.myAttendance;
-            if (completed >= required) {
-                statusBadge = (
-                    <Badge className="bg-green-100 text-green-700 hover:bg-green-100 border-green-200 gap-1 pl-1 pr-2 h-5 text-[10px] shrink-0">
-                        <CheckCircle2 className="h-3 w-3" />
-                        回答済
-                    </Badge>
-                );
-            } else {
-                statusBadge = (
-                    <Badge variant="outline" className="bg-white text-red-600 border-red-500 hover:bg-red-50 gap-1 pl-1 pr-2 h-5 text-[10px] font-bold shrink-0">
-                        <AlertCircle className="h-3 w-3" />
-                        未回答 ({completed}/{required})
-                    </Badge>
-                );
-            }
-        }
-
-        return (
-            <Link
-                href={isOptimistic ? "#" : `/events/${event.id}`}
-                className={`block w-full ${isOptimistic ? "pointer-events-none" : ""}`}
-            >
-                <Card className={`hover:shadow-md transition active:scale-[0.99] border-slate-100 rounded-xl overflow-hidden ${isOptimistic ? "opacity-70 bg-slate-50 border-dashed" : ""}`}>
-                    <CardContent className="p-4 flex gap-4 items-start">
-                        <div className="flex-shrink-0 flex flex-col items-center justify-center bg-primary-light rounded-lg w-14 h-14 text-primary border border-blue-100 mt-0.5">
-                            <span className="text-sm font-bold">{formatJst(event.start_at, "M/d")}</span>
-                            <span className="text-xs">{formatJst(event.start_at, "E")}</span>
-                        </div>
-
-                        <div className="flex-1 min-w-0 flex flex-col gap-2">
-                            <div>
-                                <h3 className="font-bold text-base text-slate-800 leading-snug break-words">
-                                    {event.title}
-                                    {isOptimistic && <span className="text-[10px] text-slate-400 font-normal ml-2">(作成中...)</span>}
-                                </h3>
-                            </div>
-
-                            <div className="flex flex-wrap items-center gap-2">
-                                {statusBadge}
-                                {!isTeamContext && event.teams && (
-                                    <Badge variant="outline" className="text-[10px] whitespace-normal text-left h-auto py-0.5 max-w-full bg-white text-slate-600 border-slate-200">
-                                        {event.teams.name}
-                                    </Badge>
-                                )}
-                            </div>
-
-                            <div className="text-xs text-slate-500 flex flex-col gap-1 mt-1">
-                                {/* ★修正: 時間表示制御 */}
-                                {!hideTime && (
-                                    <span className="flex items-center gap-1"><Clock className="h-3 w-3" />{formatJst(event.start_at, "HH:mm")}</span>
-                                )}
-                                {event.location && <span className="flex items-center gap-1 truncate"><MapPin className="h-3 w-3" />{event.location}</span>}
-                            </div>
-                        </div>
-                    </CardContent>
-                </Card>
-            </Link>
-        );
+    const EventCard = ({event}:{event:EventWithMyAttendance}) => {
+        const isOptimistic=event.id.startsWith('temp-');
+        const hideTime=shouldHideTime(event.start_at,event.end_at);
+        const status=event.myAttendance && event.myAttendance.required>0 ? (event.myAttendance.completed>=event.myAttendance.required?'回答済み':`未回答 ${event.myAttendance.required-event.myAttendance.completed}人`) : null;
+        const content=<><div className="min-w-0 space-y-1"><div className="text-sm text-slate-600">{formatJst(event.start_at,'M/d(E)')}{!hideTime && ` ${formatJst(event.start_at,'HH:mm')}`}{!isTeamContext&&event.teams&&` · ${event.teams.name}`}</div><div className="break-words font-medium">{event.title}</div>{event.location&&<div className="break-words text-sm text-slate-600">{event.location}</div>}</div><div className="flex shrink-0 items-center gap-2 text-sm text-slate-700">{isOptimistic?'作成中':status}<ChevronRight className="size-4" aria-hidden/></div></>;
+        const cls="flex min-h-14 flex-wrap items-center justify-between gap-2 rounded-md px-3 py-3 hover:bg-slate-50 border-b last:border-b-0";
+        return isOptimistic?<div className={cls}>{content}</div>:<Link className={cls} href={detailHref(event.id,'/events',pathname,query)}>{content}</Link>;
     };
 
     return (
-        <div className="space-y-6 pb-20">
-            <div className="flex flex-wrap justify-between items-center gap-4 bg-white p-4 rounded-2xl border shadow-soft sticky top-0 z-10">
-                {!isTeamContext && (
-                    <Select value={filterTeamId} onValueChange={setFilterTeamId}>
+        <div className="space-y-4">
+            <div className="flex flex-wrap justify-between items-center gap-2 py-2">
+                {!isTeamContext && teams.length>1 && (
+                    <Select value={filterTeamId} onValueChange={team=>update({team})}>
                         <SelectTrigger className="w-full sm:w-[200px] rounded-xl"><SelectValue placeholder="全てのチーム" /></SelectTrigger>
                         <SelectContent><SelectItem value="all">全てのチーム</SelectItem>{teams.map(t => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}</SelectContent>
                     </Select>
                 )}
                 {isTeamContext && <div />}
 
-                <Tabs value={viewMode} onValueChange={(v) => setViewMode(v as "list" | "calendar")} className="w-full sm:w-auto">
-                    <TabsList className="grid grid-cols-2 w-full"><TabsTrigger value="list"><List size={16} className="mr-2" />リスト</TabsTrigger><TabsTrigger value="calendar"><CalendarDays size={16} className="mr-2" />カレンダー</TabsTrigger></TabsList>
+                <Tabs value={viewMode} onValueChange={(v) => update({view:v as "list" | "calendar"})} className="w-full sm:w-auto">
+                    <TabsList className="grid grid-cols-2 w-full"><TabsTrigger value="list"><List size={16} className="mr-2" />一覧</TabsTrigger><TabsTrigger value="calendar"><CalendarDays size={16} className="mr-2" />カレンダー</TabsTrigger></TabsList>
                 </Tabs>
             </div>
 
             {viewMode === "list" ? (
-                <div className="space-y-3">{filteredEvents.length > 0 ? filteredEvents.map(e => <EventCard key={e.id} event={e} />) : <div className="text-center py-10 text-slate-400">予定はありません</div>}</div>
+                <div className="overflow-hidden rounded-lg border bg-white">{filteredEvents.length > 0 ? filteredEvents.map(e => <EventCard key={e.id} event={e} />) : <div className="text-center py-10 text-slate-400">予定はありません</div>}</div>
             ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                    <Calendar mode="single" selected={selectedDate} onSelect={setSelectedDate} locale={ja} className="bg-white p-4 rounded-2xl border w-full" modifiers={{ hasEvent: eventDays }} modifiersClassNames={{ hasEvent: "bg-primary-light text-primary font-bold rounded-full" }} />
+                    <Calendar mode="single" selected={selectedDate} onSelect={date=>date&&update({date:fnsFormat(date,"yyyy-MM-dd")})} month={selectedDate} onMonthChange={date=>update({date:fnsFormat(date,"yyyy-MM-dd")})} locale={ja} className="bg-white p-4 rounded-2xl border w-full" modifiers={{ hasEvent: eventDays }} modifiersClassNames={{ hasEvent: "bg-primary-light text-primary font-bold rounded-full" }} />
                     <div className="space-y-4">
                         <h3 className="font-bold text-lg border-b pb-2">{selectedDate ? fnsFormat(selectedDate, "M月d日 (E)", { locale: ja }) : "日付を選択"}</h3>
-                        <div className="space-y-3">{selectedDayEvents.map(e => <EventCard key={e.id} event={e} />)}</div>
+                        <div className="overflow-hidden rounded-lg border bg-white">{selectedDayEvents.map(e => <EventCard key={e.id} event={e} />)}</div>
                     </div>
                 </div>
             )}

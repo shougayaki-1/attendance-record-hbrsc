@@ -2,9 +2,6 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import { Card } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Clock } from "lucide-react";
 import { formatJst, shouldHideTime } from "@/lib/date-utils";
 import { AttendanceToggle } from "@/components/attendance-toggle";
 import { EventWithTeam, EventWithMyAttendance } from "@/types/app";
@@ -49,90 +46,35 @@ export function DashboardEventsClient({ events: initialEvents, currentUserId: _c
         setOptimisticEvents([]);
     }, [initialEvents]);
 
-    const displayEvents = [...optimisticEvents, ...initialEvents]
-        .sort((a, b) => new Date(a.start_at).getTime() - new Date(b.start_at).getTime())
-        .slice(0, 5);
-
-    if (displayEvents.length === 0) {
-        return (
-            <div className="p-10 bg-white rounded-3xl border-2 border-dashed text-center text-slate-400">
-                予定はありません
-            </div>
-        );
-    }
-
-    return (
-        <div className="space-y-3">
-            {displayEvents.map((event) => {
-                const isOptimistic = event.id.startsWith("temp-");
-                const hideTime = shouldHideTime(event.start_at, event.end_at);
-
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                const targetChildren = familyMembers.filter((child: any) => {
-                    if (child.team_id !== event.team_id) return false;
-                    if ((!event.target_grad_years?.length) && (!event.target_group_ids?.length)) return true;
-                    const isGradMatch = event.target_grad_years?.includes(child.graduation_year || 0);
-                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                    const isGroupMatch = child.group_members?.some((gm: any) => event.target_group_ids?.includes(gm.group_id));
-                    return isGradMatch || isGroupMatch;
-                });
-
-                return (
-                    <Card key={event.id} className={`border-0 shadow-soft rounded-3xl overflow-hidden bg-white ${isOptimistic ? "opacity-70 border-dashed" : ""}`}>
-                        <Link
-                            href={isOptimistic ? "#" : `/events/${event.id}`}
-                            className={`block p-5 hover:bg-slate-50 transition-colors ${isOptimistic ? "pointer-events-none" : ""}`}
-                        >
-                            <div className="flex gap-4 items-start">
-                                <div className="w-14 h-14 bg-primary-light rounded-2xl flex flex-col items-center justify-center text-primary flex-shrink-0 border border-blue-100 mt-0.5">
-                                    <span className="text-sm font-bold">{formatJst(event.start_at, "M/d")}</span>
-                                    <span className="text-[10px] font-bold opacity-70">{formatJst(event.start_at, "E")}</span>
-                                </div>
-                                <div className="flex-1 min-w-0">
-                                    <div className="flex flex-col gap-1.5 mb-2">
-                                        <h3 className="font-bold text-slate-800 leading-snug break-words">
-                                            {event.title}
-                                            {isOptimistic && <span className="text-[9px] text-slate-400 ml-2 font-normal">(作成中)</span>}
-                                        </h3>
-                                        {event.teams?.name && (
-                                            <div className="flex flex-wrap">
-                                                <Badge variant="outline" className="text-[9px] font-bold h-auto py-0.5 bg-white text-slate-500 whitespace-normal">
-                                                    {event.teams.name}
-                                                </Badge>
-                                            </div>
-                                        )}
-                                    </div>
-                                    {!hideTime && (
-                                        <div className="text-xs text-slate-400">
-                                            <Clock size={12} className="inline mr-1" />
-                                            {formatJst(event.start_at, "HH:mm")}
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-                        </Link>
-                        {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
-                        {!isOptimistic && targetChildren.map((child: any) => {
-                            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                            const att = event.attendances?.find((a: any) => a.member_id === child.id);
-                            const status = att?.status || "undecided";
-                            const note = att?.note || "";
-
-                            return (
-                                <div key={child.id} className="bg-slate-50/80 p-4 border-t space-y-2">
-                                    <span className="text-xs font-bold text-slate-600">{child.name}の出欠</span>
-                                    <AttendanceToggle
-                                        eventId={event.id}
-                                        memberId={child.id}
-                                        initialStatus={status}
-                                        initialNote={note}
-                                    />
-                                </div>
-                            );
-                        })}
-                    </Card>
-                );
-            })}
-        </div>
-    );
+    const now = new Date();
+    const targetRows = (event:EventWithTeam) => familyMembers.filter(child=>{
+        if(child.team_id!==event.team_id) return false;
+        if(!event.target_grad_years?.length && !event.target_group_ids?.length) return true;
+        return Boolean(event.target_grad_years?.includes(child.graduation_year||0) || child.group_members?.some((gm:{group_id:string})=>event.target_group_ids?.includes(gm.group_id)));
+    });
+    const canAnswer = (event:EventWithTeam) => (!event.response_deadline || new Date(event.response_deadline)>=now || event.allow_late_answer) && (!event.scheduled_at || new Date(event.scheduled_at)<=now);
+    const pendingRows=(event:EventWithTeam)=>event.id.startsWith('temp-') || !canAnswer(event)?[]:targetRows(event).filter(child=>!event.attendances?.some(a=>a.member_id===child.id&&a.status&&a.status!=='undecided'));
+    const displayEvents=[...optimisticEvents,...initialEvents].sort((a,b)=>new Date(a.start_at).valueOf()-new Date(b.start_at).valueOf());
+    const pending=displayEvents.filter(e=>pendingRows(e).length>0);
+    const upcoming=displayEvents.filter(e=>pendingRows(e).length===0);
+    if (!displayEvents.length) return <p className="rounded-lg border bg-white p-4 text-sm text-slate-600">表示する予定はありません。</p>;
+    const row=(event:EventWithTeam, includeAnswer:boolean)=>{
+        const optimistic=event.id.startsWith('temp-');
+        const summary=<div className="min-w-0"><p className="text-sm text-slate-600">{formatJst(event.start_at,'M/d(E)')}{!shouldHideTime(event.start_at,event.end_at)&&` ${formatJst(event.start_at,'HH:mm')}`}{event.teams?.name&&` · ${event.teams.name}`}</p><p className="font-medium break-words">{event.title}{optimistic&&'（作成中）'}</p>{event.location&&<p className="text-sm text-slate-600 break-words">{event.location}</p>}</div>;
+        return <article key={event.id} className="border-b last:border-b-0 p-3 space-y-3">{optimistic?summary:<Link href={`/events/${event.id}`} className="block min-h-11">{summary}</Link>}
+          {!optimistic&&includeAnswer&&pendingRows(event).map(child=>{
+              const att=event.attendances?.find(a=>a.member_id===child.id);
+              return <div key={child.id} className="space-y-1 border-t pt-2"><p className="font-medium text-sm">{child.name}</p><AttendanceToggle eventId={event.id} memberId={child.id} initialStatus={att?.status||'undecided'} initialNote={att?.note||''}/></div>;
+          })}
+          {!includeAnswer && targetRows(event).map(child=>{
+              const status=event.attendances?.find(a=>a.member_id===child.id)?.status;
+              return <p key={child.id} className="text-sm text-slate-600">{child.name}：{status==='present'?'出席':status==='absent'?'欠席':status==='late'?'遅刻':status==='early_leave'?'早退':!canAnswer(event)?'回答受付外':'未回答'}</p>;
+          })}
+        </article>;
+    };
+    return <div className="space-y-5">
+      {!!pending.length&&<section aria-label="回答が必要な予定"><h3 className="mb-2 font-semibold">回答が必要</h3><div className="rounded-lg border bg-white">{pending.slice(0,5).map(e=>row(e,true))}</div></section>}
+      {!!upcoming.length&&<section aria-label="次の予定"><h3 className="mb-2 font-semibold">次の予定</h3><div className="rounded-lg border bg-white">{upcoming.slice(0,5).map(e=>row(e,false))}</div></section>}
+      <p className="text-sm text-slate-600"><Link href="/events" className="text-primary underline-offset-4 hover:underline">すべての予定で確認</Link></p>
+    </div>;
 }

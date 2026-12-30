@@ -19,11 +19,7 @@ export default async function InformationListPage({
 
     return (
         <div className="max-w-4xl mx-auto space-y-6 pb-20 p-4 md:p-8">
-            <div className="bg-white p-6 rounded-2xl shadow-soft border-0">
-                {/* 修正: Inbox -> お知らせ */}
-                <h1 className="text-2xl font-poppins font-extrabold text-slate-800">お知らせ</h1>
-                <p className="text-slate-500 text-sm mt-1">チームからのお知らせ一覧</p>
-            </div>
+            <h1 className="text-2xl font-semibold text-slate-800">お知らせ</h1>
 
             <Suspense fallback={<DashboardListSkeleton />}>
                 <AnnouncementsListContainer page={page} per_page={per_page} />

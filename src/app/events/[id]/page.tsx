@@ -1,3 +1,5 @@
+import { Suspense } from "react";
+import { ListBackLink } from "@/features/attendance-navigation/list-back-link";
 import { createClient } from "@/utils/supabase/server";
 import { notFound, redirect } from "next/navigation";
 import { format } from "date-fns";
@@ -174,6 +176,7 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
     return (
         <div className="max-w-3xl mx-auto space-y-8 pb-24 p-4 md:p-8 text-left">
             <MarkEventRead eventId={id} />
+            <Suspense><ListBackLink kind="/events"/></Suspense>
 
             <Card className="border-0 shadow-soft rounded-[2rem] overflow-hidden bg-white">
                 <CardContent className="p-6 md:p-8 space-y-6">
@@ -261,7 +264,7 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
                 </CardContent>
             </Card>
 
-            {myChildren.length > 0 && (
+            {myChildren.some(child=>child.isTarget) && (
                 <Card className={cn("rounded-[2rem] shadow-none", isDeadlineExpired && !canAnswer ? "border-slate-200 bg-slate-50" : "border-primary/20 bg-primary/5")}>
                     <CardHeader className="pb-2 px-6 pt-6">
                         <CardTitle className={cn("text-lg flex items-center gap-2 font-bold", isDeadlineExpired && !canAnswer ? "text-slate-500" : "text-primary")}>
@@ -270,32 +273,23 @@ export default async function EventDetailPage({ params }: { params: Promise<{ id
                         </CardTitle>
                     </CardHeader>
                     <CardContent className="space-y-4 p-6">
-                        {myChildren.map(child => {
+                        {myChildren.filter(child=>child.isTarget).map(child => {
                             // eslint-disable-next-line @typescript-eslint/no-explicit-any
                             const att = attendances.data?.find((a: any) => a.member_id === child.id);
                             return (
-                                <div key={child.id} className={cn("space-y-2", !child.isTarget && "opacity-60 grayscale")}>
+                                <div key={child.id} className="space-y-2">
                                     <div className="flex items-center gap-2 px-1 font-bold text-slate-600 text-sm">
                                         <Avatar className="w-5 h-5"><AvatarImage src={child.avatar_url || ""} /><AvatarFallback>{child.name[0]}</AvatarFallback></Avatar>
                                         {child.name}
-                                        {child.role && child.role !== 'general' && <Badge variant="secondary" className="text-[9px] h-4">Staff</Badge>}
-                                        {!child.isTarget && (
-                                            <Badge variant="outline" className="text-[10px] h-4 bg-slate-100 text-slate-500 border-slate-200 ml-auto">
-                                                対象外
-                                            </Badge>
-                                        )}
+
                                     </div>
                                     <AttendanceToggle
                                         eventId={id}
                                         memberId={child.id}
                                         initialStatus={att?.status || "undecided"}
                                         initialNote={att?.note || ""}
-                                        disabled={!canAnswer || !child.isTarget}
-                                        disabledMessage={
-                                            !child.isTarget 
-                                                ? "このイベントの対象ではありません" 
-                                                : (!canAnswer ? deadlineMessage : undefined)
-                                        }
+                                        disabled={!canAnswer}
+                                        disabledMessage={!canAnswer ? deadlineMessage : undefined}
                                     />
                                 </div>
                             );

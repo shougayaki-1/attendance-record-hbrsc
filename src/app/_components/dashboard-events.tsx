@@ -74,13 +74,12 @@ export async function DashboardEvents() {
         .filter(e => {
             if (e.scheduled_at && new Date(e.scheduled_at) > now && !manageableTeamIds.has(e.team_id)) return false;
             return isTargetContent(e);
-        })
-        .slice(0, 5);
+        });
 
     return (
         <section className="space-y-4">
             <div className="flex items-center justify-between">
-                <h2 className="text-xl font-bold flex items-center gap-2"><CalendarDays className="text-primary" /> スケジュール</h2>
+                <h2 className="text-xl font-bold flex items-center gap-2"><CalendarDays className="text-primary" /> 予定</h2>
                 <Button variant="link" asChild className="text-primary font-bold"><Link href="/events">すべて見る <ArrowRight size={16} /></Link></Button>
             </div>
 

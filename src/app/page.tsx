@@ -4,7 +4,7 @@ import { Suspense } from "react";
 import { DashboardEvents } from "@/app/_components/dashboard-events";
 import { DashboardAnnouncements } from "@/app/_components/dashboard-announcements";
 import { DashboardListSkeleton } from "@/components/skeletons";
-import { ConnectActionDialog } from "@/components/connect-action-dialog"; // ★新規コンポーネント
+import Link from "next/link";
 
 export default async function Page() {
   const supabase = await createClient();
@@ -15,19 +15,11 @@ export default async function Page() {
     return <LandingPage />;
   }
 
-  // ★追加: 家族IDを取得してダイアログに渡す（家族招待機能のため）
-  const { data: familyUser } = await supabase
-    .from("family_users")
-    .select("family_id")
-    .eq("user_id", user.id)
-    .single();
-
   return (
-    <div className="max-w-6xl mx-auto space-y-8 pb-24 p-4 md:p-8">
+    <div className="max-w-5xl mx-auto space-y-6 p-4 md:p-8">
       <div className="flex justify-between items-center">
-        <h1 className="text-3xl font-extrabold text-slate-800">ホーム</h1>
-        {/* ★変更: 統合ダイアログを使用 */}
-        <ConnectActionDialog familyId={familyUser?.family_id} />
+        <h1 className="text-2xl font-semibold text-slate-800">ホーム</h1>
+        <Link href="/settings?tab=family" className="text-sm min-h-11 content-center text-primary hover:underline">家族・連携</Link>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">

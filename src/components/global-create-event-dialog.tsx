@@ -11,10 +11,12 @@ import { fetchTeamResources } from "@/actions/common-actions";
 
 type Props = {
   teams: GlobalData['teams'];
+    autoOpen?: boolean;
+    onClosed?: () => void;
 };
 
-export function GlobalCreateEventDialog({ teams }: Props) {
-  const [open, setOpen] = useState(false);
+export function GlobalCreateEventDialog({ teams, autoOpen=false, onClosed }: Props) {
+  const [open, setOpen] = useState(autoOpen);
   const params = useParams();
   const contextTeamId = params?.id as string;
   const formKey = open ? `open-${contextTeamId || 'default'}` : "closed";
@@ -43,13 +45,13 @@ export function GlobalCreateEventDialog({ teams }: Props) {
   if (teams.length === 0) return null;
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
+    <Dialog open={open} onOpenChange={(next)=>{if(!next && autoOpen && !window.confirm("編集を終了しますか？ 保存していない入力は破棄されます。")) return; setOpen(next); if(!next) onClosed?.();}}>
+      {!autoOpen && <DialogTrigger asChild>
         <Button className="w-full gap-2 bg-primary hover:bg-primary/90 text-white shadow-soft h-12 rounded-xl text-base font-bold transition-all hover:scale-[1.02] active:scale-[0.98]">
           <Plus className="h-5 w-5" strokeWidth={3} />
           イベント作成
         </Button>
-      </DialogTrigger>
+      </DialogTrigger>}
       <DialogContent className="sm:max-w-2xl w-full max-w-[95vw] max-h-[90vh] overflow-y-auto p-0 gap-0 rounded-2xl">
         <DialogHeader className="p-6 pb-2 border-b">
           <div className="flex items-center gap-2 text-primary">
@@ -76,7 +78,7 @@ export function GlobalCreateEventDialog({ teams }: Props) {
               eventTemplates={resources.eventTemplates}
               locationTemplates={resources.locationTemplates}
               descTemplates={resources.descTemplates}
-              onSuccess={() => setOpen(false)}
+              onSuccess={() => {setOpen(false); onClosed?.();}}
             />
           )}
         </div>
