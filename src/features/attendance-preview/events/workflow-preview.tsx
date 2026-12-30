@@ -11,7 +11,8 @@ import { describeAudience, amendEvent, cancelEvent, correctAnswer, counts, dupli
   refreshTargets, resolveTargets, saveAnswer, seriesDrafts, viewForPerspective, type AnswerInput, type EventRecord,
   type PlanOccurrence, type Result } from "./model";
 import { BASIC_ROSTER, PERSPECTIVES, SCHOOL_ROSTER, SAMPLE_NOW, SAMPLE_START, projectDatedRoster, seedPublished } from "./fixtures";
-import { OccurrenceEditor, fromJstInput } from "./occurrence-editor";
+import { OccurrenceEditor } from "./occurrence-editor";
+import { fromJstInput } from "./dates";
 import { EventAnswerRow, RESPONSE_LABELS } from "./answer-row";
 
 function jpTime(instant?: string) {

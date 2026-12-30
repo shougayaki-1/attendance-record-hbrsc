@@ -9,12 +9,11 @@ import type { RosterState } from "@/features/attendance-roster/model";
 import { gradeLabel } from "@/features/attendance-roster/grade";
 import { describeAudience, japanDate, previewTargets, seriesDrafts, type PlanOccurrence, type Result } from "./model";
 import { projectDatedRoster } from "./fixtures";
+import { fromJstInput } from "./dates";
+export { fromJstInput } from "./dates";
 
 function jstInput(value?: string) {
   return value ? new Date(Date.parse(value) + 9 * 60 * 60 * 1000).toISOString().slice(0, 16) : "";
-}
-export function fromJstInput(value: string) {
-  return value ? new Date(value + ":00+09:00").toISOString() : undefined;
 }
 function toggle<T>(values: T[], item: T): T[] { return values.includes(item) ? values.filter(value => value !== item) : [...values, item]; }
 function planKind(plan: ResponseTargetPlan) {
@@ -28,8 +27,9 @@ export interface OccurrenceEditorProps {
   onCancel: () => void;
   onSaveDraft?: (draft: PlanOccurrence) => void;
   editing?: boolean;
+  onDirtyChange?: (dirty:boolean) => void;
 }
-export function OccurrenceEditor({roster, draft, now, onSave, onCancel, onSaveDraft, editing=false}: OccurrenceEditorProps) {
+export function OccurrenceEditor({roster, draft, now, onSave, onCancel, onSaveDraft, editing=false, onDirtyChange}: OccurrenceEditorProps) {
   const [form, setForm] = useState(draft);
   const [error, setError] = useState("");
   const [advanced, setAdvanced] = useState(false);
@@ -41,6 +41,7 @@ export function OccurrenceEditor({roster, draft, now, onSave, onCancel, onSaveDr
   const [responseMode, setResponseMode] = useState<"keep"|"request-again">("keep");
   const update = (change: Partial<PlanOccurrence>) => {
     setForm(previous=>({...previous,...change}));
+    onDirtyChange?.(true);
     setError("");
     setReview(false);
   };
@@ -63,7 +64,7 @@ export function OccurrenceEditor({roster, draft, now, onSave, onCancel, onSaveDr
   }
   function commit() {
     const result=onSave(form,dates,excluded,locations,responseMode);
-    if (!result.ok) setError(result.message);
+    if (!result.ok) setError(result.message); else onDirtyChange?.(false);
   }
   return <section className="rounded-md border bg-card p-4 md:p-5 space-y-5">
     <h2 className="text-lg font-semibold">{editing?"予定の変更":"予定を作成"}</h2>
@@ -75,7 +76,7 @@ export function OccurrenceEditor({roster, draft, now, onSave, onCancel, onSaveDr
         {(["meetingAt","startsAt","endsAt"] as const).map((field,i)=><div className="space-y-2" key={field}>
           <Label htmlFor={field}>{["集合（任意）","開始","終了（任意）"][i]}・日本時間</Label>
           <Input id={field} required={field==="startsAt"} type="datetime-local" value={jstInput(form[field])}
-            onChange={e=>{if(field==="startsAt"&&!e.target.value)return;update({[field]:fromJstInput(e.target.value)});}}/>
+            onChange={e=>{const next=fromJstInput(e.target.value);if(field==="startsAt"&&!next)return;update({[field]:next});}}/>
         </div>)}
         <div className="space-y-2"><Label htmlFor="venue">場所</Label>
           <Input id="venue" value={form.location??""} onChange={e=>update({location:e.target.value})} />
@@ -147,16 +148,16 @@ export function OccurrenceEditor({roster, draft, now, onSave, onCancel, onSaveDr
         </div>
       </div>}
       {!editing&&<section className="border-t pt-3 space-y-3">
-        <label className="flex items-center gap-2"><input type="checkbox" checked={repeat} onChange={e=>{setRepeat(e.target.checked);setReview(false);}}/>毎週繰り返す</label>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={repeat} onChange={e=>{setRepeat(e.target.checked);setReview(false);onDirtyChange?.(true);}}/>毎週繰り返す</label>
         {repeat&&<><div className="space-y-2 max-w-[12rem]"><Label htmlFor="days">回数（1〜52回）</Label>
-          <Input id="days" type="number" min={1} max={52} value={days} onChange={e=>{setDays(Number(e.target.value));setReview(false);}}/></div>
+          <Input id="days" type="number" min={1} max={52} value={days} onChange={e=>{setDays(Number(e.target.value));setReview(false);onDirtyChange?.(true);}}/></div>
           <ul className="space-y-2">{dates.map(date=><li key={date} className="flex flex-wrap items-center gap-2 rounded-md border p-2">
-            <label className="min-h-9 flex items-center gap-2 text-sm"><input type="checkbox" checked={!excluded.includes(date)} onChange={()=>{setExcluded(v=>toggle(v,date));setReview(false);}}/>{date}</label>
-            {!excluded.includes(date)&&<Input aria-label={`${date}の会場`} placeholder="会場の変更（任意）" className="flex-1 min-w-32" value={locations[date]??""} onChange={e=>{setLocations(v=>({...v,[date]:e.target.value}));setReview(false);}}/>}
+            <label className="min-h-9 flex items-center gap-2 text-sm"><input type="checkbox" checked={!excluded.includes(date)} onChange={()=>{setExcluded(v=>toggle(v,date));setReview(false);onDirtyChange?.(true);}}/>{date}</label>
+            {!excluded.includes(date)&&<Input aria-label={`${date}の会場`} placeholder="会場の変更（任意）" className="flex-1 min-w-32" value={locations[date]??""} onChange={e=>{setLocations(v=>({...v,[date]:e.target.value}));setReview(false);onDirtyChange?.(true);}}/>}
           </li>)}</ul></>}
       </section>}
       {editing&&<fieldset className="space-y-2"><legend className="text-sm font-semibold">現在の回答</legend>
-        {(["keep","request-again"] as const).map(v=><label key={v} className="flex items-center gap-2 text-sm min-h-9"><input type="radio" name="change-mode" checked={responseMode===v} onChange={()=>{setResponseMode(v);setReview(false);}}/>{v==="keep"?"維持する":"再回答を求める"}</label>)}
+        {(["keep","request-again"] as const).map(v=><label key={v} className="flex items-center gap-2 text-sm min-h-9"><input type="radio" name="change-mode" checked={responseMode===v} onChange={()=>{setResponseMode(v);setReview(false);onDirtyChange?.(true);}}/>{v==="keep"?"維持する":"再回答を求める"}</label>)}
       </fieldset>}
       {review&&preview.ok&&<div className="rounded-md border p-3" aria-live="polite">
         <p className="font-semibold">{form.title}</p>
@@ -169,7 +170,7 @@ export function OccurrenceEditor({roster, draft, now, onSave, onCancel, onSaveDr
       </div>}
       {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
       <div className="flex flex-wrap justify-end gap-2">
-        <Button type="button" variant="outline" onClick={onCancel}>戻る</Button>
+        <Button type="button" variant="outline" onClick={()=>{onCancel();onDirtyChange?.(false);}}>戻る</Button>
         {onSaveDraft&&!repeat&&<Button type="button" variant="outline" onClick={()=>onSaveDraft(form)}>下書き保存</Button>}
         <Button type="submit">{review?(editing?"変更を保存":"公開する"):editing?"変更を確認":"公開前に確認"}</Button>
       </div>
