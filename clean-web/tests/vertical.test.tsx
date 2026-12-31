@@ -22,7 +22,7 @@ type Team={id:string;name:string;participantId:null;creationRequestId:string};
 type Person={participant_id:string;name:string;date_of_birth:null;grade:null;group_ids:never[]};
 type Payload={teamId?:string;name?:string;requestId?:string};
 let teams:Team[],rows:Map<string,Person[]>,receipts:Map<string,{id:string;teamId:string;name:string}>;
-let ops:{op:string;data:Payload}[],loseCreateResponse:boolean,failingRead:string|null,user:{id:string;is_anonymous?:boolean}|null;
+let ops:{op:string;data:Payload}[],loseCreateResponse:boolean,loseAddResponse:boolean,failingRead:string|null,user:{id:string;is_anonymous?:boolean}|null;
 let root:Root, box:HTMLDivElement;
 // Only the network boundary is a test double. All screen modules, ordinary
 // server actions, receipt checks and row projections are actual product code.
@@ -39,14 +39,16 @@ async function rpc(fn:string,{op,payload:p}:{op:string;payload:Payload}) {
   if(op==='participant-add'){
     const list=rows.get(p.teamId!)!;const id='22222222-2222-4222-8222-'+String(list.length+1).padStart(12,'0');
     list.push({participant_id:id,name:p.name!,date_of_birth:null,grade:null,group_ids:[]});
-    receipts.set(p.requestId!,{id,teamId:p.teamId!,name:p.name!});return {error:null,data:id};
+    receipts.set(p.requestId!,{id,teamId:p.teamId!,name:p.name!});
+    if(loseAddResponse)return {error:'response unavailable',data:null};
+    return {error:null,data:id};
   }
   if(op==='participant-result')return {error:null,data:receipts.get(p.requestId!)};
   throw Error('unnecessary operation '+op);
 }
 beforeEach(()=>{
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);vi.clearAllMocks();sessionStorage.clear();
-  teams=[];rows=new Map();receipts=new Map();ops=[];loseCreateResponse=false;failingRead=null;user={id:'test-account'};nav.path='/';
+  teams=[];rows=new Map();receipts=new Map();ops=[];loseCreateResponse=false;loseAddResponse=false;failingRead=null;user={id:'test-account'};nav.path='/';
   vi.mocked(createClient).mockResolvedValue({auth:{getUser:async()=>({data:{user},error:null})},rpc} as unknown as Awaited<ReturnType<typeof createClient>>);
   box=document.body.appendChild(document.createElement('div'));root=createRoot(box);
 });
@@ -107,4 +109,44 @@ it('registers new members only in the specified team after returning from anothe
 it('requires the ordinary signed-in non-anonymous account before exposing workspace data',async()=>{
   user=null;await expect(requireAccount()).rejects.toThrow('Redirect /login');
   user={id:'anonymous-test',is_anonymous:true};await expect(Home()).rejects.toThrow('Redirect /session-required');expect(ops).toEqual([]);
+});
+it.each(['home-nav','home-empty','roster-nav'] as const)('follows the authored %s entry into the one create form and reopens the exact empty roster',async entry=>{
+  if(entry==='roster-nav'){
+    teams.push({id:A,name:'既存',participantId:null,creationRequestId:A});rows.set(A,[]);await goRoster(A);
+  }else await goHome();
+  const zone=entry==='home-empty'?'.aw-surface':'nav';
+  const link=[...box.querySelectorAll<HTMLAnchorElement>(zone+' a')].find(a=>a.textContent==='チームを作成')!;
+  let intent='';
+  link.addEventListener('click',e=>{e.preventDefault();intent=link.getAttribute('href')!;},{once:true});
+  await act(async()=>link.click());
+  const url=new URL(intent,'https://example.invalid');expect(url.pathname).toBe('/teams/new');
+  expect(url.searchParams.get('fromTeam')).toBe(entry==='roster-nav'?A:null);
+  await goCreate(url.searchParams.get('fromTeam')??undefined);await fill('追加練習');await click('作成する');
+  const created=entry==='roster-nav'?B:A;
+  expect(nav.replace).toHaveBeenCalledExactlyOnceWith('/teams/'+created);await goRoster(created);
+  expect(box.textContent).toContain('追加練習');expect(box.textContent).toContain('参加者 0名');
+  expect(ops.filter(c=>c.op==='team-create')).toHaveLength(1);
+});
+it('does not submit blank input or write while cancelling back to the same roster',async()=>{
+  await goCreate(A);await fill('   ');
+  const submit=box.querySelector<HTMLButtonElement>('button[type=submit]')!;
+  expect(submit.disabled).toBe(true);expect(href('キャンセル')).toBe('/teams/'+A);expect(ops).toEqual([]);
+});
+it('retains an ambiguous participant operation across a revisit and verifies the exact receipt without a second add',async()=>{
+  teams.push({id:A,name:'朝練',participantId:null,creationRequestId:A});rows.set(A,[]);
+  loseAddResponse=true;await goRoster(A);await fill('合成参加者');await click('追加する');
+  expect(box.querySelector('[role=alert]')).not.toBeNull();
+  await goHome();await goRoster(A);expect(box.querySelector('input')?.value).toBe('合成参加者');
+  await click('結果を確認');expect(box.textContent).toContain('保存を確認しました。');
+  expect(ops.filter(o=>o.op==='participant-add')).toHaveLength(1);
+  expect(ops.filter(o=>o.op==='participant-result')).toHaveLength(1);
+});
+it('confirms a 51st distinct participant by receipt without claiming it is on the first roster page',async()=>{
+  teams.push({id:A,name:'大きいチーム',participantId:null,creationRequestId:A});
+  rows.set(A,Array.from({length:50},(_,i)=>({participant_id:'11111111-1111-4111-8111-'+String(i+1).padStart(12,'0'),name:'テスト'+i,date_of_birth:null,grade:null,group_ids:[]})));
+  await goRoster(A);await fill('51件目の合成参加者');await click('追加する');
+  expect(box.textContent).toContain('保存を確認しました。');expect(rows.get(A)).toHaveLength(51);
+  await goRoster(A);expect(box.querySelectorAll('.aw-roster li')).toHaveLength(50);
+  expect(box.textContent).toContain('表示中の参加者 50名');expect(box.textContent).not.toContain('51件目の合成参加者');
+  expect(ops.filter(o=>o.op==='participant-add')).toHaveLength(1);
 });
