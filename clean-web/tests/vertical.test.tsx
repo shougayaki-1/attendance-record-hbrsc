@@ -150,3 +150,67 @@ it('confirms a 51st distinct participant by receipt without claiming it is on th
   expect(box.textContent).toContain('表示中の参加者 50名');expect(box.textContent).not.toContain('51件目の合成参加者');
   expect(ops.filter(o=>o.op==='participant-add')).toHaveLength(1);
 });
+it('pre-write team-list failure preserves the name and authorizes only explicit retry of the same operation',async()=>{
+  await goCreate();await fill('再試行チーム');failingRead='teams';await click('作成する');
+  expect(ops.filter(o=>o.op==='team-create')).toHaveLength(0);
+  expect(box.querySelector('[role=alert]')?.textContent).toContain('送信していません');
+  expect(box.querySelector('input')?.value).toBe('再試行チーム');
+  const key='attendance-clean:w1:test-account:create';
+  const draft=JSON.parse(sessionStorage.getItem(key)!);
+  expect(draft.notSent).toBe(true);
+  failingRead=null;await goHome();await goCreate();
+  expect(box.querySelector('input')?.value).toBe('再試行チーム');
+  expect(box.textContent).not.toContain('結果を確認');
+  expect(ops.filter(o=>o.op==='team-create')).toHaveLength(0);
+  await click('もう一度作成する');
+  expect(ops.filter(o=>o.op==='team-create').map(o=>o.data.requestId)).toEqual([draft.id]);
+  expect(sessionStorage.getItem(key)).toBeNull();
+});
+it('pre-write participant connection failure retains the input and retries exactly once when the user chooses',async()=>{
+  teams.push({id:A,name:'既存',participantId:null,creationRequestId:A});rows.set(A,[]);
+  await goRoster(A);await fill('再試行氏名');vi.mocked(createClient).mockRejectedValueOnce(new Error('synthetic connection unavailable'));
+  await click('追加する');expect(rows.get(A)).toHaveLength(0);expect(ops.filter(o=>o.op==='participant-add')).toHaveLength(0);
+  expect(box.querySelector('[role=alert]')?.textContent).toContain('送信していません');
+  expect(box.querySelector('input')?.value).toBe('再試行氏名');
+  const key='attendance-clean:w1:test-account:add:'+A;
+  const draft=JSON.parse(sessionStorage.getItem(key)!);expect(draft.notSent).toBe(true);
+  await click('もう一度追加する');expect(ops.filter(o=>o.op==='participant-add').map(o=>o.data.requestId)).toEqual([draft.id]);
+  expect(rows.get(A)).toHaveLength(1);
+});
+it('pre-send local operation recording failure describes the available retry, without calling the server',async()=>{
+  await goCreate();await fill('記録失敗チーム');
+  const store=vi.spyOn(Storage.prototype,'setItem').mockImplementationOnce(()=>{throw new Error('synthetic storage unavailable');});
+  try {
+    await click('作成する');expect(ops).toEqual([]);
+    expect(box.querySelector('[role=alert]')?.textContent).toContain('送信していません');
+    expect(box.querySelector('input')?.value).toBe('記録失敗チーム');
+    expect(box.textContent).not.toContain('結果を確認');
+    await click('作成する');expect(ops.filter(o=>o.op==='team-create')).toHaveLength(1);
+  } finally {store.mockRestore();}
+});
+it.each(['team-create','participant-add'] as const)('does not classify ambiguous RPC failure without a receipt as not-sent (%s)',async op=>{
+  if(op==='team-create') await goCreate();else{teams.push({id:A,name:'既存',participantId:null,creationRequestId:A});rows.set(A,[]);await goRoster(A);}
+  const input=op==='team-create'?'不明チーム':'不明氏名';
+  await fill(input);failingRead=op;await click(op==='team-create'?'作成する':'追加する');
+  expect(ops.filter(o=>o.op===op)).toHaveLength(1);expect(box.querySelector('[role=alert]')?.textContent).toContain('再送せず');
+  const key=op==='team-create'?'attendance-clean:w1:test-account:create':'attendance-clean:w1:test-account:add:'+A;
+  expect(JSON.parse(sessionStorage.getItem(key)!).notSent).toBeUndefined();
+  await click('結果を確認');expect(ops.filter(o=>o.op===op)).toHaveLength(1);expect(box.querySelector('[role=alert]')?.textContent).toContain('再送せず');
+  expect(box.querySelector('input')?.value).toBe(input);expect(nav.replace).not.toHaveBeenCalled();expect(nav.refresh).not.toHaveBeenCalled();
+});
+it('retains input after a definitive name rejection and permits a distinct corrected submission',async()=>{
+  teams.push({id:A,name:'既存名',participantId:null,creationRequestId:A});rows.set(A,[]);
+  await goCreate();await fill('既存名');await click('作成する');
+  expect(ops.filter(o=>o.op==='team-create')).toHaveLength(0);expect(box.querySelector('input')?.value).toBe('既存名');
+  expect(box.querySelector('[role=alert]')?.textContent).toContain('同じ名前');expect(box.querySelector('input')?.disabled).toBe(false);
+  await fill('別名');await click('作成する');expect(ops.filter(o=>o.op==='team-create')).toHaveLength(1);
+});
+it('does not convert a confirmed save into an unknown save if the refresh invocation fails',async()=>{
+  teams.push({id:A,name:'既存',participantId:null,creationRequestId:A});rows.set(A,[]);
+  await goRoster(A);await fill('保存済氏名');nav.refresh.mockImplementationOnce(()=>{throw Error('synthetic refresh failed');});
+  await click('追加する');
+  expect(box.querySelector('[role=alert]')?.textContent).toContain('保存済みですが');
+  expect(box.textContent).not.toContain('結果を確認');
+  expect(ops.filter(o=>o.op==='participant-add')).toHaveLength(1);expect(rows.get(A)).toHaveLength(1);
+  expect(sessionStorage.getItem('attendance-clean:w1:test-account:add:'+A)).toBeNull();
+});

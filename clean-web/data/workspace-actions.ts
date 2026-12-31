@@ -11,9 +11,10 @@ import type {
 } from '@/lib/attendance-next/data-port';
 
 export type Team = {id: string; name: string; participantId: string|null; creationRequestId?: string|null};
-export type NameWriteResult = {state:'confirmed'; teamId:string; participantId?:string} | {state:'rejected'|'unknown'; message:string};
+export type NameWriteResult = {state:'confirmed'; teamId:string; participantId?:string} | {state:'not-sent'|'rejected'|'unknown'; message:string};
 const uuid = (value:string) => /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value);
 const unknown = {state:'unknown',message:'保存結果を確認できません。再送せず、結果を確認してください。'} as const;
+const notSent = {state:'not-sent',message:'送信前の準備に失敗しました。保存は送信していません。もう一度お試しください。'} as const;
 const unavailable = {state: 'unconfirmed', message: 'データを確認できません。再読み込みしてください。'} as const;
 
 async function connect() {
@@ -74,16 +75,19 @@ export async function confirmCreatedTeam(requestId:string, name:string): Promise
 export async function createNamedTeam(name:string, requestId:string): Promise<NameWriteResult> {
   const label=normalizeRosterText(name);
   if (!label || label.length>100 || !uuid(requestId)) return {state:'rejected',message:'チーム名を確認してください。'};
+  // Only failures before invoking the write can be called not-sent.
+  let writeStarted=false;
   try {
     const {call}=await connect();
     const teams=await call<Team[]>('teams',{});
     if (teams.some(team=>team.name===label && team.creationRequestId!==requestId)) {
       return {state:'rejected',message:'同じ名前のチームがあります。'};
     }
+    writeStarted=true;
     const id=await call<string>('team-create',{name:label,requestId});
     const result=await confirmCreatedTeam(requestId,label);
     return result.state==='confirmed' && result.teamId===id ? result : unknown;
-  } catch { return unknown; }
+  } catch { return writeStarted?unknown:notSent; }
 }
 
 export async function confirmAddedParticipant(teamId:string, requestId:string, name:string): Promise<NameWriteResult> {
@@ -105,12 +109,14 @@ export async function confirmAddedParticipant(teamId:string, requestId:string, n
 export async function addNamedParticipant(teamId:string, name:string, requestId:string): Promise<NameWriteResult> {
   const label=normalizeRosterText(name);
   if (!label || label.length>100 || !uuid(requestId)) return {state:'rejected',message:'氏名を確認してください。'};
+  let writeStarted=false;
   try {
     const {call}=await connect();
+    writeStarted=true;
     const id=await call<string>('participant-add',{teamId,name:label,requestId});
     const result=await confirmAddedParticipant(teamId,requestId,label);
     return result.state==='confirmed' && result.participantId===id ? result : unknown;
-  } catch { return unknown; }
+  } catch { return writeStarted?unknown:notSent; }
 }
 
 
