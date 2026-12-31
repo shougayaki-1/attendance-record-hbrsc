@@ -4,6 +4,10 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "cleanweb:dev": "next dev clean-web --hostname 127.0.0.1 --port 3014",
+    "cleanweb:verify": "node scripts/perf/run-local.mjs clean-types && node scripts/perf/run-local.mjs clean-test && node scripts/perf/run-local.mjs clean-build && node clean-web/scripts/check-build.mjs",
+    "cleanweb:build": "next build clean-web",
+    "cleanweb:start": "next start clean-web --hostname 127.0.0.1 --port 3014",
     "build": "next build",
     "start": "next start",
     "lint": "next lint",

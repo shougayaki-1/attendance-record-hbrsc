@@ -1,0 +1,110 @@
+// @vitest-environment jsdom
+import {act,type ReactNode} from 'react';
+import {createRoot,type Root} from 'react-dom/client';
+import {beforeEach,afterEach,expect,it,vi} from 'vitest';
+import {createClient} from '@/utils/supabase/server';
+import Home from '../app/(work)/page';
+import NewTeam from '../app/(work)/teams/new/page';
+import Roster from '../app/(work)/teams/[teamId]/page';
+import WorkLayout from '../app/(work)/layout';
+import {backFromCreate,createFrom} from '../ui/routes';
+import {requireAccount} from '../data/account';
+
+const nav=vi.hoisted(()=>({path:'/',replace:vi.fn(),refresh:vi.fn()}));
+vi.mock('next/navigation',()=>({usePathname:()=>nav.path,useRouter:()=>nav,redirect:(to:string)=>{throw new Error('Redirect '+to);}}));
+vi.mock('@/utils/supabase/server',()=>({createClient:vi.fn()}));
+// React 18's RSC-only cache export does not exist in the jsdom renderer.
+// Keep all authentication reads in place; just omit render-local memoization.
+vi.mock('react',async original=>({...await original<typeof import('react')>(),cache:<T,>(f:T)=>f}));
+
+const A='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', B='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+type Team={id:string;name:string;participantId:null;creationRequestId:string};
+type Person={participant_id:string;name:string;date_of_birth:null;grade:null;group_ids:never[]};
+type Payload={teamId?:string;name?:string;requestId?:string};
+let teams:Team[],rows:Map<string,Person[]>,receipts:Map<string,{id:string;teamId:string;name:string}>;
+let ops:{op:string;data:Payload}[],loseCreateResponse:boolean,failingRead:string|null,user:{id:string;is_anonymous?:boolean}|null;
+let root:Root, box:HTMLDivElement;
+// Only the network boundary is a test double. All screen modules, ordinary
+// server actions, receipt checks and row projections are actual product code.
+async function rpc(fn:string,{op,payload:p}:{op:string;payload:Payload}) {
+  expect(fn).toBe('attendance_next_workspace');ops.push({op,data:{...p}});
+  if(op===failingRead)return {error:'synthetic read failed',data:null};
+  if(op==='teams')return {error:null,data:teams.map(t=>({...t}))};
+  if(op==='roster')return {error:null,data:rows.get(p.teamId!)??[]};
+  if(op==='team-create'){
+    const id=teams.some(t=>t.id===A)?B:A;teams.push({id,name:p.name!,participantId:null,creationRequestId:p.requestId!});rows.set(id,[]);
+    if(loseCreateResponse)return {error:'response unavailable',data:null};
+    return {error:null,data:id};
+  }
+  if(op==='participant-add'){
+    const list=rows.get(p.teamId!)!;const id='22222222-2222-4222-8222-'+String(list.length+1).padStart(12,'0');
+    list.push({participant_id:id,name:p.name!,date_of_birth:null,grade:null,group_ids:[]});
+    receipts.set(p.requestId!,{id,teamId:p.teamId!,name:p.name!});return {error:null,data:id};
+  }
+  if(op==='participant-result')return {error:null,data:receipts.get(p.requestId!)};
+  throw Error('unnecessary operation '+op);
+}
+beforeEach(()=>{
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);vi.clearAllMocks();sessionStorage.clear();
+  teams=[];rows=new Map();receipts=new Map();ops=[];loseCreateResponse=false;failingRead=null;user={id:'test-account'};nav.path='/';
+  vi.mocked(createClient).mockResolvedValue({auth:{getUser:async()=>({data:{user},error:null})},rpc} as unknown as Awaited<ReturnType<typeof createClient>>);
+  box=document.body.appendChild(document.createElement('div'));root=createRoot(box);
+});
+afterEach(()=>{act(()=>root.unmount());box.remove();vi.unstubAllGlobals();});
+async function render(path:string,body:Promise<ReactNode>){
+  nav.path=path;const content=await WorkLayout({children:await body});await act(async()=>root.render(content));
+}
+const goHome=()=>render('/',Home());
+const goCreate=(fromTeam?:string)=>render('/teams/new',NewTeam({searchParams:Promise.resolve({fromTeam})}));
+const goRoster=(teamId:string)=>render('/teams/'+teamId,Roster({params:Promise.resolve({teamId})}));
+function href(label:string){return [...box.querySelectorAll('a')].find(e=>e.textContent===label)?.getAttribute('href');}
+async function fill(name:string) {
+  const input=box.querySelector('input')!;
+  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,name);
+    input.dispatchEvent(new Event('input',{bubbles:true}));});
+}
+async function click(label:string) {
+  const button=[...box.querySelectorAll('button')].find(b=>b.textContent===label)!;
+  expect(button.disabled).toBe(false);await act(async()=>button.click());
+}
+it('completes team-name only → same-ID empty roster → two separate equal names → leave and revisit',async()=>{
+  await goHome();
+  expect([...box.querySelectorAll('a')].filter(a=>a.textContent==='チームを作成').map(a=>a.getAttribute('href'))).toEqual(['/teams/new','/teams/new']);
+  await goCreate();expect(box.querySelectorAll('input')).toHaveLength(1);
+  await fill('朝練');await click('作成する');expect(nav.replace).toHaveBeenCalledExactlyOnceWith('/teams/'+A);
+  await goRoster(A);expect(box.textContent).toContain('参加者 0名');expect(teams[0]?.participantId).toBeNull();
+  for(let i=1;i<=2;i++){await fill('同姓同名');await click('追加する');await goRoster(A);expect(box.textContent).toContain('参加者 '+i+'名');}
+  expect(new Set(rows.get(A)?.map(p=>p.participant_id)).size).toBe(2);
+  expect(href('‹ チーム一覧')).toBe('/');await goHome();expect(box.querySelector('a[href="/teams/'+A+'"]')?.textContent).toContain('朝練');
+  await goRoster(A);expect([...box.querySelectorAll('.aw-roster li')].map(li=>li.textContent)).toEqual(['同姓同名','同姓同名']);
+  expect(ops.filter(c=>c.op==='team-create')).toHaveLength(1);
+  expect(ops.filter(c=>c.op==='participant-add')).toHaveLength(2);
+  expect(ops.some(c=>['publish','schedule','answers','register'].includes(c.op))).toBe(false);
+});
+it('does not resend an ambiguous create after leaving / coming back; checks the ordinary receipt',async()=>{
+  loseCreateResponse=true;await goCreate();await fill('午後練');await click('作成する');
+  expect(box.querySelector('[role=alert]')?.textContent).toContain('再送せず');
+  await goHome();await goCreate();expect(box.querySelector('input')?.value).toBe('午後練');
+  await click('結果を確認');expect(nav.replace).toHaveBeenCalledExactlyOnceWith('/teams/'+A);
+  expect(ops.filter(c=>c.op==='team-create')).toHaveLength(1);
+});
+it('never claims an unavailable roster is empty or defaults to another team',async()=>{
+  teams.push({id:A,name:'別チーム',participantId:null,creationRequestId:A});
+  await goRoster(B);expect(box.textContent).not.toContain('0名');expect(box.textContent).not.toContain('別チーム');
+  expect(href('同じ名簿を再読み込み')).toBe('/teams/'+B);expect(ops.filter(c=>c.op==='roster')).toHaveLength(0);
+  failingRead='roster';await goRoster(A);expect(box.querySelector('[role=alert]')).not.toBeNull();expect(box.querySelector('input')).toBeNull();
+});
+it('returns to the requesting roster when cancelling and never accepts an arbitrary return URL',async()=>{
+  expect(createFrom('/teams/'+B)).toBe('/teams/new?fromTeam='+B);
+  await goCreate(B);expect(href('キャンセル')).toBe('/teams/'+B);
+  expect(backFromCreate(['x',B])).toBe('/');expect(backFromCreate('https://example.invalid')).toBe('/');
+});
+it('registers new members only in the specified team after returning from another one',async()=>{
+  for(const id of [A,B]){teams.push({id,name:id===A?'第一':'第二',participantId:null,creationRequestId:id});rows.set(id,[]);}
+  await goRoster(B);await fill('花子');await click('追加する');await goRoster(A);expect(box.textContent).not.toContain('花子');
+  await goRoster(B);expect(box.textContent).toContain('花子');expect(ops.filter(c=>c.op==='participant-add').map(c=>c.data.teamId)).toEqual([B]);
+});
+it('requires the ordinary signed-in non-anonymous account before exposing workspace data',async()=>{
+  user=null;await expect(requireAccount()).rejects.toThrow('Redirect /login');
+  user={id:'anonymous-test',is_anonymous:true};await expect(Home()).rejects.toThrow('Redirect /session-required');expect(ops).toEqual([]);
+});
