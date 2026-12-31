@@ -6,7 +6,9 @@ const reservation=createServer();
 await new Promise((r,j)=>reservation.once('error',j).listen(0,'127.0.0.1',r));
 const port=reservation.address().port;
 await new Promise(r=>reservation.close(r));
-const origin='http://127.0.0.1:'+port;
+// Next canonicalizes a numeric IPv4 loopback URL to localhost in redirects.
+// Use the same canonical origin for the whole check; bind IPv4 loopback only.
+const origin='http://localhost:'+port;
 const env={PATH:process.env.PATH,HOME:'/tmp',TMPDIR:'/tmp',CI:'1',NEXT_TELEMETRY_DISABLED:'1',NODE_ENV:'production',NEXT_PUBLIC_BASE_URL:origin,NEXT_PUBLIC_SUPABASE_URL:'http://127.0.0.1:9',GAS_MAIL_APP_URL:'http://127.0.0.1:9',GOOGLE_CLIENT_EMAIL:'synthetic@example.invalid'};
 for(const key of ['NEXT_PUBLIC_SUPABASE_ANON_KEY','SUPABASE_SERVICE_ROLE_KEY','NEXT_PUBLIC_VAPID_PUBLIC_KEY','VAPID_PRIVATE_KEY','GAS_API_TOKEN','GOOGLE_PRIVATE_KEY','GOOGLE_DRIVE_FOLDER_ID','NEXT_PUBLIC_TURNSTILE_SITE_KEY','TURNSTILE_SECRET_KEY','TOKEN_SECRET','SESSION_SECRET']) env[key]='synthetic-unused-value-at-least-32-characters';
 const child=spawn(process.execPath,['node_modules/next/dist/bin/next','start','clean-web','--hostname','127.0.0.1','--port',String(port)],{cwd:process.cwd(),env,stdio:['ignore','pipe','pipe']});
