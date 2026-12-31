@@ -4,7 +4,12 @@ import { resolve } from 'node:path';
 const root = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const target = process.argv[2];
 const modes = { build: ['next/dist/bin/next','build'], test: ['vitest/vitest.mjs','run'], types: ['typescript/bin/tsc','--noEmit','--incremental','false'] };
-if (!Object.hasOwn(modes, target)) throw new Error('Use build, test or types.');
+Object.assign(modes, {
+  'clean-types': ['typescript/bin/tsc','--project','clean-web/tsconfig.json','--noEmit','--incremental','false'],
+  'clean-test': ['vitest/vitest.mjs','run','--config','clean-web/vitest.config.ts'],
+  'clean-build': ['next/dist/bin/next','build','clean-web'],
+});
+if (!Object.hasOwn(modes, target)) throw new Error('Unknown local CI target.');
 const env = {
   PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR || '/tmp',
   CI: '1', NEXT_TELEMETRY_DISABLED: '1',

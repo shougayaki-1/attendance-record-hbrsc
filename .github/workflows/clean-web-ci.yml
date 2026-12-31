@@ -1,0 +1,32 @@
+name: Clean Web CI
+on:
+  pull_request:
+    paths:
+      - 'clean-web/**'
+      - '.github/workflows/clean-web-ci.yml'
+      - 'package*.json'
+      - 'scripts/perf/run-local.mjs'
+      - 'tsconfig.json'
+      - 'tailwind.config.*'
+      - 'src/**'
+      - 'supabase/migrations/**'
+permissions:
+  contents: read
+concurrency:
+  group: clean-web-ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  isolated-web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run cleanweb:verify
+      - run: node clean-web/scripts/check-http.mjs
